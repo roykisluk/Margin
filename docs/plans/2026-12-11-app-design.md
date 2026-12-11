@@ -43,7 +43,7 @@ The PDF file itself is never changed.
   Estimate: up to $0.35 for the first question on a long paper, about $0.03 for each one within the hour. The API key
   is typed once per device and kept in the Keychain.
 - **Chats.** One small file per question, in a folder picked once on each device. Pick the same iCloud Drive folder on
-  both and the chats are on both. A PDF is recognised by its built-in ID (else by its contents), so renaming or moving
+  both and the chats are on both. A copy also stays inside the app, so a missing folder loses nothing. A PDF is recognised by its built-in ID (else by its contents), so renaming or moving
   it keeps its chats. A new version of a draft may count as a new PDF.
 - **Failures.** No connection, no credit or a cut-off answer: the question and any partial answer stay, with Retry.
 - **Public repository.** The Apple team ID, the app's bundle ID, device names and the reinstall job's paths stay in
