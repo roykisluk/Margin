@@ -1,6 +1,6 @@
 # Margin as an iPad + Mac app: design
 
-Status: draft, waiting for approval. Nothing is built.
+Status: approved 2026-12-11. Nothing is built yet.
 
 ## Why
 
@@ -39,8 +39,9 @@ The PDF file itself is never changed.
 - **Claude.** The app calls the Claude API directly with Opus 5.5. It sends what the web reader sends: the paper's
   text (up to 150,000 characters), the marked text, and a picture of the marked area, drawn from
   the PDF page itself at high resolution, so equations are read right.
-  The paper's text is cached between questions. Estimate: up to $0.25 for the first question on a paper, about
-  $0.03 for a follow-up within five minutes. The API key is typed once per device and kept in the Keychain.
+  The paper's text is cached for an hour after each question, since questions while reading are minutes apart.
+  Estimate: up to $0.35 for the first question on a long paper, about $0.03 for each one within the hour. The API key
+  is typed once per device and kept in the Keychain.
 - **Chats.** One small file per question, in a folder picked once on each device. Pick the same iCloud Drive folder on
   both and the chats are on both. A PDF is recognised by its built-in ID (else by its contents), so renaming or moving
   it keeps its chats. A new version of a draft may count as a new PDF.
@@ -65,9 +66,10 @@ chats; iPhone; the App Store.
 
 ## Margin and Carrel
 
-Proposed, not decided: two projects. Margin is this app, for any PDF. Carrel stays the course companion on claude.ai and keeps its
+Two projects (decided 2026-12-11). Margin is this app, for any PDF. Carrel stays the course companion on claude.ai and keeps its
 built-in reader for slides. That reader gets fixes, not new features. The cost: two readers, so a change to the
-prompt or to `tree.js` has to be copied by hand. The web reader that was here stays in this repository's history.
+prompt or to `tree.js` has to be copied by hand. The web reader stays here, up to date with Carrel's, until the app
+works; then it goes and stays in this repository's history.
 
 ## Check first, on a real iPad, before building the rest
 

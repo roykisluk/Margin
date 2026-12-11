@@ -610,15 +610,17 @@ function mount(host, opts) {
       p.el.style.height = Math.round(p.h * S.scale) + "px";
       p.renderedAt = 0;
     }
-    // render visible ones again
+    renderVisible();
+    for (const id of S.openIds) placeCard(S.notes.get(id));
+    if (S.composer) placeComposer();
+    if (S.margins && S.margins.size) S.pages.forEach(renderMargins);
+  }
+  function renderVisible() {
     const vr = $("viewer").getBoundingClientRect();
     for (const p of S.pages) {
       const r = p.el.getBoundingClientRect();
       if (r.bottom > vr.top - 800 && r.top < vr.bottom + 800) renderPage(p);
     }
-    for (const id of S.openIds) placeCard(S.notes.get(id));
-    if (S.composer) placeComposer();
-    if (S.margins && S.margins.size) S.pages.forEach(renderMargins);
   }
   async function renderPage(p) {
     if (!p || p.renderedAt === S.scale) return;
@@ -636,9 +638,10 @@ function mount(host, opts) {
     if (p.renderedAt !== scale) return;
     p.canvas.replaceWith(c); p.canvas = c;
   }
+  const clampScale = (s) => Math.max(0.5, Math.min(3.5, s));
   function setScale(s) {
     const pos = S.pages.length ? currentPos() : null;
-    S.scale = Math.max(0.5, Math.min(3.5, s)); LS.set("mq.scale", S.scale);
+    S.scale = clampScale(s); LS.set("mq.scale", S.scale);
     applyScale();
     if (pos) scrollToPos(pos.page, pos.f);
   }
@@ -709,11 +712,13 @@ function mount(host, opts) {
     const ov = p.overlay;
     let start = null, draft = null;
     ov.addEventListener("pointerdown", (e) => {
-      if (e.target !== ov || e.button !== 0) return;
+      if (e.target !== ov || e.button !== 0 || !e.isPrimary) return;
       e.preventDefault();
-      closeComposer(true);
+      if (S.cancelDraw) S.cancelDraw();
+      if (e.pointerType !== "touch") closeComposer(true);   // a finger may be the first of two: its composer closes on pointerup
       const b = ov.getBoundingClientRect();
-      start = { x: (e.clientX - b.left) / b.width, y: (e.clientY - b.top) / b.height };
+      start = { id: e.pointerId, x: (e.clientX - b.left) / b.width, y: (e.clientY - b.top) / b.height };
+      S.cancelDraw = cancel;
       draft = document.createElement("div"); draft.className = "mark draft";
       ov.appendChild(draft);
       ov.setPointerCapture(e.pointerId);
@@ -726,16 +731,63 @@ function mount(host, opts) {
       return { x: Math.min(x, start.x), y: Math.min(y, start.y), w: Math.abs(x - start.x), h: Math.abs(y - start.y) };
     }
     function upd(e) { const r = rectFrom(e); setBox(draft, r); }
-    ov.addEventListener("pointermove", (e) => { if (start) upd(e); });
+    function cancel() { start = null; if (draft) draft.remove(); draft = null; S.cancelDraw = null; }
+    ov.addEventListener("pointermove", (e) => { if (start && e.pointerId === start.id) upd(e); });
     ov.addEventListener("pointerup", (e) => {
-      if (!start) return;
-      const r = rectFrom(e); start = null;
+      if (!start || e.pointerId !== start.id) return;
+      closeComposer(true);
+      const r = rectFrom(e); start = null; S.cancelDraw = null;
       const b = ov.getBoundingClientRect();
       if (r.w * b.width < 12 || r.h * b.height < 10) { draft.remove(); draft = null; return; }
       openComposer(p, r, draft); draft = null;
     });
-    ov.addEventListener("pointercancel", () => { start = null; if (draft) draft.remove(); draft = null; });
+    ov.addEventListener("pointercancel", (e) => { if (start && e.pointerId === start.id) cancel(); });
   }
+  /* Two fingers scroll and pinch. The pages take every touch (one finger or the Pencil draws a box), so the browser
+     can't do it. Touch events, not pointer events: boxes and cards stop the latter from reaching the viewer.
+     shortcut: no momentum after the fingers lift, add it if long papers feel slow. */
+  (() => {
+    const v = $("viewer"), pages = $("pages");
+    let g = null;
+    const read = (e) => { const [a, b] = e.touches; return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1 }; };
+    const ownScroll = (t) => t.target.closest(".thread, textarea") || !v.contains(t.target);
+    v.addEventListener("touchstart", (e) => {
+      const ts = [...e.touches];
+      if (g || ts.length < 2 || !e.cancelable || ts.some((t) => t.touchType === "stylus" || ownScroll(t))) return;
+      e.preventDefault();
+      if (S.cancelDraw) S.cancelDraw();
+      S.twoFinger = true;
+      const m = read(e);
+      g = { x: m.x, y: m.y, d: m.d, left: v.scrollLeft, top: v.scrollTop, m, k: 0 };
+    }, { passive: false });
+    v.addEventListener("touchmove", (e) => {
+      if (!g || e.touches.length < 2) return;
+      if (e.cancelable) e.preventDefault();
+      const m = g.m = read(e);
+      v.scrollLeft = g.left - (m.x - g.x); v.scrollTop = g.top - (m.y - g.y);
+      if (!g.k && Math.abs(m.d / g.d - 1) > 0.12) {   // a clear pinch, not fingers drifting while they scroll
+        g.d = m.d;
+        const r = pages.getBoundingClientRect();
+        pages.style.transformOrigin = (m.x - r.left) + "px " + (m.y - r.top) + "px";
+        const p = S.pages.find((q) => q.el.getBoundingClientRect().bottom >= m.y) || S.pages[S.pages.length - 1];
+        if (!p) return;
+        const b = p.el.getBoundingClientRect();
+        g.p = p; g.fx = (m.x - b.left) / b.width; g.fy = (m.y - b.top) / b.height; g.k = 1;
+      }
+      if (g.k) { g.k = clampScale(S.scale * m.d / g.d) / S.scale; pages.style.transform = "scale(" + g.k + ")"; }   // a preview; the pages are drawn again at the end
+    }, { passive: false });
+    const end = (e) => {
+      if (!g || e.touches.length > 1) return;
+      const { k, p, fx, fy, m } = g; g = null;
+      if (!k) return;
+      pages.style.transform = "";
+      setScale(S.scale * k);
+      const b = p.el.getBoundingClientRect();   // the point that was between the fingers goes back there
+      v.scrollLeft += b.left + fx * b.width - m.x; v.scrollTop += b.top + fy * b.height - m.y;
+      renderVisible();
+    };
+    v.addEventListener("touchend", end); v.addEventListener("touchcancel", end);
+  })();
   function setBox(el, r) {
     el.style.left = r.x * 100 + "%"; el.style.top = r.y * 100 + "%";
     el.style.width = r.w * 100 + "%"; el.style.height = r.h * 100 + "%";
@@ -1395,12 +1447,16 @@ function mount(host, opts) {
   window.addEventListener("resize", () => { for (const id of S.openIds) placeCard(S.notes.get(id)); if (S.composer) placeComposer(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.composer) closeComposer(true); });
   /* click anywhere outside an answer card minimizes it (its numbered box stays on the page) */
-  document.addEventListener("pointerdown", (e) => {
+  const clickedAway = (e) => {
     const t = e.target;
     if (!(t instanceof Element) || !host.contains(t) || host.classList.contains("wide") || t.closest(".card, .mark, .composer, header.bar, .toast")) return;
     for (const id of [...S.openIds]) closeCard(S.notes.get(id));
     if (S.composer && !S.composer.el.querySelector("textarea").value.trim()) closeComposer(true);
-  });
+  };
+  document.addEventListener("pointerdown", (e) => { if (e.pointerType !== "touch") clickedAway(e); });
+  // a finger: only once it lifts, and not after a two-finger scroll (capture: before a new box opens its composer)
+  document.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch" && e.isPrimary) S.twoFinger = false; }, true);
+  document.addEventListener("pointerup", (e) => { if (e.pointerType === "touch" && e.isPrimary && !S.twoFinger) clickedAway(e); }, true);
   async function pythonCheck() {
     const box = document.createElement("div"); box.className = "pycheck";
     box.innerHTML = '<b>Python check</b><div class="log"></div>';

@@ -1,6 +1,10 @@
 # Margin — rules for agents
 
-What this is: a claude.ai artifact page (`index.html`, a thin page that mounts the reader in `reader.js` + `reader.css`;
+What this is becoming: an iPad + Mac app for reading any PDF and asking Claude about a selection. The design is
+`docs/plans/2026-12-11-app-design.md` (approved 2026-12-11). Until the app works, the repository also holds the web
+reader it replaces.
+
+The web reader: a claude.ai artifact page (`index.html`, a thin page that mounts the reader in `reader.js` + `reader.css`;
 `tree.js` is the branching chat; `py/worker.js` runs Python in a web worker), its publish
 steps (`README.md`), and `tools/pack.py`, which rebuilds the packed files the page needs.
 
@@ -18,7 +22,10 @@ steps (`README.md`), and `tools/pack.py`, which rebuilds the packed files the pa
   differs. To move to a new Pyodide: change `PYODIDE` and `PACKED` (matplotlib's dependencies in the new lock), run
   `pack.py`, publish a copy, test it on claude.ai, and only then replace `expected.sha256` with its hashes and note
   it below.
-- The page runs only on claude.ai. A version for anywhere else is a separate design.
+- The web page runs only on claude.ai. The app is the version for elsewhere; it has its own design.
+- `reader.js`, `reader.css` and `tree.js` are copies of Carrel's `reader/`, where they are maintained. Fix them there
+  and copy them here. Once the app works only `tree.js` stays, and a change to it or to the prompt is copied by hand
+  between the two projects.
 - `capabilities.json` is the declaration a copy is published with. Changing a storage rule changes who can read
   people's notes: say so in the commit message.
 
@@ -70,3 +77,13 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   defaulted to off, and a stored "off" would keep it off even after a default change. Fix: the setting moved to a
   new key, `mq.concise2`, which defaults to on. A page that embeds the reader can hide the reader's name with
   `.brand { display: none }` (Carrel does); the reader itself is unchanged there.
+- 2026-12-11. Symptom: on an iPad two fingers on a page drew boxes and never scrolled. Root cause: `.overlay` has
+  `touch-action: none` (one finger draws), so the browser never scrolls there, and the first finger of any gesture
+  started a box, closed the open cards and dropped a half-typed question. Fix: `reader.js` scrolls and pinches by hand
+  from touch events on the viewer; a second finger cancels the box; for touch, cards and the composer close when the
+  finger lifts, not when it lands. Also, a page zoomed wider than the view had its left side out of reach (a centred
+  flex child overflows both ways): `.pages` is now `max-content` wide. Checked with synthetic touches in headless
+  Chrome at iPad size, not on a real iPad. No momentum after the fingers lift.
+- 2026-12-11. Decision: Margin and Carrel are two projects again, eight days after the fold. Why: the app is written in
+  Swift, runs outside claude.ai and keeps its chats in files, so it shares only `tree.js` and the prompt with Carrel.
+  Carrel keeps its own copy of the reader for course slides, with fixes but no new features.

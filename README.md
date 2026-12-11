@@ -1,5 +1,8 @@
 # Margin
 
+> Margin is becoming an iPad and Mac app: open any PDF, select something, ask Claude about it. The design is in
+> `docs/plans/2026-12-11-app-design.md`. What follows describes the web reader, which the app will replace.
+
 A PDF reader with Claude beside it. You draw a box around an equation, a table or a paragraph, ask a question, and
 the answer is pinned in the margin next to the box. Notes are saved with the paper, an answer can draw a plot with
 Python, and you can export the PDF with your notes written into its margins. It reopens where you stopped reading.
