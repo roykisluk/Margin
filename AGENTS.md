@@ -187,3 +187,13 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   again while streaming (leaving the reader clears `current`). The stand-in sheet asks once: a second ask would have
   rewritten the same question's turns. Checked: after `testAskThroughRelay` the file holds both turns, linked; killing
   the app with `simctl terminate` mid-answer left the partial answer marked incomplete.
+- 2026-12-13. Marks (Task 6 Step 3): `PageMarks`, a `PDFPageOverlayViewProvider`. Each overlay is in page points of
+  the page *unturned*, and PDFKit turns the overlay itself for a turned page (a 90-degree transform on page 2 of the
+  demo); a `canvas` subview turns it back, so marks are laid out in `MarkRect` fractions as shown and numbers stay
+  upright. The overlay is also scaled with the page, so outline and tab are drawn at 1 / `scaleFactor` (updated on
+  `PDFViewScaleChanged`) to stay 2 and 20 points on screen. PDFKit hides the overlay's views from accessibility (a mark
+  marked as a button never showed up in XCUITest), so the tests read a Debug probe, `marks`, whose label is computed
+  when asked: one "x y w h [open]" line per mark. `-mark` seeds two questions (page 1's red square; page 2's top left).
+  `MarksTests` checks: a tap reopens the question and the mark is "open" until the sheet goes; zoom doubles it;
+  landscape keeps its shape and place; the turned page; selection and the bars' tap beside a mark. The PDF's
+  modification time stayed at its launch time while chats were written. Not yet checked on the iPad.

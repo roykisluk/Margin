@@ -1,4 +1,5 @@
 import UIKit
+import MarginCore
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {}
@@ -35,7 +36,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
   #if DEBUG
   /// For the UI tests. The app starts on the library. `-demo` starts afresh and opens a generated PDF as a copy handed over (the Mail path); with
-  /// `-turned` it then goes to page 2, with `-zoom` it zooms in twice; `-locked` makes it need the password "margin". `-gone` deletes the last PDF's
+  /// `-turned` it then goes to page 2, with `-zoom` it zooms in twice; `-locked` makes it need the password "margin"; `-mark` adds a question asked before, boxed
+  /// on page 1's red square, and one in page 2's top left corner. `-gone` deletes the last PDF's
   /// own copy, so tapping it in the library finds it gone.
   func demo() -> Bool {
     let args = CommandLine.arguments, fm = FileManager.default
@@ -53,6 +55,18 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     read(url, inPlace: false)
     if args.contains("-zoom") {   // a pinch, which XCUITest's pinch did not make
       DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.reader.pdfView.scaleFactor *= 2 }
+    }
+    if args.contains("-mark") {   // a question asked before, its box on page 1's red square
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
+        guard let pdf = reader.current?.id else { return }
+        let q = Question(page: 0, rect: MarkRect(x: 256 / 612, y: 346 / 792, w: 100 / 612, h: 100 / 792), text: "",
+                         turns: [Turn(id: "u", role: "user", content: "What is the square?"),
+                                 Turn(id: "a", role: "assistant", content: "A red square.", parent: "u")])
+        try? reader.store.save(q, pdf)
+        // and one on page 2 (turned), wide and in the top left corner of the page as shown
+        try? reader.store.save(Question(page: 1, rect: MarkRect(x: 0.05, y: 0.05, w: 0.4, h: 0.2), text: ""), pdf)
+        reader.marks.questions = reader.store.load(pdf)
+      }
     }
     if args.contains("-turned") {
       DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.reader.pdfView.go(to: self.reader.pdfView.document!.page(at: 1)!) }

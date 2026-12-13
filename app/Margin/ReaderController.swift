@@ -18,6 +18,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   let pencilPan = BoxPan()
   let fingerPan = BoxPan()
   let boxView = UIView()
+  let marks = PageMarks()
   lazy var boxItem = UIBarButtonItem(title: "Box", primaryAction: UIAction { [weak self] _ in self?.boxMode.toggle() })
 
   /// Box mode: one finger draws the next box, two fingers scroll and pinch. It turns itself off after a box.
@@ -43,6 +44,15 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     pdfView.isFindInteractionEnabled = true
     pdfView.frame = view.bounds
     pdfView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    pdfView.pageOverlayViewProvider = marks
+    NotificationCenter.default.addObserver(forName: .PDFViewScaleChanged, object: pdfView, queue: .main) { [weak self] _ in
+      guard let self else { return }
+      marks.scale = pdfView.scaleFactor
+    }
+    marks.onOpen = { [weak self] id, page in
+      guard let self, let pdf = current?.id, let q = store.load(pdf).first(where: { $0.id == id }) else { return }
+      preview(q, page)
+    }
     view.addSubview(pdfView)
 
     for (g, types) in [(pencilPan, [UITouch.TouchType.pencil]), (fingerPan, [.direct, .indirectPointer])] {
@@ -103,6 +113,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     super.viewDidDisappear(animated)
     guard isMovingFromParent else { return }
     current = nil
+    marks.questions = []
     pdfView.document = nil
     title = nil
   }
@@ -110,6 +121,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   // MARK: bars
 
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+  func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool { !(touch.view is PageMarks.Mark) }
 
   func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
     !boxMode && (pdfView.currentSelection?.string ?? "").isEmpty
@@ -193,6 +206,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
           let r = recents.opened(Recent(id: id, name: name, bookmark: bookmark, ownFile: ownFile))
           show(doc, title: r.name)
           current = r
+          marks.questions = store.load(id)
           restore(r)
         }
       }
@@ -230,6 +244,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     current = nil
     note.isHidden = true
     pdfView.document = doc
+    marks.scale = pdfView.scaleFactor
     self.title = title
     // The Pencil draws boxes; it never scrolls.
     scrollPan?.allowedTouchTypes = [UITouch.TouchType.direct, .indirect, .indirectPointer].map { $0.rawValue as NSNumber }
@@ -256,6 +271,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     saveSoon = w
     DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
     #if DEBUG
+    _ = marksProbe
     placeLabel.text = place().map { String(format: "%d %.0f %.2f", $0.page, $0.y, $0.scale) }
     #endif
   }
@@ -354,10 +370,18 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   static let relay = (Bundle.main.object(forInfoDictionaryKey: "MarginRelay") as? String).flatMap { URL(string: $0) }
     .flatMap { $0.host == nil ? nil : $0 }
 
+  /// Calls `onClose` when it goes away, however it was dismissed.
+  final class Sheet: UIViewController {
+    var onClose = {}
+    override func viewDidDisappear(_ animated: Bool) { super.viewDidDisappear(animated); onClose() }
+  }
+
   /// Stands in for the chat panel (Task 7): the marked area, a question, and the answer as plain text, asked through
-  /// the relay.
+  /// the relay. A question asked before shows its first question and answer.
   func preview(_ q: Question, _ page: PDFPage) {
-    let vc = UIViewController()
+    let vc = Sheet()
+    marks.openID = q.id
+    vc.onClose = { [weak self] in if self?.marks.openID == q.id { self?.marks.openID = nil } }
     vc.view.backgroundColor = .systemBackground
     let image = UIImageView(image: UIImage(data: crop(page, q.rect)))
     image.contentMode = .scaleAspectFit
@@ -385,6 +409,13 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
       self?.answer(q, page, field.text ?? "", into: answer)
     })
     field.addAction(UIAction { _ in go.sendActions(for: .primaryActionTriggered) }, for: .editingDidEndOnExit)
+    if let user = q.turns.first(where: { $0.role == "user" }) {   // asked before
+      field.text = user.content
+      field.isEnabled = false
+      go.isEnabled = false
+      let reply = q.turns.first { $0.parent == user.id }
+      answer.text = (reply?.content ?? "") + (reply?.incomplete == true ? "\n\n(The answer stopped before the end.)" : "")
+    }
     let row = UIStackView(arrangedSubviews: [field, go])
     row.spacing = 8
     let stack = UIStackView(arrangedSubviews: [image, label, row, answer])
@@ -420,6 +451,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
       do { try store.save(s, pdf) } catch { view.text = (view.text ?? "") + "\n\n(Not saved: \(error.localizedDescription))" }
     }
     save(nil)
+    if current?.id == pdf { marks.questions = store.load(pdf) }   // its mark shows at once
     let png = crop(page, q.rect), title = self.title ?? ""
     view.text = "…"
     Task { [q] in
@@ -443,6 +475,29 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   }
 
   #if DEBUG
+  /// For the UI tests (PDFKit hides the marks from accessibility): the marks on screen, read when asked, as
+  /// "x y w h" in the view's points, then " open" while its chat is open; one per line.
+  final class Probe: UILabel {
+    var read = { "" }
+    override var accessibilityLabel: String? { get { read() } set {} }
+  }
+
+  lazy var marksProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 20, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "marks"
+    l.accessibilityIdentifier = "marks"
+    l.read = { [weak self] in
+      guard let self else { return "" }
+      return marks.shown.map { m in
+        let r = m.convert(m.bounds, to: self.view)
+        return String(format: "%.0f %.0f %.0f %.0f", r.minX, r.minY, r.width, r.height) + (m.open ? " open" : "")
+      }.joined(separator: "\n")
+    }
+    view.addSubview(l)
+    return l
+  }()
+
   /// For the UI tests: the place as "page y scale".
   lazy var placeLabel: UILabel = {
     let l = UILabel(frame: CGRect(x: 0, y: 0, width: 200, height: 20))
