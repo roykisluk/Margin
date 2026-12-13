@@ -9,6 +9,7 @@ final class MarkingTests: XCTestCase {
     app = XCUIApplication()
     app.launchArguments = ["-demo"]
     app.launch()
+    XCTAssertTrue(app.staticTexts["place"].waitForExistence(timeout: 5))
   }
 
   func shot(_ name: String) {
@@ -40,6 +41,7 @@ final class BoxTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["-demo"] + args
     app.launch()
+    XCTAssertTrue(app.staticTexts["place"].waitForExistence(timeout: 5))   // the PDF is shown
     app.buttons["Box"].tap()
     let start = app.coordinate(withNormalizedOffset: a)
     start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: b))
@@ -79,6 +81,7 @@ final class BoxTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["-demo"]
     app.launch()
+    XCTAssertTrue(app.staticTexts["place"].waitForExistence(timeout: 5))   // the PDF is shown
     app.buttons["Box"].tap()
     let a = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     a.press(forDuration: 0.05, thenDragTo: a.withOffset(CGVector(dx: 30, dy: 4)))

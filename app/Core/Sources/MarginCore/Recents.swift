@@ -2,8 +2,8 @@ import Foundation
 
 /// A PDF opened before, and where the reader left it. `id` is its `pdfID`, so a Mail copy and the file in Files are
 /// one entry. It is found again by `bookmark` (opened in place) or by `ownFile`, a path relative to the app's
-/// documents (a copy handed over, as from Mail). `y` is the height on the page in PDF points, as `PDFDestination` gives
-/// it; `scale` 0 means fit to width.
+/// documents (a copy handed over, as from Mail). `y` is how far down the page the view starts, in the page's points as
+/// shown; `scale` 0 means fit to width.
 public struct Recent: Codable, Equatable {
   public var id: String
   public var name: String

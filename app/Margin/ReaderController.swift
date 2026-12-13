@@ -4,10 +4,17 @@ import PDFKit
 import UniformTypeIdentifiers
 import MarginCore
 
-/// The PDF, the Open button, and the two ways to mark a question: Ask Claude in the selection's menu, or a box
+/// The PDF, its opening and place, and the two ways to mark a question: Ask Claude in the selection's menu, or a box
 /// (the Pencil always draws one; a finger draws one after the Box button).
-final class ReaderController: UIViewController, UIDocumentPickerDelegate {
+final class ReaderController: UIViewController, UIDocumentPickerDelegate, UIGestureRecognizerDelegate {
   let pdfView = PDFView()
+  let thumbs = PDFThumbnailView()
+  let note = UILabel()
+  let recents = Recents()
+  var current: Recent?
+  var scoped: URL?                 // an in-place file: its access stays open while it is shown (PDFKit reads lazily)
+  var scrolling: NSKeyValueObservation?
+  var saveSoon: DispatchWorkItem?
   let pencilPan = BoxPan()
   let fingerPan = BoxPan()
   let boxView = UIView()
@@ -52,24 +59,220 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate {
     boxView.isHidden = true
     pdfView.addSubview(boxView)
 
+    thumbs.pdfView = pdfView
+    thumbs.layoutMode = .horizontal
+    thumbs.thumbnailSize = CGSize(width: 44, height: 58)
+    thumbs.backgroundColor = .secondarySystemBackground
+    thumbs.isHidden = true
+    note.numberOfLines = 0
+    note.textAlignment = .center
+    note.textColor = .secondaryLabel
+    note.accessibilityIdentifier = "note"
+    for v in [thumbs, note] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+    let g = view.safeAreaLayoutGuide
+    NSLayoutConstraint.activate([
+      thumbs.leadingAnchor.constraint(equalTo: g.leadingAnchor), thumbs.trailingAnchor.constraint(equalTo: g.trailingAnchor),
+      thumbs.bottomAnchor.constraint(equalTo: g.bottomAnchor), thumbs.heightAnchor.constraint(equalToConstant: 76),
+      note.centerXAnchor.constraint(equalTo: g.centerXAnchor), note.centerYAnchor.constraint(equalTo: g.centerYAnchor),
+      note.widthAnchor.constraint(lessThanOrEqualTo: g.widthAnchor, multiplier: 0.7),
+    ])
+
+    // A tap on the page hides or shows the bars, unless it is the tap that clears a selection.
+    let tap = UITapGestureRecognizer(target: self, action: #selector(toggleBars))
+    tap.allowedTouchTypes = [UITouch.TouchType.direct.rawValue as NSNumber]
+    tap.delegate = self
+    pdfView.addGestureRecognizer(tap)
+
     navigationItem.rightBarButtonItems = [
       UIBarButtonItem(title: "Open", primaryAction: UIAction { [weak self] _ in self?.pick() }),
+      UIBarButtonItem(title: "Recent", image: UIImage(systemName: "clock"), menu: UIMenu(children: [
+        UIDeferredMenuElement.uncached { [weak self] done in done(self?.recentActions() ?? []) },
+      ])),
       boxItem,
+      UIBarButtonItem(title: "Find", image: UIImage(systemName: "magnifyingglass"), primaryAction: UIAction { [weak self] _ in
+        self?.pdfView.findInteraction.presentFindNavigator(showingReplace: false)
+      }),
+      UIBarButtonItem(title: "Pages", image: UIImage(systemName: "square.grid.3x1.below.line.grid.1x2"),
+                      primaryAction: UIAction { [weak self] _ in self?.thumbs.isHidden.toggle() }),
     ]
   }
 
-  func open(_ url: URL) {
-    let scoped = url.startAccessingSecurityScopedResource()
-    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-    guard let doc = PDFDocument(url: url) else { return }
-    show(doc, title: url.deletingPathExtension().lastPathComponent)
+  // MARK: bars
+
+  func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+  func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+    !boxMode && (pdfView.currentSelection?.string ?? "").isEmpty
+  }
+
+  @objc func toggleBars() {
+    guard let nav = navigationController else { return }
+    let hide = !nav.isNavigationBarHidden
+    nav.setNavigationBarHidden(hide, animated: true)
+    if hide { thumbs.isHidden = true }
+    setNeedsStatusBarAppearanceUpdate()
+  }
+
+  override var prefersStatusBarHidden: Bool { navigationController?.isNavigationBarHidden ?? false }
+
+  // MARK: opening
+
+  static var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
+
+  /// Every way in ends here. A copy handed over (Mail; `inPlace` false) moves into the app's documents; a file opened
+  /// in place is remembered by bookmark.
+  func open(_ url: URL, inPlace: Bool) {
+    if inPlace {
+      let ok = url.startAccessingSecurityScopedResource()
+      load(url, name: Self.name(url), bookmark: try? url.bookmarkData(), ownFile: nil, scoped: ok)
+    } else {
+      let fm = FileManager.default
+      var dest = Self.documents.appendingPathComponent(url.lastPathComponent)
+      var n = 2
+      while fm.fileExists(atPath: dest.path) {
+        dest = Self.documents.appendingPathComponent("\(Self.name(url)) \(n).pdf"); n += 1
+      }
+      do { try fm.moveItem(at: url, to: dest) } catch {
+        do { try fm.copyItem(at: url, to: dest) } catch { return say("Could not keep a copy of \(Self.name(url)).") }
+      }
+      load(dest, name: Self.name(dest), bookmark: nil, ownFile: dest.lastPathComponent, scoped: false)
+    }
+  }
+
+  func open(_ r: Recent) {
+    if let f = r.ownFile {
+      let url = Self.documents.appendingPathComponent(f)
+      guard FileManager.default.fileExists(atPath: url.path) else { return gone(r) }
+      load(url, name: r.name, bookmark: nil, ownFile: f, scoped: false, from: r)
+    } else if let b = r.bookmark {
+      var stale = false
+      guard let url = try? URL(resolvingBookmarkData: b, bookmarkDataIsStale: &stale) else { return gone(r) }
+      let ok = url.startAccessingSecurityScopedResource()
+      load(url, name: r.name, bookmark: stale ? (try? url.bookmarkData()) ?? b : b, ownFile: nil, scoped: ok, from: r)
+    } else { gone(r) }
+  }
+
+  func openLast() { if let r = recents.list.first { open(r) } }
+
+  static func name(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent }
+
+  /// Reads through `NSFileCoordinator`, off the main thread: a file still in iCloud downloads first.
+  func load(_ url: URL, name: String, bookmark: Data?, ownFile: String?, scoped ok: Bool, from: Recent? = nil) {
+    let downloading = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?
+      .ubiquitousItemDownloadingStatus.map { $0 != .current } ?? false
+    if downloading { say("Downloading \(name)…") }
+    DispatchQueue.global(qos: .userInitiated).async {
+      var doc: PDFDocument?, data: Data?, err: NSError?
+      NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &err) { u in
+        doc = PDFDocument(url: u)
+        data = try? Data(contentsOf: u, options: .mappedIfSafe)
+      }
+      DispatchQueue.main.async { [self] in
+        guard let doc, let data else {
+          if ok { url.stopAccessingSecurityScopedResource() }
+          if let from { return gone(from) }
+          return say("Could not open \(name).")
+        }
+        unlock(doc, name: name) { [self] in
+          let id = pdfID(doc.documentRef!, data: data)
+          if let old = recents.list.first(where: { $0.id == id })?.ownFile, old != ownFile {   // one copy is enough
+            try? FileManager.default.removeItem(at: Self.documents.appendingPathComponent(old))
+          }
+          if let s = scoped, s != url { s.stopAccessingSecurityScopedResource() }
+          scoped = ok ? url : nil
+          let r = recents.opened(Recent(id: id, name: name, bookmark: bookmark, ownFile: ownFile))
+          show(doc, title: name)
+          current = r
+          restore(r)
+        }
+      }
+    }
+  }
+
+  /// A password-protected PDF asks until it opens or the person cancels.
+  func unlock(_ doc: PDFDocument, name: String, then: @escaping () -> Void) {
+    guard doc.isLocked else { return then() }
+    let a = UIAlertController(title: "\(name) is locked", message: "Enter its password.", preferredStyle: .alert)
+    a.addTextField { $0.isSecureTextEntry = true; $0.accessibilityIdentifier = "password" }
+    a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [self] _ in say("\(name) is locked.") })
+    a.addAction(UIAlertAction(title: "Open", style: .default) { [self] _ in
+      doc.unlock(withPassword: a.textFields?.first?.text ?? "")
+      unlock(doc, name: name, then: then)
+    })
+    present(a, animated: true)
+  }
+
+  /// A file that is gone: say so and offer Recent.
+  func gone(_ r: Recent) {
+    recents.remove(r.id)
+    let a = UIAlertController(title: "\(r.name) was moved or deleted", message: nil, preferredStyle: .alert)
+    for action in recentActions().prefix(8) { a.addAction(UIAlertAction(title: action.title, style: .default) { _ in action.performWithSender(nil, target: nil) }) }
+    a.addAction(UIAlertAction(title: "Open…", style: .default) { [self] _ in pick() })
+    a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+    DispatchQueue.main.async { [self] in present(a, animated: true) }
+  }
+
+  func recentActions() -> [UIAction] {
+    recents.list.filter { $0.id != current?.id }.map { r in UIAction(title: r.name) { [weak self] _ in self?.open(r) } }
+  }
+
+  func say(_ text: String) {
+    note.text = text
+    note.isHidden = false
   }
 
   func show(_ doc: PDFDocument, title: String) {
+    savePlace()
+    current = nil
+    note.isHidden = true
     pdfView.document = doc
     self.title = title
     // The Pencil draws boxes; it never scrolls.
     scrollPan?.allowedTouchTypes = [UITouch.TouchType.direct, .indirect, .indirectPointer].map { $0.rawValue as NSNumber }
+    scrolling = (pdfView.subviews.first { $0 is UIScrollView } as? UIScrollView)?.observe(\.contentOffset) { [weak self] _, _ in
+      DispatchQueue.main.async { self?.placeChanged() }
+    }
+  }
+
+  // MARK: place
+
+  /// Saved 1 s after scrolling stops, and when the app goes to the background.
+  func placeChanged() {
+    saveSoon?.cancel()
+    let w = DispatchWorkItem { [weak self] in self?.savePlace() }
+    saveSoon = w
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
+    #if DEBUG
+    placeLabel.text = place().map { String(format: "%d %.0f %.2f", $0.page, $0.y, $0.scale) }
+    #endif
+  }
+
+  /// The page under the top of the view (below the bars) and how far down it the view starts, in the page's points as
+  /// shown, so a turned page works too. Measured from the page's frame, not with `currentDestination` and
+  /// `go(to: PDFDestination)`: those two did not give back the same place.
+  func place() -> (page: Int, y: Double, scale: Double)? {
+    let top = pdfView.safeAreaInsets.top
+    guard let doc = pdfView.document, let page = pdfView.page(for: CGPoint(x: pdfView.bounds.midX, y: top), nearest: true)
+    else { return nil }
+    let frame = pdfView.convert(page.bounds(for: pdfView.displayBox), from: page)
+    let fit = abs(pdfView.scaleFactor - pdfView.scaleFactorForSizeToFit) < 0.01
+    return (doc.index(for: page), Double((top - frame.minY) / pdfView.scaleFactor), fit ? 0 : Double(pdfView.scaleFactor))
+  }
+
+  func savePlace() {
+    guard let id = current?.id, let p = place() else { return }
+    recents.update(id) { $0.page = p.page; $0.y = p.y; $0.scale = p.scale }
+  }
+
+  /// The scale first: changing it moves the page. Fit (0) keeps `autoScales`, so a rotation still fits the width.
+  func restore(_ r: Recent) {
+    guard let page = pdfView.document?.page(at: r.page), let sv = scrollPan?.view as? UIScrollView else { return }
+    view.layoutIfNeeded()
+    if r.scale > 0 { pdfView.scaleFactor = CGFloat(r.scale) } else { pdfView.autoScales = true }
+    pdfView.go(to: page)
+    pdfView.layoutIfNeeded()
+    let frame = pdfView.convert(page.bounds(for: pdfView.displayBox), from: page)
+    sv.contentOffset.y += frame.minY + CGFloat(r.y) * pdfView.scaleFactor - pdfView.safeAreaInsets.top
   }
 
   // MARK: Ask Claude in the selection's menu
@@ -155,8 +358,6 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate {
     present(vc, animated: true)
   }
 
-  // MARK: opening
-
   func pick() {
     let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf])
     picker.delegate = self
@@ -164,15 +365,28 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate {
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-    if let url = urls.first { open(url) }
+    if let url = urls.first { open(url, inPlace: true) }
   }
 
   #if DEBUG
+  /// For the UI tests: the place as "page y scale".
+  lazy var placeLabel: UILabel = {
+    let l = UILabel(frame: CGRect(x: 0, y: 0, width: 200, height: 20))
+    l.alpha = 0.02
+    l.accessibilityIdentifier = "place"
+    view.addSubview(l)
+    return l
+  }()
+
   /// For the UI tests: three pages of text, each with a red square in the middle; page 2 is turned by 90 degrees.
-  static func demoDocument() -> PDFDocument {
+  static func demoData(password: String? = nil) -> Data {
     let text = "Page %d. The discount rate rho satisfies rho = 1/beta - 1, where beta is the factor by which "
       + "the household weighs next year's consumption against this year's."
-    let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { ctx in
+    let format = UIGraphicsPDFRendererFormat()
+    if let password {
+      format.documentInfo = [kCGPDFContextUserPassword as String: password, kCGPDFContextOwnerPassword as String: password]
+    }
+    let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792), format: format).pdfData { ctx in
       for n in 1...3 {
         ctx.beginPage()
         (String(format: text, n) as NSString).draw(in: CGRect(x: 72, y: 72, width: 468, height: 300),
@@ -181,9 +395,10 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate {
         UIRectFill(CGRect(x: 256, y: 346, width: 100, height: 100))
       }
     }
+    if password != nil { return data }
     let doc = PDFDocument(data: data)!
     doc.page(at: 1)?.rotation = 90
-    return doc
+    return doc.dataRepresentation()!
   }
   #endif
 }

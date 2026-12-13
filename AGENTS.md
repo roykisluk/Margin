@@ -140,3 +140,22 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   kept as `bookmarkData()` in UserDefaults, survives restarts and reinstalls over the app. The check code, its button
   and its log are gone; the iPad still holds the bookmark under `chatsFolderBookmark`, which Settings (Task 7) can
   reuse. Check 3 (the unattended weekly reinstall) is still to do, in Task 9.
+- 2026-12-13. Task 5 steps 0-3 (reading). `Recent` got an `id` field the plan did not have: the PDF's `pdfID`, so a
+  Mail copy and the same file in Files are one entry with one place, and a second copy of a PDF replaces the first in
+  Documents. Every way in goes through `open(_:inPlace:)`; an in-place file keeps its security-scoped access while it
+  is shown (PDFKit reads pages lazily) and is read through `NSFileCoordinator` off the main thread.
+- 2026-12-13. Symptom: the place came back wrong after a relaunch (a page or two off, or clamped at the end). Root
+  cause: `currentDestination` gave a point near the bottom of the view, while `go(to: PDFDestination)` puts its point at
+  the top, so the two don't round-trip. Fix: `place()` measures the page under the top of the safe area from the
+  page's frame (`convert(page.bounds, from: page)`), in page points as shown; `restore` goes to the page, then moves
+  PDFKit's scroll view by the difference. A new PDF goes through the same path with y 0, which also keeps page 1 from
+  starting under the bar (the document is now set after the first layout, since it loads off the main thread).
+- 2026-12-13. Symptom: in Box mode, a slip (a 30 x 4 point drag) hid the bars and the Box button with them. Root
+  cause: the bars' tap recognizer took it as a tap. Fix: no bar toggling in Box mode.
+- 2026-12-13. UI tests for reading (`ReadingTests`): relaunch keeps page, height and zoom; tap hides and shows the
+  bars, the tap that clears a selection doesn't; a password PDF asks and opens; a deleted file says so. Launch flags
+  (Debug): `-demo` empties Recents and Documents, then opens the generated PDF as a copy handed over (the Mail path);
+  `-zoom` zooms in (XCUITest's `pinch` did not zoom PDFKit in the simulator); `-locked` needs the password "margin"
+  (made with `UIGraphicsPDFRendererFormat.documentInfo`; written as the renderer made it, since
+  `dataRepresentation()` of a locked document is no use); `-gone` deletes the last PDF's own copy first. The place is
+  read from a nearly transparent label, `place` ("page y scale"), in Debug builds only.
