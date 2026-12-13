@@ -162,10 +162,12 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate, UIGest
       .ubiquitousItemDownloadingStatus.map { $0 != .current } ?? false
     if downloading { say("Downloading \(name)…") }
     DispatchQueue.global(qos: .userInitiated).async {
-      var doc: PDFDocument?, data: Data?, err: NSError?
+      var doc: PDFDocument?, data: Data?, err: NSError?, id: String?
       NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &err) { u in
         doc = PDFDocument(url: u)
         data = try? Data(contentsOf: u, options: .mappedIfSafe)
+        // A PDF without its own ID is hashed: here, not on the main thread. A locked one waits for its password.
+        if let doc, let data, !doc.isLocked { id = pdfID(doc.documentRef!, data: data) }
       }
       DispatchQueue.main.async { [self] in
         guard let doc, let data else {
@@ -174,7 +176,7 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate, UIGest
           return say("Could not open \(name).")
         }
         unlock(doc, name: name) { [self] in
-          let id = pdfID(doc.documentRef!, data: data)
+          let id = id ?? pdfID(doc.documentRef!, data: data)
           if let old = recents.list.first(where: { $0.id == id })?.ownFile, old != ownFile {   // one copy is enough
             try? FileManager.default.removeItem(at: Self.documents.appendingPathComponent(old))
           }
@@ -229,6 +231,15 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate, UIGest
     self.title = title
     // The Pencil draws boxes; it never scrolls.
     scrollPan?.allowedTouchTypes = [UITouch.TouchType.direct, .indirect, .indirectPointer].map { $0.rawValue as NSNumber }
+    // ponytail: PDFKit's double tap (zoom), found by type in its views; it would also hide the bars. Recheck after
+    // iPadOS updates (`testDoubleTapKeepsBars`).
+    if let tap = pdfView.gestureRecognizers?.first(where: { $0.delegate === self }) {
+      func doubleTaps(_ v: UIView) -> [UIGestureRecognizer] {
+        (v.gestureRecognizers ?? []).filter { ($0 as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 }
+          + v.subviews.flatMap(doubleTaps)
+      }
+      doubleTaps(pdfView).forEach { tap.require(toFail: $0) }
+    }
     scrolling = (pdfView.subviews.first { $0 is UIScrollView } as? UIScrollView)?.observe(\.contentOffset) { [weak self] _, _ in
       DispatchQueue.main.async { self?.placeChanged() }
     }

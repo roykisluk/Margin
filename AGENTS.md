@@ -159,3 +159,8 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   (made with `UIGraphicsPDFRendererFormat.documentInfo`; written as the renderer made it, since
   `dataRepresentation()` of a locked document is no use); `-gone` deletes the last PDF's own copy first. The place is
   read from a nearly transparent label, `place` ("page y scale"), in Debug builds only.
+- 2026-12-13. Symptom: a double tap (PDFKit's zoom) also hid the bars. Root cause: the bars' single tap fired on the
+  first tap. Fix: it waits for PDFKit's double-tap recognizers to fail, found by type in PDFView's views
+  (`ponytail:`; `testDoubleTapKeepsBars` catches a change). A PDF with no ID of its own is now hashed off the main
+  thread. For timings on the iPad, install a Release build (`-configuration Release`; free-account signing takes it):
+  Debug also updates the test label on every scroll frame.

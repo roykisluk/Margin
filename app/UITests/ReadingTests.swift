@@ -67,6 +67,16 @@ final class ReadingTests: XCTestCase {
     XCTAssertTrue(box.isHittable)
   }
 
+  /// PDFKit's double tap zooms; it must not also hide the bars.
+  func testDoubleTapKeepsBars() {
+    launch(["-demo"])
+    _ = place()
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).doubleTap()
+    sleep(1)
+    shot("double tap")
+    XCTAssertTrue(app.buttons["Box"].isHittable)
+  }
+
   func testTapThatClearsSelectionKeepsBars() {
     launch(["-demo"])
     _ = place()
