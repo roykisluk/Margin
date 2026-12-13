@@ -269,3 +269,14 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   crosses between them. Tailscale itself cannot carry the install: `devicectl` finds devices only through Bonjour, and
   `devicectl manage pair` takes only a device "discovered by CoreDevice", with no connect-by-address option. A
   third-party route (pymobiledevice3's network tunnel) was not tried.
+- 2026-12-13. Task 9, the weekly reinstall: `tools/reinstall.sh`, run daily at 11:00 by a launchd agent. Symptom: the
+  job, run from the repository, failed with "Operation not permitted" (exit 126). Root cause: launchd's processes may
+  not read the Downloads folder (macOS privacy), where the repository lives. Fix: `reinstall.sh --install` copies the
+  script, `app/Local.xcconfig` and a clone of the repository (from GitHub, so only pushed work is built) to
+  `~/.local/state/margin/`, and the job runs that copy; run `--install` again after changing either file. Checked
+  through launchd: iPad away, it fails quietly (6 days left); iPad on the cable, it built main and installed (exit
+  0). With the expiry set to tomorrow and the iPad away, it called the notification (not seen on screen by me). Not
+  yet exercised: the branch that deletes a profile with under 6 days left and builds again.
+- 2026-12-13. The sidebar closes when swiped to the left, or on a tap (finger) or click (pointer) on the page; that
+  tap then leaves the bars alone. Asked for by the person. Test: `SidebarTests.testSidebarCloses`. A trackpad's
+  two-finger swipe does not close it (a swipe recognizer sees only touches).
