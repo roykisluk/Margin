@@ -275,7 +275,7 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   script, `app/Local.xcconfig` and a clone of the repository (from GitHub, so only pushed work is built) to
   `~/.local/state/margin/`, and the job runs that copy; run `--install` again after changing either file. Checked
   through launchd: iPad away, it fails quietly (6 days left); iPad on the cable, it built main and installed (exit
-  0). With the expiry set to tomorrow and the iPad away, it called the notification (not seen on screen by me). Not
+  0). With the expiry set to tomorrow and the iPad away, the notification showed on screen (confirmed by the person). Not
   yet exercised: the branch that deletes a profile with under 6 days left and builds again.
 - 2026-12-13. The sidebar closes when swiped to the left, or on a tap (finger) or click (pointer) on the page; that
   tap then leaves the bars alone. Asked for by the person. Test: `SidebarTests.testSidebarCloses`. A trackpad's
