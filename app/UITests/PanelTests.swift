@@ -58,7 +58,8 @@ final class PanelTests: XCTestCase {
     sleep(1)
     shot("two branches")
     // Answer 1 now has two branches (rows "Why?" and "And beta?"): see the screenshot. Querying the web view once it
-    // holds <details> rows hung XCTest here (iOS 27.2 simulator), so nothing in it is read after this point.
+    // holds <details> rows hung XCTest here (iOS 27.2 simulator), so the saved turns are read instead.
+    XCTAssertEqual(app.staticTexts["branches"].label, "2")
   }
 
   /// Stop keeps the partial answer, marked incomplete, with Retry; Retry writes it again in full.
@@ -74,6 +75,22 @@ final class PanelTests: XCTestCase {
     app.webViews.buttons["Retry"].tap()
     waitAnswer { $0.hasPrefix("Answer 2:") && !$0.hasSuffix("[incomplete]") }
     XCTAssertFalse(app.webViews.staticTexts["The answer stopped before the end."].exists)
+  }
+
+  /// A Retry that fails keeps the partial answer it was to replace.
+  func testFailedRetryKeepsPartial() {
+    launch(["-offline2"])
+    app.webViews.buttons["Ask"].firstMatch.tap()
+    waitAnswer { $0 == "writing" }
+    sleep(1)
+    app.webViews.buttons["Stop"].tap()
+    waitAnswer { $0.hasSuffix("[incomplete]") }
+    let partial = answer
+    app.webViews.buttons["Retry"].tap()
+    let err = app.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS 'No connection'")).firstMatch
+    XCTAssertTrue(err.waitForExistence(timeout: 10))
+    XCTAssertEqual(answer, partial)
+    XCTAssertTrue(answer.hasPrefix("Answer 1:"), answer)
   }
 
   /// No connection: the question stays, the panel says why, and Retry asks again.

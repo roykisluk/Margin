@@ -231,3 +231,7 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   `PanelTests` answers through the Debug `-stub` launch flag (`StubAnswers`, a URLProtocol; `-offline` fails the
   first ask), so Stop, Retry and offline run without the relay. "In full" asks "Answer in full this time: the whole
   argument, step by step." (wording chosen here; the plan named only the button).
+- 2026-12-13. Symptom (found in review, before use): a Retry that failed lost the partial answer it was to replace, and
+  follow-ups asked from it lost their parent. Root cause: `retry` removed the old turn before the new one had text.
+  Fix: `Run.previous` is saved in its place until the new reply has text. Test: `testFailedRetryKeepsPartial`
+  (`-offline2` fails the second ask). The branch test reads the saved turns through the Debug probe `branches`.

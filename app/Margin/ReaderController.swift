@@ -307,6 +307,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIS
     #if DEBUG
     _ = marksProbe
     _ = answerProbe
+    _ = branchProbe
     placeLabel.text = place().map { String(format: "%d %.0f %.2f", $0.page, $0.y, $0.scale) }
     #endif
   }
@@ -538,24 +539,26 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIS
     guard run == nil, var q = chat, let user = q.turns.first(where: { $0.id == userID }) else { return }
     let old = q.turns.first { $0.parent == userID && $0.role == "assistant" }
     q.turns.removeAll { $0.id == old?.id }
-    start(q, user, replyID: old?.id ?? Question.newID())
+    start(q, user, replacing: old)
   }
 
   /// An answer being written. Saved with its question as it comes (the reply once it has text), marked incomplete
-  /// until it ends; a kill, an error or Stop leaves it so.
+  /// until it ends; a kill, an error or Stop leaves it so. A retried partial answer stays until the new one has text.
   final class Run {
     var q: Question
     let user: Turn
     var reply: Turn
+    let previous: Turn?
     let pdf: String
     var task: Task<Void, Never>?
-    init(q: Question, user: Turn, replyID: String, pdf: String) {
-      self.q = q; self.user = user; self.pdf = pdf
-      reply = Turn(id: replyID, role: "assistant", content: "", parent: user.id, model: claudeModel, incomplete: true)
+    init(q: Question, user: Turn, previous: Turn?, pdf: String) {
+      self.q = q; self.user = user; self.previous = previous; self.pdf = pdf
+      reply = Turn(id: previous?.id ?? Question.newID(), role: "assistant", content: "", parent: user.id, model: claudeModel,
+                   incomplete: true)
     }
     var saved: Question {
       var s = q
-      if !reply.content.isEmpty { s.turns.append(reply) }
+      if let t = reply.content.isEmpty ? previous : reply { s.turns.append(t) }
       s.updatedAt = Date()
       return s
     }
@@ -568,10 +571,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIS
   }
 
   /// Saves the question with its user turn at once, then the answer about once a second, then the finished answer.
-  func start(_ q: Question, _ user: Turn, replyID: String = Question.newID()) {
+  func start(_ q: Question, _ user: Turn, replacing previous: Turn? = nil) {
     guard let relay = Self.relay, let url = pdfView.document?.documentURL, let pdf = current?.id,
           let page = pdfView.document?.page(at: q.page) else { return }
-    let r = Run(q: q, user: user, replyID: replyID, pdf: pdf)
+    let r = Run(q: q, user: user, previous: previous, pdf: pdf)
     run = r
     save(r)
     marks.questions = store.load(pdf)   // its mark shows at once
@@ -657,6 +660,20 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIS
       guard let self else { return "" }
       if run != nil { return "writing" }
       return chat?.turns.last { $0.role == "assistant" }.map { $0.content + ($0.incomplete == true ? " [incomplete]" : "") } ?? ""
+    }
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests: the most questions asked from one answer of the open question.
+  lazy var branchProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 80, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "branches"
+    l.accessibilityIdentifier = "branches"
+    l.read = { [weak self] in
+      let asked = (self?.chat?.turns ?? []).filter { $0.role == "user" }.compactMap(\.parent)
+      return String(Dictionary(grouping: asked) { $0 }.values.map(\.count).max() ?? 0)
     }
     view.addSubview(l)
     return l

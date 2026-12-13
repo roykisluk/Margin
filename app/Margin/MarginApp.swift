@@ -39,7 +39,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   /// `-turned` it then goes to page 2, with `-zoom` it zooms in twice; `-locked` makes it need the password "margin"; `-mark` adds a question asked before, boxed
   /// on page 1's red square, and one in page 2's top left corner. `-gone` deletes the last PDF's
   /// own copy, so tapping it in the library finds it gone. `-stub` answers without the relay (`StubAnswers`), and with
-  /// `-offline` the first ask finds no connection.
+  /// `-offline` (`-offline2`) the first (second) ask finds no connection.
   func demo() -> Bool {
     let args = CommandLine.arguments, fm = FileManager.default
     if args.contains("-gone"), let f = reader.recents.list.first?.ownFile {
@@ -85,7 +85,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
 #if DEBUG
 /// For the UI tests (`-stub`): each answer is "Answer n: …" with an equation, in eight pieces half a second apart, so
-/// there is time to press Stop. With `-offline` the first one fails as if there were no connection.
+/// there is time to press Stop. With `-offline` the first one fails as if there were no connection, with `-offline2`
+/// the second.
 final class StubAnswers: URLProtocol {
   static var count = 0
   private var stopped = false
@@ -94,7 +95,8 @@ final class StubAnswers: URLProtocol {
 
   override func startLoading() {
     Self.count += 1
-    if Self.count == 1, CommandLine.arguments.contains("-offline") {
+    let args = CommandLine.arguments, failing = args.contains("-offline") ? 1 : args.contains("-offline2") ? 2 : 0
+    if Self.count == failing {
       return client!.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
     }
     let pieces = ["Answer \(Self.count): ", "the discount ", "rate is ", "$\\rho = 1/\\beta - 1$", ", so a ", "patient household ",
