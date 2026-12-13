@@ -6,7 +6,7 @@ import MarginCore
 
 /// The PDF, its opening and place, and the two ways to mark a question: Ask Claude in the selection's menu, or a box
 /// (the Pencil always draws one; a finger draws one after the Box button).
-final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UISheetPresentationControllerDelegate {
+final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   let pdfView = PDFView()
   let thumbs = PDFThumbnailView()
   let note = UILabel()
@@ -20,7 +20,6 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIS
   let boxView = UIView()
   let marks = PageMarks()
   lazy var sidebar = Sidebar(marks: marks)
-  lazy var sideWidth = sidebar.widthAnchor.constraint(equalToConstant: 0)
   lazy var boxItem = UIBarButtonItem(title: "Box", primaryAction: UIAction { [weak self] _ in self?.boxMode.toggle() })
 
   /// Box mode: one finger draws the next box, two fingers scroll and pinch. It turns itself off after a box.
@@ -53,24 +52,14 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIS
       guard let self, let pdf = current?.id, let q = store.load(pdf).first(where: { $0.id == id }) else { return }
       openChat(q)
     }
-    sidebar.isHidden = true
     sidebar.onPick = { [weak self] q in
       guard let self, let page = pdfView.document?.page(at: q.page) else { return }
       pdfView.go(to: page)
       marks.onOpen(q.id, page)
     }
     marks.onChange = { [weak self] in self?.sidebar.reload() }
-    sidebar.onClose = { [weak self] in self?.toggleSidebar() }
-    for v in [sidebar, pdfView] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
-    NSLayoutConstraint.activate([
-      sidebar.leadingAnchor.constraint(equalTo: view.leadingAnchor), sideWidth,
-      sidebar.topAnchor.constraint(equalTo: view.topAnchor), sidebar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-      pdfView.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor), pdfRight,
-      pdfView.topAnchor.constraint(equalTo: view.topAnchor), pdfView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-    ])
     panel.onMessage = { [weak self] in self?.handle($0) }
-    placePanel()   // loads the panel's page now, so a question opens at once
-    registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _) in self.placePanel() }
+    setUpColumn()
 
     for (g, types) in [(pencilPan, [UITouch.TouchType.pencil]), (fingerPan, [.direct, .indirectPointer])] {
       g.allowedTouchTypes = types.map { $0.rawValue as NSNumber }
@@ -104,18 +93,19 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIS
       note.widthAnchor.constraint(lessThanOrEqualTo: g.widthAnchor, multiplier: 0.7),
     ])
 
-    // A tap on the page hides or shows the bars, unless it is the tap that clears a selection; while the sidebar is
+    // A tap on the page hides or shows the bars, unless it is the tap that clears a selection; while the column is
     // open, a tap or a click on the page closes it instead.
     let tap = UITapGestureRecognizer(target: self, action: #selector(toggleBars))
     tap.allowedTouchTypes = [UITouch.TouchType.direct.rawValue as NSNumber]
-    let click = UITapGestureRecognizer(target: self, action: #selector(closeSidebar))
+    let click = UITapGestureRecognizer(target: self, action: #selector(closeColumn))
     click.allowedTouchTypes = [UITouch.TouchType.indirectPointer.rawValue as NSNumber]
     for g in [tap, click] { g.delegate = self; pdfView.addGestureRecognizer(g) }
 
-    navigationItem.leftItemsSupplementBackButton = true
-    navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Questions", image: UIImage(systemName: "list.bullet"),
-                                                       primaryAction: UIAction { [weak self] _ in self?.toggleSidebar() })
-    navigationItem.rightBarButtonItems = [
+    navigationItem.rightBarButtonItems = [   // the first is the rightmost, above the column
+      UIBarButtonItem(title: "Questions", image: UIImage(systemName: "list.bullet"), primaryAction: UIAction { [weak self] _ in
+        guard let self else { return }
+        setColumn(!columnOpen)
+      }),
       boxItem,
       UIBarButtonItem(title: "Find", image: UIImage(systemName: "magnifyingglass"), primaryAction: UIAction { [weak self] _ in
         self?.pdfView.findInteraction.presentFindNavigator(showingReplace: false)
@@ -134,41 +124,37 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIS
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
     guard isMovingFromParent else { return }
-    closeChat()
+    setColumn(false, animated: false)
     current = nil
     marks.questions = []
     pdfView.document = nil
     title = nil
   }
 
-  /// Shows or hides this PDF's questions on the left; the page stays where it was. Where the PDF would be left under
-  /// 420 points, the chat panel closes.
-  func toggleSidebar() {
-    keepingPlace {
-      sidebar.isHidden.toggle()
-      sideWidth.constant = sidebar.isHidden ? 0 : 300
-      if !sidebar.isHidden, chat != nil, traitCollection.horizontalSizeClass != .compact, !bothFit(view.bounds.width) {
-        chat = nil
-        marks.openID = nil
-      }
-      fit(view.bounds.size)
-    }
-  }
-
-  @objc func closeSidebar() { if !sidebar.isHidden { toggleSidebar() } }
-
   // MARK: bars
 
-  func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+  func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+    g !== edgePan && g !== columnPan
+  }
 
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool { !(touch.view is PageMarks.Mark) }
 
   func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-    !boxMode && (pdfView.currentSelection?.string ?? "").isEmpty
+    if g === edgePan { return true }
+    if g === columnPan {   // only a drag to the right; up and down scroll the list or the chat
+      let v = columnPan.velocity(in: view)
+      return v.x > abs(v.y)
+    }
+    return !boxMode && (pdfView.currentSelection?.string ?? "").isEmpty
+  }
+
+  /// The page's and the column's own scrolling wait until a drag is known not to move the column.
+  func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+    (g === edgePan || g === columnPan) && other is UIPanGestureRecognizer && other !== edgePan && other !== columnPan
   }
 
   @objc func toggleBars() {
-    if !sidebar.isHidden { return toggleSidebar() }
+    if columnOpen { return setColumn(false) }
     guard let nav = navigationController else { return }
     let hide = !nav.isNavigationBarHidden
     nav.setNavigationBarHidden(hide, animated: true)
@@ -453,68 +439,143 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIS
     if let id = current?.id { marks.questions = store.load(id) }
   }
 
-  /// Opens a question (new, or asked before) in the panel.
-  func openChat(_ q: Question) {
-    let was = chat
-    chat = q
-    marks.openID = q.id
-    showChat()
-    if was == nil { placePanel() }
+  // MARK: the column
+
+  /// On the right: this PDF's questions, and a question's chat over them. It slides in from the right edge with a
+  /// swipe (the left edge stays iOS's way back to the library) and out with a swipe to the right, a tap on the page or
+  /// the list button. It sits beside the page, which narrows once the column is in; in compact width it covers the
+  /// page.
+  let column = UIView()
+  var columnOpen = false
+  var dragging = false
+  lazy var columnX = column.leadingAnchor.constraint(equalTo: view.trailingAnchor)   // 0 closed, -width open
+  lazy var columnW = column.widthAnchor.constraint(equalToConstant: 300)
+  lazy var edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(dragColumn))
+  lazy var columnPan = UIPanGestureRecognizer(target: self, action: #selector(dragColumn))
+
+  func setUpColumn() {
+    column.isHidden = true
+    column.backgroundColor = .secondarySystemBackground
+    for v in [pdfView, column] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+    addChild(panel)
+    let line = UIView()   // the column's edge against the page
+    line.backgroundColor = .separator
+    for v in [sidebar, panel.view!, line] { v.translatesAutoresizingMaskIntoConstraints = false; column.addSubview(v) }
+    panel.didMove(toParent: self)
+    panel.view.isHidden = true
+    NSLayoutConstraint.activate([
+      pdfView.leadingAnchor.constraint(equalTo: view.leadingAnchor), pdfRight,
+      pdfView.topAnchor.constraint(equalTo: view.topAnchor), pdfView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      columnX, columnW, column.topAnchor.constraint(equalTo: view.topAnchor), column.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      sidebar.leadingAnchor.constraint(equalTo: column.leadingAnchor), sidebar.trailingAnchor.constraint(equalTo: column.trailingAnchor),
+      sidebar.topAnchor.constraint(equalTo: column.topAnchor), sidebar.bottomAnchor.constraint(equalTo: column.bottomAnchor),
+      panel.view.leadingAnchor.constraint(equalTo: column.leadingAnchor), panel.view.trailingAnchor.constraint(equalTo: column.trailingAnchor),
+      panel.view.topAnchor.constraint(equalTo: column.safeAreaLayoutGuide.topAnchor),
+      panel.view.bottomAnchor.constraint(equalTo: column.bottomAnchor),
+      line.leadingAnchor.constraint(equalTo: column.leadingAnchor), line.widthAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
+      line.topAnchor.constraint(equalTo: column.topAnchor), line.bottomAnchor.constraint(equalTo: column.bottomAnchor),
+    ])
+    edgePan.edges = .right
+    for g in [edgePan, columnPan] { g.delegate = self }
+    view.addGestureRecognizer(edgePan)
+    column.addGestureRecognizer(columnPan)
+    registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _) in self.keepingPlace { self.fit(self.view.bounds.size) } }
   }
 
-  func closeChat() {
-    chat = nil
-    marks.openID = nil
-    placePanel()
-  }
+  override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .right }
 
-  /// Regular width: a column on the right, 38% of the width. Compact: a sheet from below. The page keeps its place.
-  func placePanel() {
-    let sheet = chat != nil && traitCollection.horizontalSizeClass == .compact
-    if !sheet, panel.presentingViewController != nil { panel.dismiss(animated: false) }
-    if sheet {
-      if panel.parent === self { panel.willMove(toParent: nil); panel.view.removeFromSuperview(); panel.removeFromParent() }
-      if panel.presentingViewController == nil {
-        panel.modalPresentationStyle = .pageSheet
-        if let s = panel.sheetPresentationController {
-          s.detents = [.medium(), .large()]
-          s.prefersGrabberVisible = true
-          s.largestUndimmedDetentIdentifier = .medium
-          s.delegate = self
-        }
-        present(panel, animated: true)
-      }
-    } else if panel.parent == nil {
-      addChild(panel)
-      panel.view.translatesAutoresizingMaskIntoConstraints = false
-      view.addSubview(panel.view)
-      NSLayoutConstraint.activate([
-        panel.view.leadingAnchor.constraint(equalTo: pdfView.trailingAnchor),
-        panel.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        panel.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor), panel.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-      ])
-      panel.didMove(toParent: self)
+  /// Opens or closes the column. Opening slides it in over the page, then the page narrows; closing widens the page
+  /// under it first, then slides it out. Closing also closes the question in it. The page keeps its place.
+  func setColumn(_ open: Bool, animated: Bool = true) {
+    columnOpen = open
+    sizeColumn(view.bounds.size)
+    if !open, chat != nil { chat = nil; marks.openID = nil }
+    if open { sidebar.reload() }
+    column.isHidden = false
+    if !open { keepingPlace { pdfRight.constant = 0 } }
+    view.layoutIfNeeded()
+    UIView.animate(withDuration: animated ? 0.3 : 0, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0) {
+      self.columnX.constant = open ? -self.columnW.constant : 0
+      self.view.layoutIfNeeded()
+    } completion: { _ in
+      guard self.columnOpen == open, !self.dragging else { return }
+      if open { self.keepingPlace { self.fit(self.view.bounds.size) } }
+      else { self.column.isHidden = true; self.panel.view.isHidden = true }
     }
-    keepingPlace { fit(view.bounds.size) }
   }
 
-  /// The column's width. Where the PDF would be left under 420 points, the sidebar goes (the web reader also keeps
-  /// its list out of the way when narrow).
+  @objc func closeColumn() { if columnOpen { setColumn(false) } }
+
+  /// The column follows the finger: in from the right edge, or out to the right. Let go past halfway, or with a flick,
+  /// and it finishes the move; otherwise it goes back.
+  @objc func dragColumn(_ g: UIPanGestureRecognizer) {
+    let w = columnW.constant, opening = g === edgePan
+    switch g.state {
+    case .began:
+      dragging = true
+      sizeColumn(view.bounds.size)
+      column.isHidden = false
+      if opening { sidebar.reload() } else { keepingPlace { pdfRight.constant = 0 } }   // the page widens under it
+    case .changed:
+      columnX.constant = min(0, max(-w, (opening ? 0 : -w) + g.translation(in: view).x))
+    default:
+      dragging = false
+      let v = g.velocity(in: view).x
+      let open = g.state != .ended ? !opening : abs(v) > 300 ? v < 0 : columnX.constant < -w / 2
+      setColumn(open)
+    }
+  }
+
+  /// The column's width: 38% of the window, all of it in compact width. Where it sits beside the page, the page
+  /// ends at its left edge.
   func fit(_ size: CGSize) {
-    let open = chat != nil && traitCollection.horizontalSizeClass != .compact
-    if open, !sidebar.isHidden, !bothFit(size.width) { sidebar.isHidden = true; sideWidth.constant = 0 }
-    pdfRight.constant = open ? -(size.width * 0.38).rounded() : 0
+    let compact = sizeColumn(size)
+    guard !dragging else { return }
+    columnX.constant = columnOpen ? -columnW.constant : 0
+    pdfRight.constant = columnOpen && !compact ? -columnW.constant : 0
   }
 
-  /// Room for the sidebar (300 points), the column and 420 points of PDF.
-  func bothFit(_ width: CGFloat) -> Bool { width - 300 - (width * 0.38).rounded() >= 420 }
+  @discardableResult func sizeColumn(_ size: CGSize) -> Bool {
+    let compact = traitCollection.horizontalSizeClass == .compact
+    columnW.constant = compact ? size.width : (size.width * 0.38).rounded()
+    return compact
+  }
 
   override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
     super.viewWillTransition(to: size, with: coordinator)
     coordinator.animate(alongsideTransition: { [weak self] _ in self?.fit(size) })
   }
 
-  func presentationControllerDidDismiss(_ p: UIPresentationController) { closeChat() }   // the sheet swiped away
+  /// Opens a question (new, or asked before) in the column, over the list.
+  func openChat(_ q: Question) {
+    let was = chat
+    chat = q
+    marks.openID = q.id
+    showChat()
+    guard was == nil else { return }
+    panel.view.isHidden = false
+    if columnOpen {   // slides in over the list
+      panel.view.transform = CGAffineTransform(translationX: columnW.constant, y: 0)
+      UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0) { self.panel.view.transform = .identity }
+    } else {
+      setColumn(true)
+    }
+  }
+
+  /// Back to the list: the chat slides off to the right.
+  func closeChat() {
+    guard chat != nil else { return }
+    chat = nil
+    marks.openID = nil
+    sidebar.reload()
+    UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0) {
+      self.panel.view.transform = CGAffineTransform(translationX: self.columnW.constant, y: 0)
+    } completion: { _ in
+      guard self.chat == nil else { return }
+      self.panel.view.isHidden = true
+      self.panel.view.transform = .identity
+    }
+  }
 
   /// The page stays where it was while the panes beside it change.
   func keepingPlace(_ change: () -> Void) {

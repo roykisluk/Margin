@@ -37,11 +37,6 @@ final class ChatPanel: UIViewController, WKNavigationDelegate {
     web.frame = view.bounds
     web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     view.addSubview(web)
-    let line = UIView()   // the panel's edge against the page
-    line.backgroundColor = .separator
-    line.frame = CGRect(x: 0, y: 0, width: 1 / UIScreen.main.scale, height: view.bounds.height)
-    line.autoresizingMask = [.flexibleHeight, .flexibleRightMargin]
-    view.addSubview(line)
     #if DEBUG
     view.addSubview(probe)
     #endif

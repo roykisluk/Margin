@@ -283,3 +283,13 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
 - 2026-12-13. Symptom: Alfred (and Spotlight) listed seven "Margin" apps: every build product in `app/build`. Fix: the
   build folder is `app/build.noindex` (Spotlight skips a folder whose name ends in `.noindex`); use
   `-derivedDataPath app/build.noindex` everywhere. The installed copy is `/Applications/Margin.app`.
+- 2026-12-13. Decision (asked for by the person): one column on the right holds this PDF's questions, and a question's
+  chat slides in over the list ("‹ Questions" goes back). It opens with a swipe in from the right edge and follows the
+  finger; a swipe to the right, a tap or click on the page, or the list button (now rightmost in the bar) closes it.
+  The left edge stays iOS's swipe back to the library. One width, 38% of the window; it sits beside the page, which
+  narrows once when the column is in (during a drag the column lies over the page: reflowing PDFKit on every frame
+  would stutter); in compact width it covers the page. This replaces the left sidebar, the right chat column, the
+  compact-width sheet and the 420-point rule. The column's pans make the page's and the list's own pans wait for them
+  to fail (`shouldBeRequiredToFailBy`), and begin only for a horizontal drag. Test: `testColumnSwipesAndCloses` (an
+  XCUITest drag from x 0.999 counts as an edge swipe). One full run stalled 250 s inside XCUITest before a drag and then
+  failed on a screenshot timeout; the same tests alone and a second full run passed (27 of 27).

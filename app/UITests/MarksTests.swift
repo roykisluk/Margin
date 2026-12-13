@@ -55,7 +55,7 @@ final class MarksTests: XCTestCase {
     XCTAssertTrue(app.webViews.staticTexts["A red square."].waitForExistence(timeout: 5))   // drawn by the panel
     XCTAssertTrue(marks().contains { $0.open })
     shot("reopened")
-    app.webViews.buttons["Close"].tap()   // the panel goes; the mark is no longer open
+    app.webViews.buttons["Back to questions"].tap()   // back to the list; the mark is no longer open
     sleep(2)
     XCTAssertFalse(marks().contains { $0.open })
   }
@@ -151,22 +151,26 @@ final class SidebarTests: XCTestCase {
     XCTAssertLessThan(wide[0][1], app.frame.height / 3)
   }
 
-  /// Swiping the sidebar to the left closes it; so does a tap on the page, which then leaves the bars alone.
-  func testSidebarCloses() {
+  /// The column opens with a swipe in from the right edge and closes with a swipe to the right; a tap on the page also
+  /// closes it, and then leaves the bars alone.
+  func testColumnSwipesAndCloses() {
     let app = XCUIApplication()
     app.launchArguments = ["-demo", "-mark"]
     app.launch()
     XCTAssertTrue(app.staticTexts["place"].waitForExistence(timeout: 5))
     sleep(2)
     let side = app.tables["sidebar"]
-    app.buttons["Questions"].tap()
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.999, dy: 0.5))
+      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)))
     XCTAssertTrue(side.waitForExistence(timeout: 2))
-    side.swipeLeft()
+    sleep(1)
+    XCTAssertGreaterThan(side.frame.minX, app.frame.width / 2)   // on the right
+    side.swipeRight()
     XCTAssertTrue(side.waitForNonExistence(timeout: 2))
 
     app.buttons["Questions"].tap()
     XCTAssertTrue(side.waitForExistence(timeout: 2))
-    app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.85)).tap()   // the page, away from the marks
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.85)).tap()   // the page, away from the marks
     XCTAssertTrue(side.waitForNonExistence(timeout: 2))
     XCTAssertTrue(app.buttons["Questions"].isHittable)   // the bars stayed
   }
