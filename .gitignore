@@ -6,3 +6,4 @@ app/Margin.xcodeproj/
 app/Local.xcconfig
 app/build/
 app/Core/.build/
+app/Margin/Info.plist

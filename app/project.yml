@@ -1,0 +1,48 @@
+# XcodeGen: `xcodegen -s app/project.yml` writes app/Margin.xcodeproj (git-ignored).
+# Team and bundle ID come from Local.xcconfig (git-ignored; copy Local.example.xcconfig).
+name: Margin
+options:
+  deploymentTarget:
+    iOS: "18.0"
+configFiles:
+  Debug: Local.xcconfig
+  Release: Local.xcconfig
+packages:
+  MarginCore:
+    path: Core
+targets:
+  Margin:
+    type: application
+    platform: iOS
+    supportedDestinations: [iOS, macCatalyst]
+    sources: [Margin]
+    dependencies:
+      - package: MarginCore
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "2,6"            # iPad and Mac
+        SUPPORTS_MACCATALYST: YES
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_APP_SANDBOX: NO                   # the Mac build is never distributed
+        GENERATE_INFOPLIST_FILE: YES
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+    info:
+      path: Margin/Info.plist
+      properties:
+        CFBundleDisplayName: Margin
+        LSSupportsOpeningDocumentsInPlace: true
+        UISupportsDocumentBrowser: false
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: PDF
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.adobe.pdf]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
