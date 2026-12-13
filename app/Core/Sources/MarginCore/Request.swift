@@ -18,6 +18,9 @@ How to answer:
 - No preamble, no restating the question.
 """
 
+/// What an empty question asks, as in reader.js (DEFAULT_Q).
+public let defaultQuestion = "Explain this in plain words"
+
 /// tree.js's withQuote.
 func withQuote(_ question: String, _ quote: String?) -> String {
   guard let quote, !quote.isEmpty else { return question }

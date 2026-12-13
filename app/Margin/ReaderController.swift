@@ -365,10 +365,13 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     let label = UILabel()
     label.numberOfLines = 3
     label.accessibilityIdentifier = "question"
+    #if !DEBUG
+    label.isHidden = true   // where the mark is, for the UI tests
+    #endif
     label.text = String(format: "Page %d · x %.3f y %.3f w %.3f h %.3f\n%@",
                         q.page + 1, q.rect.x, q.rect.y, q.rect.w, q.rect.h, String(q.text.prefix(300)))
     let field = UITextField()
-    field.placeholder = "Ask about the marked area (or leave empty)"
+    field.placeholder = defaultQuestion
     field.borderStyle = .roundedRect
     field.returnKeyType = .send
     let answer = UITextView()
@@ -396,7 +399,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     guard let relay = Self.relay else { view.text = "No relay set (MARGIN_RELAY in Local.xcconfig)."; return }
     guard let url = pdfView.document?.documentURL else { return }
     var q = q
-    q.turns = [Turn(id: "u1", role: "user", content: text)]
+    q.turns = [Turn(id: "u1", role: "user", content: text.isEmpty ? defaultQuestion : text)]
     let png = crop(page, q.rect), title = self.title ?? ""
     view.text = "…"
     Task { [q] in
