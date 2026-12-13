@@ -53,7 +53,7 @@ build() {
 }
 
 DEVICE=$(cat "$CONF/device" 2>/dev/null) || fail "No iPad set: put its UDID in ~/.config/margin/device"
-xcrun devicectl list devices 2>/dev/null | grep "$DEVICE" | grep -qw connected \
+xcrun devicectl list devices 2>/dev/null | grep "$DEVICE" | grep -qwE "connected|available" \
   || fail "The iPad was not reachable: plug in the cable, or join a network where the Mac can see it"
 
 # Build main as pushed, never half-done work in the repository's own folder.

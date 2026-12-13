@@ -293,3 +293,8 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   to fail (`shouldBeRequiredToFailBy`), and begin only for a horizontal drag. Test: `testColumnSwipesAndCloses` (an
   XCUITest drag from x 0.999 counts as an edge swipe). One full run stalled 250 s inside XCUITest before a drag and then
   failed on a screenshot timeout; the same tests alone and a second full run passed (27 of 27).
+- 2026-12-13. Wireless install works: on a network where the two see each other (here a phone's hotspot), Bonjour
+  showed the iPad, `devicectl list devices` said `available`, and the first `devicectl` call to it connected it
+  (`Transport Type: localNetwork`). The launchd job then built main and installed it over Wi-Fi (exit 0). The job now
+  accepts `available` as well as `connected`. So the weekly reinstall needs the iPad on the cable or on such a
+  network once a week; the earlier failures were the other network's subnets, not the setup.
