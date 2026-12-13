@@ -39,7 +39,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   /// `-turned` it then goes to page 2, with `-zoom` it zooms in twice; `-locked` makes it need the password "margin"; `-mark` adds a question asked before, boxed
   /// on page 1's red square, and one in page 2's top left corner. `-gone` deletes the last PDF's
   /// own copy, so tapping it in the library finds it gone. `-stub` answers without the relay (`StubAnswers`), and with
-  /// `-offline` (`-offline2`) the first (second) ask finds no connection.
+  /// `-offline` (`-offline2`) the first (second) ask finds no connection. `-shared` shares chats through a fresh
+  /// folder in which another device has saved a question on page 1 (a picked folder is never used under `-demo`).
   func demo() -> Bool {
     let args = CommandLine.arguments, fm = FileManager.default
     if args.contains("-gone"), let f = reader.recents.list.first?.ownFile {
@@ -57,6 +58,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       try? fm.removeItem(at: f)
     }
     try? fm.removeItem(at: ReaderController.chatsFolder)
+    // never a folder picked by hand; `-shared` gives a fresh one, where "another device" saves a question
+    let shared = fm.temporaryDirectory.appendingPathComponent("Shared")
+    try? fm.removeItem(at: shared)
+    reader.store = ChatStore(local: ReaderController.chatsFolder, shared: args.contains("-shared") ? shared : nil)
     let url = fm.temporaryDirectory.appendingPathComponent("Demo.pdf")
     try? ReaderController.demoData(password: args.contains("-locked") ? "margin" : nil).write(to: url)
     read(url, inPlace: false)
@@ -72,6 +77,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         try? reader.store.save(q, pdf)
         // and one on page 2 (turned), wide and in the top left corner of the page as shown
         try? reader.store.save(Question(page: 1, rect: MarkRect(x: 0.05, y: 0.05, w: 0.4, h: 0.2), text: ""), pdf)
+        reader.marks.questions = reader.store.load(pdf)
+      }
+    }
+    if args.contains("-shared") {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
+        guard let pdf = reader.current?.id else { return }
+        let q = Question(page: 0, rect: MarkRect(x: 0.1, y: 0.1, w: 0.3, h: 0.1), text: "")
+        try? ChatStore(local: shared, shared: nil).save(q, pdf)
         reader.marks.questions = reader.store.load(pdf)
       }
     }

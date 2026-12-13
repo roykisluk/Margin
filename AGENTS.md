@@ -235,3 +235,17 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   follow-ups asked from it lost their parent. Root cause: `retry` removed the old turn before the new one had text.
   Fix: `Run.previous` is saved in its place until the new reply has text. Test: `testFailedRetryKeepsPartial`
   (`-offline2` fails the second ask). The branch test reads the saved turns through the Debug probe `branches`.
+- 2026-12-13. Settings (Task 7 Step 3), the chats folder only: the library's gear menu has "Chats Folder…" (subtitle:
+  the folder's name, "on this device only" or "not found"), a folder picker. `ReaderController.share` keeps the folder
+  as `bookmarkData()` under `chatsFolderBookmark` (the key the iPad already holds from the folder check) and rebuilds
+  `store` with it as `shared`; at launch `shared` resolves the bookmark and holds the security-scoped access while the
+  app runs (`ChatStore` itself never asks for access). No API key setting: asking goes through the relay. `-demo` never
+  uses a picked folder; `-shared` gives a fresh one where "another device" saved a question (`SharedTests`: its mark
+  shows, and still shows after a relaunch with no shared folder, so it was copied into the app's own folder; the test
+  fails when the folder is not passed). Open, for the iPad and Mac: (a) `store.load` runs on the main thread and
+  coordinated reads of iCloud may stall while files download: time it on a Release build; (b) iCloud may list the
+  other device's files as `.<id>.json.icloud` placeholders, which `read` skips (`pathExtension == "json"`), and `load`
+  would then write this device's older copy beside the placeholder: look at the raw listing on the two-device check
+  and, if they appear, `startDownloadingUbiquitousItem` them and skip those ids; (c) a question reaches the shared
+  folder when its PDF is next opened (the copy happens in `load`); (d) the picked iPad folder still holds the folder
+  check's `margin-check-*.txt` files.

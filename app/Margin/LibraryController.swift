@@ -62,6 +62,14 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
                 UIAction(title: "Name", state: byName ? .on : .off) { [weak self] _ in self?.byName = true }])
         },
       ])),
+      UIBarButtonItem(title: "Settings", image: UIImage(systemName: "gearshape"), menu: UIMenu(children: [
+        UIDeferredMenuElement.uncached { [weak self] done in
+          guard let self else { return done([]) }
+          let now = reader.shared?.lastPathComponent
+            ?? (UserDefaults.standard.data(forKey: ReaderController.bookmarkKey) == nil ? "on this device only" : "not found")
+          done([UIAction(title: "Chats Folder…", subtitle: now) { [weak self] _ in self?.pick(folder: true) }])
+        },
+      ])),
     ]
   }
 
@@ -192,14 +200,26 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
 
   // MARK: open
 
-  func pick() {
-    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf])
+  /// A PDF to read, or (`folder`) the folder chats are shared through: pick the same iCloud Drive folder on each device.
+  func pick(folder: Bool = false) {
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [folder ? .folder : .pdf])
     picker.delegate = self
+    if folder { folderPicker = picker }
     present(picker, animated: true)
   }
+  weak var folderPicker: UIDocumentPickerViewController?
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
     guard let url = urls.first else { return }
+    if controller == folderPicker {
+      do { try reader.share(url) } catch {
+        let a = UIAlertController(title: "Could not use \(url.lastPathComponent)", message: error.localizedDescription,
+                                  preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "OK", style: .default))
+        present(a, animated: true)
+      }
+      return
+    }
     reader.open(url, inPlace: true)
     navigationController?.pushViewController(reader, animated: true)
   }

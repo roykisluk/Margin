@@ -415,10 +415,36 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIS
 
   static var session = URLSession.shared   // the UI tests' `-stub` swaps it
 
-  /// Questions and their chats, one file each, in the app's own folder. The shared iCloud folder comes with Settings.
-  let store = ChatStore(local: chatsFolder, shared: nil)
+  /// Questions and their chats, one file each, in the app's own folder and, once picked in the library's menu, in a
+  /// shared one (the same iCloud Drive folder on each device).
+  lazy var store = ChatStore(local: Self.chatsFolder, shared: shared)
   static var chatsFolder: URL {
     FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Chats")
+  }
+
+  /// The picked folder, kept as `bookmarkData()` (checked on the iPad to survive restarts and reinstalls). Its
+  /// security-scoped access stays open while the app runs. nil: none picked, or it can't be reached.
+  lazy var shared: URL? = {
+    guard let data = UserDefaults.standard.data(forKey: Self.bookmarkKey) else { return nil }
+    var stale = false
+    guard let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale),
+          url.startAccessingSecurityScopedResource() else { return nil }
+    if stale, let fresh = try? url.bookmarkData() { UserDefaults.standard.set(fresh, forKey: Self.bookmarkKey) }
+    return url
+  }()
+  static let bookmarkKey = "chatsFolderBookmark"
+
+  /// A folder just picked: kept, and used from now on. The open PDF's questions are merged with it at once.
+  func share(_ url: URL) throws {
+    guard url.startAccessingSecurityScopedResource() else { throw CocoaError(.fileReadNoPermission) }
+    do { UserDefaults.standard.set(try url.bookmarkData(), forKey: Self.bookmarkKey) } catch {
+      url.stopAccessingSecurityScopedResource()
+      throw error
+    }
+    shared?.stopAccessingSecurityScopedResource()
+    shared = url
+    store = ChatStore(local: Self.chatsFolder, shared: url)
+    if let id = current?.id { marks.questions = store.load(id) }
   }
 
   /// Opens a question (new, or asked before) in the panel.
