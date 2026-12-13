@@ -378,8 +378,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     answer.isEditable = false
     answer.font = .preferredFont(forTextStyle: .body)
     answer.accessibilityIdentifier = "answer"
-    let go = UIButton(configuration: .filled(), primaryAction: UIAction(title: "Ask Claude") { [weak self] _ in
+    let go = UIButton(configuration: .filled(), primaryAction: UIAction(title: "Ask Claude") { [weak self] a in
       field.resignFirstResponder()
+      field.isEnabled = false   // one question per sheet: follow-ups come with the chat panel
+      (a.sender as? UIButton)?.isEnabled = false
       self?.answer(q, page, field.text ?? "", into: answer)
     })
     field.addAction(UIAction { _ in go.sendActions(for: .primaryActionTriggered) }, for: .editingDidEndOnExit)
@@ -395,24 +397,47 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     present(vc, animated: true)
   }
 
+  /// Questions and their chats, one file each, in the app's own folder. The shared iCloud folder comes with Settings.
+  let store = ChatStore(local: chatsFolder, shared: nil)
+  static var chatsFolder: URL {
+    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Chats")
+  }
+
+  /// Saves the question with its user turn at once, then the answer as it comes (about once a second, marked
+  /// incomplete), then the finished answer. A crash, a kill or an error leaves the partial answer marked incomplete.
   func answer(_ q: Question, _ page: PDFPage, _ text: String, into view: UITextView) {
     guard let relay = Self.relay else { view.text = "No relay set (MARGIN_RELAY in Local.xcconfig)."; return }
-    guard let url = pdfView.document?.documentURL else { return }
+    guard let url = pdfView.document?.documentURL, let pdf = current?.id else { return }
     var q = q
-    q.turns = [Turn(id: "u1", role: "user", content: text.isEmpty ? defaultQuestion : text)]
+    let user = Turn(id: Question.newID(), role: "user", content: text.isEmpty ? defaultQuestion : text)
+    q.turns.append(user)
+    var reply = Turn(id: Question.newID(), role: "assistant", content: "", parent: user.id, model: claudeModel, incomplete: true)
+    let store = self.store
+    func save(_ reply: Turn?) {
+      var s = q
+      if let reply { s.turns.append(reply) }
+      s.updatedAt = Date()
+      do { try store.save(s, pdf) } catch { view.text = (view.text ?? "") + "\n\n(Not saved: \(error.localizedDescription))" }
+    }
+    save(nil)
     let png = crop(page, q.rect), title = self.title ?? ""
     view.text = "…"
     Task { [q] in
       let paper = await Task.detached { PDFDocument(url: url).map { Paper(title: title, document: $0) } }.value
-      guard let paper else { view.text = "Could not read the paper's text."; return }
-      var got = ""
+      guard let paper else { view.text = "Could not read the paper's text."; return save(reply) }
+      var lastSave = Date.distantPast
       do {
-        for try await piece in MarginCore.ask(body: messagesBody(paper: paper, question: q, png: png, askedTurn: "u1"), key: "relay", base: relay) {
-          got += piece
-          view.text = got
+        for try await piece in MarginCore.ask(body: messagesBody(paper: paper, question: q, png: png, askedTurn: user.id),
+                                              key: "relay", base: relay) {
+          reply.content += piece
+          view.text = reply.content
+          if Date().timeIntervalSince(lastSave) > 1 { save(reply); lastSave = Date() }
         }
+        reply.incomplete = nil
+        save(reply)
       } catch {
-        view.text = got + "\n\n(\(error))"
+        save(reply)
+        view.text = reply.content + "\n\n(\(error))"
       }
     }
   }

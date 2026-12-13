@@ -47,6 +47,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     for f in (try? fm.contentsOfDirectory(at: ReaderController.documents, includingPropertiesForKeys: nil)) ?? [] {
       try? fm.removeItem(at: f)
     }
+    try? fm.removeItem(at: ReaderController.chatsFolder)
     let url = fm.temporaryDirectory.appendingPathComponent("Demo.pdf")
     try? ReaderController.demoData(password: args.contains("-locked") ? "margin" : nil).write(to: url)
     read(url, inPlace: false)

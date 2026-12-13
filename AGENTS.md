@@ -180,3 +180,10 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   MARGIN_URL=<relay>` passes (the follow-up reads the cache), and `MarkingTests.testAskThroughRelay` asks from the
   simulator and gets an answer. The direct API is still untested (no key). The app may not sign in with a claude.ai
   account itself: Anthropic does not allow third-party apps to offer claude.ai login.
+- 2026-12-13. Questions are saved (plan step "save questions"): `ChatStore` in `Application Support/Chats` (not
+  Documents: `-demo` empties Documents, and the library's copies live there; `-demo` now empties Chats too). The
+  question with its user turn is saved when Ask is tapped, the answer about once a second while it streams with
+  `incomplete: true`, then finished. Turn ids are `Question.newID()`; the PDF key is taken when asking, never read
+  again while streaming (leaving the reader clears `current`). The stand-in sheet asks once: a second ask would have
+  rewritten the same question's turns. Checked: after `testAskThroughRelay` the file holds both turns, linked; killing
+  the app with `simctl terminate` mid-answer left the partial answer marked incomplete.
