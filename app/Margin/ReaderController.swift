@@ -5,15 +5,13 @@ import UniformTypeIdentifiers
 import MarginCore
 
 /// The PDF, the Open button, and the two ways to mark a question: Ask Claude in the selection's menu, or a box
-/// (the Pencil always draws one; a finger draws one after the Box button). Plus the folder check of Task 1.
+/// (the Pencil always draws one; a finger draws one after the Box button).
 final class ReaderController: UIViewController, UIDocumentPickerDelegate {
   let pdfView = PDFView()
   let pencilPan = BoxPan()
   let fingerPan = BoxPan()
   let boxView = UIView()
   lazy var boxItem = UIBarButtonItem(title: "Box", primaryAction: UIAction { [weak self] _ in self?.boxMode.toggle() })
-  var picking: Picking = .pdf
-  enum Picking { case pdf, folder }
 
   /// Box mode: one finger draws the next box, two fingers scroll and pinch. It turns itself off after a box.
   var boxMode = false {
@@ -55,9 +53,8 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate {
     pdfView.addSubview(boxView)
 
     navigationItem.rightBarButtonItems = [
-      UIBarButtonItem(title: "Open", primaryAction: UIAction { [weak self] _ in self?.pick(.pdf) }),
+      UIBarButtonItem(title: "Open", primaryAction: UIAction { [weak self] _ in self?.pick() }),
       boxItem,
-      UIBarButtonItem(title: "Folder test", primaryAction: UIAction { [weak self] _ in self?.folderTest() }),
     ]
   }
 
@@ -158,60 +155,16 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate {
     present(vc, animated: true)
   }
 
-  // MARK: the picked folder survives restarts and reinstalls (Task 1, check 1)
+  // MARK: opening
 
-  static let bookmarkKey = "chatsFolderBookmark"
-
-  /// Task 1 only: this, the button and the launch call go once the result is in. `silent`: at launch, the result goes to Documents/folder-check.log (read with devicectl), not an alert.
-  func folderTest(silent: Bool = false) {
-    let report: (String) -> Void = silent ? Self.log : self.report
-    guard let data = UserDefaults.standard.data(forKey: Self.bookmarkKey) else {
-      return silent ? report("Folder: no bookmark") : pick(.folder)
-    }
-    var stale = false
-    do {
-      let url = try URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale)
-      guard url.startAccessingSecurityScopedResource() else { return report("Folder: access refused") }
-      defer { url.stopAccessingSecurityScopedResource() }
-      if stale { UserDefaults.standard.set(try url.bookmarkData(), forKey: Self.bookmarkKey) }
-      let name = "margin-check-\(Int(Date().timeIntervalSince1970)).txt"
-      try Data("written \(Date())\n".utf8).write(to: url.appendingPathComponent(name))
-      let count = (try FileManager.default.contentsOfDirectory(atPath: url.path)).filter { $0.hasPrefix("margin-check-") }.count
-      report("Folder: wrote \(name)\(stale ? " (bookmark was stale, renewed)" : ""). \(count) check files there.")
-    } catch {
-      report("Folder: \(error.localizedDescription)")
-    }
-  }
-
-  static func log(_ s: String) {
-    let url = URL.documentsDirectory.appendingPathComponent("folder-check.log")
-    let line = Data("\(Date()) \(s)\n".utf8)
-    if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(line); try? h.close() }
-    else { try? line.write(to: url) }
-  }
-
-  func pick(_ what: Picking) {
-    picking = what
-    let picker = UIDocumentPickerViewController(forOpeningContentTypes: what == .pdf ? [.pdf] : [.folder])
+  func pick() {
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf])
     picker.delegate = self
     present(picker, animated: true)
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-    guard let url = urls.first else { return }
-    if picking == .pdf { return open(url) }
-    guard url.startAccessingSecurityScopedResource() else { return report("Folder: access refused") }
-    defer { url.stopAccessingSecurityScopedResource() }
-    do {
-      UserDefaults.standard.set(try url.bookmarkData(), forKey: Self.bookmarkKey)
-      folderTest()
-    } catch { report("Folder: \(error.localizedDescription)") }
-  }
-
-  func report(_ s: String) {
-    let a = UIAlertController(title: nil, message: s, preferredStyle: .alert)
-    a.addAction(UIAlertAction(title: "OK", style: .default))
-    present(a, animated: true)
+    if let url = urls.first { open(url) }
   }
 
   #if DEBUG

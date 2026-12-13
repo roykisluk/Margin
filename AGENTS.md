@@ -135,3 +135,8 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   wrote into the picked iCloud Drive folder with no question to the person. The restart half is still open: "swipe
   it closed and open it again" gave no second launch in the log (the app was resumed, not started), and
   `devicectl device process launch --terminate-existing` is refused while the iPad is locked (`RequestDenied`).
+- 2026-12-13. Folder check, restart half: passed. After the app was closed in the app switcher and opened again, it
+  wrote into the folder again (3 check files, no question). So Task 1 check 1 holds: a picked iCloud Drive folder,
+  kept as `bookmarkData()` in UserDefaults, survives restarts and reinstalls over the app. The check code, its button
+  and its log are gone; the iPad still holds the bookmark under `chatsFolderBookmark`, which Settings (Task 7) can
+  reuse. Check 3 (the unattended weekly reinstall) is still to do, in Task 9.

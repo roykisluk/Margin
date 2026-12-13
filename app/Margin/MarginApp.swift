@@ -14,7 +14,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     w.makeKeyAndVisible()
     window = w
     if let url = options.urlContexts.first?.url { reader.open(url) }
-    reader.folderTest(silent: true)   // Task 1, check 1: does the folder survive restarts and reinstalls?
     #if DEBUG
     if CommandLine.arguments.contains("-demo") {
       let doc = ReaderController.demoDocument()
