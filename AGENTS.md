@@ -93,3 +93,9 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   needed to switch). Tasks 2-4 of the plan pass (19 tests; the real-API one skips without `MARGIN_KEY`). The request
   shape (API version 2026-10-21, `output_config.effort`, `fallbacks: "default"` with the server-side-fallback beta,
   1-hour cache) was checked against the API docs that day, not yet against the live API.
+- 2026-12-13. First install on the iPad (free Apple account, iPadOS 27.2.1). The team can only be picked in Xcode's
+  Signing & Capabilities (no team exists until then); its ID then goes into the git-ignored `app/Local.xcconfig`, which
+  also holds a bundle ID with a random suffix (free accounts need one nobody else has used). `xcodebuild
+  -allowProvisioningUpdates` then signs; the profile it made expires 7 days later. The first launch is refused
+  ("profile has not been explicitly trusted") until the person trusts the developer on the iPad: Settings > General >
+  VPN & Device Management.
