@@ -264,3 +264,8 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   minutes. On that network a Bonjour browse (`dns-sd -B _remotepairing._tcp`, `_apple-mobdev2._tcp`,
   `_companion-link._tcp`) found no other device, only the Mac itself, so the Mac could not see the iPad there at all.
   Not yet tried: a home network, and Pair Nearby Device…. Installing with the cable works (about 1 s).
+- 2026-12-13. Why the iPad was not seen on that network: Tailscale reached it directly (`tailscale ping`), and the
+  address it came from was on a different subnet of the same network than the Mac, so Bonjour (link-local) never
+  crosses between them. Tailscale itself cannot carry the install: `devicectl` finds devices only through Bonjour, and
+  `devicectl manage pair` takes only a device "discovered by CoreDevice", with no connect-by-address option. A
+  third-party route (pymobiledevice3's network tunnel) was not tried.
