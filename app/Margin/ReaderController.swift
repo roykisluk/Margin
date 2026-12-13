@@ -18,6 +18,7 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate {
   /// Box mode: one finger draws the next box, two fingers scroll and pinch. It turns itself off after a box.
   var boxMode = false {
     didSet {
+      assert(scrollPan != nil, "PDFKit's scroll view moved: two fingers would not scroll in Box mode")
       fingerPan.isEnabled = boxMode
       scrollPan?.minimumNumberOfTouches = boxMode ? 2 : 1
       boxItem.isSelected = boxMode
@@ -161,7 +162,7 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate {
 
   static let bookmarkKey = "chatsFolderBookmark"
 
-  /// `silent`: at launch, the result goes to Documents/folder-check.log (read with devicectl), not an alert.
+  /// Task 1 only: this, the button and the launch call go once the result is in. `silent`: at launch, the result goes to Documents/folder-check.log (read with devicectl), not an alert.
   func folderTest(silent: Bool = false) {
     let report: (String) -> Void = silent ? Self.log : self.report
     guard let data = UserDefaults.standard.data(forKey: Self.bookmarkKey) else {
