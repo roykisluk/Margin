@@ -14,6 +14,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     w.makeKeyAndVisible()
     window = w
     if let url = options.urlContexts.first?.url { reader.open(url) }
+    #if DEBUG
+    if CommandLine.arguments.contains("-demo") {
+      let doc = ReaderController.demoDocument()
+      reader.show(doc, title: "Demo")
+      if CommandLine.arguments.contains("-turned") {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.reader.pdfView.go(to: doc.page(at: 1)!) }   // after layout
+      }
+    }
+    #endif
   }
 
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {

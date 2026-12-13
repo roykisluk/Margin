@@ -99,3 +99,22 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   -allowProvisioningUpdates` then signs; the profile it made expires 7 days later. The first launch is refused
   ("profile has not been explicitly trusted") until the person trusts the developer on the iPad: Settings > General >
   VPN & Device Management.
+- 2026-12-13. Symptom: on the iPad the Ask Claude button sat under Apple's selection menu (Copy, Look Up...). Root
+  cause: the button went above the selection, where iPadOS puts that menu. Fix: no floating button; `ReaderController`
+  overrides `buildMenu(with:)` and, for `builder.system == .context`, puts Ask Claude first in Apple's own menu. PDFKit's
+  selection menu takes the item on iPadOS 27.2 (the design feared it might not); Copy and Look Up stay. Checked in the
+  simulator by a UI test, not yet on the iPad.
+- 2026-12-13. Decision, touch model: a finger works as in Preview (scroll, select); the Pencil always draws a box (its
+  type is removed from PDFKit's scroll view's pan); the Box button lets one finger draw the next box while two fingers
+  scroll and pinch (the scroll view's pan then needs 2 touches), and turns itself off after a box. Under 8 points wide
+  or high is a slip: nothing happens and Box stays on. A box and the menu item both make a `Question` (MarkRect in
+  fractions of the page as shown), shown for now with its cropped picture. PDFKit's scroll view is found by type
+  (`ponytail:` comment): recheck after iPadOS updates. The Pencil part is untested: XCUITest cannot make stylus touches.
+- 2026-12-13. Symptom: boxes came out about 14 points short at the corner where the drag began. Root cause: a pan
+  begins only after some movement, and its location and translation then count from there. Fix: `BoxPan` keeps the
+  point where the touch landed (`touchesBegan`).
+- 2026-12-13. UI tests: target `MarginUITests` (`app/UITests`), run with `xcodebuild ... -destination "id=<iPad
+  simulator>" test` and Xcode's `DEVELOPER_DIR`; screenshots come out with `xcrun xcresulttool export attachments`.
+  The app's `-demo` launch argument (Debug only) opens a generated PDF with a red square in the middle of each page,
+  page 2 turned 90 degrees; `-turned` scrolls to it, after a delay (`go(to:)` before the first layout is ignored). The
+  first run asks the Mac to let SimulatorTrampoline read the Downloads folder: allow it, or the app cannot launch.

@@ -18,6 +18,8 @@ targets:
     sources: [Margin]
     dependencies:
       - package: MarginCore
+    scheme:
+      testTargets: [MarginUITests]
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "2,6"            # iPad and Mac
@@ -46,3 +48,14 @@ targets:
             UIWindowSceneSessionRoleApplication:
               - UISceneConfigurationName: Default
                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+  MarginUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Margin
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "2"
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: "$(inherited).uitests"
