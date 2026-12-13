@@ -51,7 +51,7 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       guard let marks, let page, let i = page.document?.index(for: page) else { return }
       for (n, q) in marks.questions.filter({ $0.page == i }).enumerated() {
         let m = Mark(q.rect, n + 1, open: q.id == marks.openID)
-        m.addAction(UIAction { [weak marks, weak page] _ in if let page { marks?.onOpen(q.id, page) } }, for: .touchUpInside)
+        m.onTap = { [weak marks, weak page] in if let page { marks?.onOpen(q.id, page) } }
         canvas.addSubview(m)
       }
       setNeedsLayout()
@@ -82,7 +82,10 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
     }
   }
 
-  final class Mark: UIControl {
+  /// A plain view with a tap, not a UIControl: the scroll view does not take over a touch that begins on a control
+  /// and rests before it moves, so a slow drag starting on a mark would not scroll.
+  final class Mark: UIView {
+    var onTap = {}
     static let blue = UIColor(red: 42 / 255, green: 82 / 255, blue: 190 / 255, alpha: 1)   // reader.css --mark
     let rect: MarkRect
     let open: Bool
@@ -104,7 +107,10 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       number.clipsToBounds = true
       number.bounds.size = CGSize(width: max(20, number.intrinsicContentSize.width + 12), height: 20)
       addSubview(number)
+      addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
     }
+
+    @objc func tapped() { onTap() }
 
     required init?(coder: NSCoder) { fatalError() }
   }

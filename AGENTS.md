@@ -202,3 +202,10 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   page; the mark's number (SF Symbol `N.square.fill`, so up to 50 on a page), the page, the question's first line.
   Tapping a row goes to the page and opens the question. The Debug `place` label can lag after `go(to:)` (it updates
   from the scroll view's offset), so `SidebarTests` checks where page 2's mark is instead.
+- 2026-12-13. Symptom: a slow drag that started on a mark did not scroll (`testTouchesOnMark`). Root cause: `Mark` was a
+  `UIControl`, and a scroll view does not take over a touch that began on a control and rested before moving. Fix:
+  `Mark` is a plain view with a tap recognizer. Also: when a UI test assertion fails, XCTest sometimes hangs for good
+  while symbolicating the failure (the runner sat idle 20 minutes, sampled in
+  `XCTInProcessSymbolicationService`); run UI tests under `timeout 500` and treat a timeout as a failure.
+  `testAskThroughRelay` had failed that way: the answer said "rate of time preference", not "discount"; it now checks
+  for "rho".

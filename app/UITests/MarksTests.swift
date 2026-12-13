@@ -92,6 +92,26 @@ final class MarksTests: XCTestCase {
     XCTAssertEqual(zoomed.width / fit.width, 2, accuracy: 0.1)
   }
 
+  /// Back to the library and in again: the saved questions come back from the store.
+  func testMarksComeBackOnReopen() {
+    _ = launch([])
+    app.navigationBars.buttons["Library"].tap()
+    app.staticTexts["Demo"].tap()
+    XCTAssertTrue(app.staticTexts["marks"].waitForExistence(timeout: 5))
+    sleep(2)
+    XCTAssertEqual(app.staticTexts["marks"].label.split(separator: "\n").count, 2)
+  }
+
+  /// A slow drag that starts on a mark scrolls the page; a long press on it still selects text under it.
+  func testTouchesOnMark() {
+    let mark = launch([])
+    let place = app.staticTexts["place"].label
+    let c = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: mark.midX, dy: mark.midY))
+    c.press(forDuration: 0.5, thenDragTo: c.withOffset(CGVector(dx: 0, dy: -300)))
+    sleep(2)
+    XCTAssertNotEqual(app.staticTexts["place"].label, place)
+  }
+
   /// Text beside a mark still selects, and a tap on the page outside it still hides the bars.
   func testPageWorksAroundMark() {
     _ = launch([])

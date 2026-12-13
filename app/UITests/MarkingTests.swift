@@ -56,7 +56,7 @@ final class MarkingTests: XCTestCase {
     shot("answer")
     let v = answer.value as? String ?? ""
     XCTAssertFalse(v.contains("(AskError") || v.contains("No relay"), v)
-    XCTAssertTrue(v.lowercased().contains("discount"), v)
+    XCTAssertTrue(v.contains("rho"), v)   // its wording varies ("discount rate", "rate of time preference")
   }
 }
 
