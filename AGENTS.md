@@ -298,3 +298,9 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   (`Transport Type: localNetwork`). The launchd job then built main and installed it over Wi-Fi (exit 0). The job now
   accepts `available` as well as `connected`. So the weekly reinstall needs the iPad on the cable or on such a
   network once a week; the earlier failures were the other network's subnets, not the setup.
+- 2026-12-13. The iPad checklist passed, as reported by the person (Task 6 Step 4 and Task 7 Step 4): the chats
+  folder in the gear menu; select and ask, an equation drawn as maths, a branch, "Ask about this" in an answer, a link
+  opening in the browser; flight mode then Retry; closing the app mid-answer keeps the partial answer with Retry;
+  marks through zoom and rotation, selecting beside a mark, a slow drag starting on a mark; the column; a narrow
+  window; the shared folder's files, with nothing reported as slow. Xcode itself need not be open: every build and
+  install runs from the command line.
