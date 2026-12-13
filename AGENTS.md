@@ -255,3 +255,6 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   longer arises (no API key). Not yet copied to Applications, and Step 2's checks need the person.
 - 2026-12-13. Decision (approved by the person): "In full" keeps its wording, and the sidebar and the panel take turns
   where both would leave under 420 points of PDF (the one opened last stays; nothing floats over the page).
+- 2026-12-13. Wireless install, first try: failed. With the iPad paired (`manualPairing`, transport wired) and then
+  unplugged, same Wi-Fi, `devicectl list devices` showed it `unavailable` for the 2 minutes watched, so no install was
+  tried. Nothing was changed in Xcode before unplugging (its Devices window was not opened). Cause not known.
