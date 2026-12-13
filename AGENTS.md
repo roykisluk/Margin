@@ -87,3 +87,9 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
 - 2026-12-11. Decision: Margin and Carrel are two projects again, eight days after the fold. Why: the app is written in
   Swift, runs outside claude.ai and keeps its chats in files, so it shares only `tree.js` and the prompt with Carrel.
   Carrel keeps its own copy of the reader for course slides, with fixes but no new features.
+- 2026-12-13. Symptom: `swift test` for `app/Core` failed with only the Command Line Tools ("unable to resolve module
+  dependency: 'XCTest'"; Swift Testing's macros missing too). Root cause: the tools ship no test frameworks. Fix: run it
+  with Xcode, `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --package-path app/Core` (no sudo
+  needed to switch). Tasks 2-4 of the plan pass (19 tests; the real-API one skips without `MARGIN_KEY`). The request
+  shape (API version 2026-10-21, `output_config.effort`, `fallbacks: "default"` with the server-side-fallback beta,
+  1-hour cache) was checked against the API docs that day, not yet against the live API.
