@@ -19,6 +19,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   let fingerPan = BoxPan()
   let boxView = UIView()
   let marks = PageMarks()
+  lazy var sidebar = Sidebar(marks: marks)
+  lazy var sideWidth = sidebar.widthAnchor.constraint(equalToConstant: 0)
   lazy var boxItem = UIBarButtonItem(title: "Box", primaryAction: UIAction { [weak self] _ in self?.boxMode.toggle() })
 
   /// Box mode: one finger draws the next box, two fingers scroll and pinch. It turns itself off after a box.
@@ -42,8 +44,6 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     pdfView.autoScales = true
     pdfView.displayMode = .singlePageContinuous
     pdfView.isFindInteractionEnabled = true
-    pdfView.frame = view.bounds
-    pdfView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     pdfView.pageOverlayViewProvider = marks
     NotificationCenter.default.addObserver(forName: .PDFViewScaleChanged, object: pdfView, queue: .main) { [weak self] _ in
       guard let self else { return }
@@ -53,7 +53,20 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
       guard let self, let pdf = current?.id, let q = store.load(pdf).first(where: { $0.id == id }) else { return }
       preview(q, page)
     }
-    view.addSubview(pdfView)
+    sidebar.isHidden = true
+    sidebar.onPick = { [weak self] q in
+      guard let self, let page = pdfView.document?.page(at: q.page) else { return }
+      pdfView.go(to: page)
+      marks.onOpen(q.id, page)
+    }
+    marks.onChange = { [weak self] in self?.sidebar.reload() }
+    for v in [sidebar, pdfView] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+    NSLayoutConstraint.activate([
+      sidebar.leadingAnchor.constraint(equalTo: view.leadingAnchor), sideWidth,
+      sidebar.topAnchor.constraint(equalTo: view.topAnchor), sidebar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      pdfView.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor), pdfView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      pdfView.topAnchor.constraint(equalTo: view.topAnchor), pdfView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+    ])
 
     for (g, types) in [(pencilPan, [UITouch.TouchType.pencil]), (fingerPan, [.direct, .indirectPointer])] {
       g.allowedTouchTypes = types.map { $0.rawValue as NSNumber }
@@ -93,6 +106,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     tap.delegate = self
     pdfView.addGestureRecognizer(tap)
 
+    navigationItem.leftItemsSupplementBackButton = true
+    navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Questions", image: UIImage(systemName: "list.bullet"),
+                                                       primaryAction: UIAction { [weak self] _ in self?.toggleSidebar() })
     navigationItem.rightBarButtonItems = [
       boxItem,
       UIBarButtonItem(title: "Find", image: UIImage(systemName: "magnifyingglass"), primaryAction: UIAction { [weak self] _ in
@@ -116,6 +132,15 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     marks.questions = []
     pdfView.document = nil
     title = nil
+  }
+
+  /// Shows or hides this PDF's questions on the left; the page stays where it was.
+  func toggleSidebar() {
+    savePlace()
+    sidebar.isHidden.toggle()
+    sideWidth.constant = sidebar.isHidden ? 0 : 300
+    view.layoutIfNeeded()
+    if let id = current?.id, let r = recents.list.first(where: { $0.id == id }) { restore(r) }
   }
 
   // MARK: bars

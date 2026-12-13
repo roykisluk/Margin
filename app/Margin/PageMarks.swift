@@ -24,7 +24,15 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
   /// 20 points on screen at any zoom.
   var scale: CGFloat = 1 { didSet { overlays.allObjects.forEach { $0.setNeedsLayout() } } }
 
-  func refresh() { overlays.allObjects.forEach { $0.reload() } }
+  var onChange = {}
+
+  func refresh() {
+    overlays.allObjects.forEach { $0.reload() }
+    onChange()
+  }
+
+  /// A question's number: its place among its page's questions, oldest first.
+  func number(_ q: Question) -> Int { (questions.filter { $0.page == q.page }.firstIndex { $0.id == q.id } ?? 0) + 1 }
 
   /// The marks on screen now (pages PDFKit has not laid out have none).
   var shown: [Mark] { overlays.allObjects.flatMap { $0.canvas.subviews.compactMap { $0 as? Mark } } }

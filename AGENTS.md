@@ -197,3 +197,8 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   `MarksTests` checks: a tap reopens the question and the mark is "open" until the sheet goes; zoom doubles it;
   landscape keeps its shape and place; the turned page; selection and the bars' tap beside a mark. The PDF's
   modification time stayed at its launch time while chats were written. Not yet checked on the iPad.
+- 2026-12-13. Sidebar (Task 7 Step 0b): `Sidebar`, a plain table on the left (300 points, hidden at first, the list
+  button beside Back shows it; the page keeps its place). Rows as in the web reader's list: by page, then down the
+  page; the mark's number (SF Symbol `N.square.fill`, so up to 50 on a page), the page, the question's first line.
+  Tapping a row goes to the page and opens the question. The Debug `place` label can lag after `go(to:)` (it updates
+  from the scroll view's offset), so `SidebarTests` checks where page 2's mark is instead.

@@ -104,3 +104,32 @@ final class MarksTests: XCTestCase {
     XCTAssertFalse(app.navigationBars.firstMatch.waitForExistence(timeout: 2))
   }
 }
+
+/// The sidebar of this PDF's questions (`-mark`: page 1's, asked "What is the square?", and page 2's, never asked).
+final class SidebarTests: XCTestCase {
+  func testSidebarListsAndOpens() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-demo", "-mark"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["place"].waitForExistence(timeout: 5))
+    sleep(2)
+    XCTAssertFalse(app.tables["sidebar"].exists)   // hidden at first
+    app.buttons["Questions"].tap()
+    let side = app.tables["sidebar"]
+    XCTAssertTrue(side.waitForExistence(timeout: 2))
+    XCTAssertEqual(side.cells.count, 2)
+    XCTAssertTrue(side.cells.element(boundBy: 0).staticTexts["What is the square?"].exists)
+    XCTAssertTrue(side.cells.element(boundBy: 1).staticTexts["Page 2"].exists)
+    let a = XCTAttachment(screenshot: app.screenshot())
+    a.name = "sidebar"
+    a.lifetime = .keepAlways
+    add(a)
+    side.cells.element(boundBy: 1).tap()   // goes to page 2 and opens its question
+    XCTAssertTrue(app.textViews["answer"].waitForExistence(timeout: 3))
+    sleep(1)
+    let marks = app.staticTexts["marks"].label.split(separator: "\n").map { $0.split(separator: " ").compactMap { Double($0) } }
+    let wide = marks.filter { $0[2] > $0[3] }   // page 2's mark (x y w h), now near the top of the view
+    XCTAssertEqual(wide.count, 1)
+    XCTAssertLessThan(wide[0][1], app.frame.height / 3)
+  }
+}
