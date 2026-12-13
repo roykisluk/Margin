@@ -161,8 +161,12 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate {
 
   static let bookmarkKey = "chatsFolderBookmark"
 
-  func folderTest() {
-    guard let data = UserDefaults.standard.data(forKey: Self.bookmarkKey) else { return pick(.folder) }
+  /// `silent`: at launch, the result goes to Documents/folder-check.log (read with devicectl), not an alert.
+  func folderTest(silent: Bool = false) {
+    let report: (String) -> Void = silent ? Self.log : self.report
+    guard let data = UserDefaults.standard.data(forKey: Self.bookmarkKey) else {
+      return silent ? report("Folder: no bookmark") : pick(.folder)
+    }
     var stale = false
     do {
       let url = try URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale)
@@ -176,6 +180,13 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate {
     } catch {
       report("Folder: \(error.localizedDescription)")
     }
+  }
+
+  static func log(_ s: String) {
+    let url = URL.documentsDirectory.appendingPathComponent("folder-check.log")
+    let line = Data("\(Date()) \(s)\n".utf8)
+    if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(line); try? h.close() }
+    else { try? line.write(to: url) }
   }
 
   func pick(_ what: Picking) {

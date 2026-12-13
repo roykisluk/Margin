@@ -118,3 +118,12 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   The app's `-demo` launch argument (Debug only) opens a generated PDF with a red square in the middle of each page,
   page 2 turned 90 degrees; `-turned` scrolls to it, after a delay (`go(to:)` before the first layout is ignored). The
   first run asks the Mac to let SimulatorTrampoline read the Downloads folder: allow it, or the app cannot launch.
+- 2026-12-13. The app icon is drawn by `tools/icon.swift` (a page, one passage boxed, its mark in the margin) into
+  `app/Margin/Assets.xcassets/AppIcon.appiconset/icon.png`, one 1024-point universal image; edit the script, not the PNG.
+  A freshly booted simulator draws every home-screen icon blank for a while: check the build with `xcrun assetutil
+  --info Assets.car` instead.
+- 2026-12-13. Folder check, automated: each launch writes to the picked folder silently and appends the result to
+  `Documents/folder-check.log`, read with `xcrun devicectl device copy from --domain-type appDataContainer
+  --domain-identifier <bundle ID> --source Documents/folder-check.log`. Reinstall over the app with `devicectl device
+  install` (never uninstall: that loses the bookmark). `devicectl device process launch` is refused while the iPad is
+  locked ("could not be unlocked"), so someone has to open the app once after a reinstall.
