@@ -41,20 +41,23 @@ final class ClaudeStreamTests: XCTestCase {
     XCTAssertEqual(got, ["a", cutShortNote])
   }
 
-  /// One real question and a follow-up; runs only with MARGIN_KEY set. Costs a few cents.
+  /// One real question and a follow-up; runs only with MARGIN_KEY set (any value for a relay at MARGIN_URL). Costs a
+  /// few cents on the API.
   func testRealFollowUpUsesCache() async throws {
-    guard let key = ProcessInfo.processInfo.environment["MARGIN_KEY"] else { throw XCTSkip("MARGIN_KEY not set") }
+    let env = ProcessInfo.processInfo.environment
+    guard let key = env["MARGIN_KEY"] else { throw XCTSkip("MARGIN_KEY not set") }
+    let base = env["MARGIN_URL"].flatMap(URL.init(string:)) ?? anthropicURL
     let pages = (1...12).map { "Page \($0). The household maximises sum of beta^t u(c_t). " + String(repeating: "Filler text about the model. ", count: 80) }
     let paper = Paper(title: "Test", pages: pages)
     var q = Question(page: 0, rect: MarkRect(x: 0, y: 0, w: 1, h: 0.2), text: "beta^t u(c_t)",
                      turns: [Turn(id: "u1", role: "user", content: "What is beta?")])
     let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")!
     var first = ""
-    for try await s in ask(body: messagesBody(paper: paper, question: q, png: png, askedTurn: "u1"), key: key) { first += s }
+    for try await s in ask(body: messagesBody(paper: paper, question: q, png: png, askedTurn: "u1"), key: key, base: base) { first += s }
     XCTAssertFalse(first.isEmpty)
     q.turns += [Turn(id: "a1", role: "assistant", content: first, parent: "u1"),
                 Turn(id: "u2", role: "user", content: "And rho?", parent: "a1")]
-    var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+    var req = URLRequest(url: base.appendingPathComponent("v1/messages"))
     req.httpMethod = "POST"; req.httpBody = messagesBody(paper: paper, question: q, png: png, askedTurn: "u2")
     for (k, v) in ["content-type": "application/json", "x-api-key": key, "anthropic-version": "2026-10-21",
                    "anthropic-beta": "server-side-fallback-2026-07-01"] { req.setValue(v, forHTTPHeaderField: k) }

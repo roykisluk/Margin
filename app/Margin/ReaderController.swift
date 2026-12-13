@@ -350,18 +350,39 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     preview(Question(page: doc.index(for: page), rect: rect, text: text.trimmingCharacters(in: .whitespacesAndNewlines)), page)
   }
 
-  /// Stands in for the chat panel (Task 7): shows what would be sent.
+  /// The relay (a Messages API endpoint on the Claude subscription), from `MARGIN_RELAY` in Local.xcconfig.
+  static let relay = (Bundle.main.object(forInfoDictionaryKey: "MarginRelay") as? String).flatMap { URL(string: $0) }
+    .flatMap { $0.host == nil ? nil : $0 }
+
+  /// Stands in for the chat panel (Task 7): the marked area, a question, and the answer as plain text, asked through
+  /// the relay.
   func preview(_ q: Question, _ page: PDFPage) {
     let vc = UIViewController()
     vc.view.backgroundColor = .systemBackground
     let image = UIImageView(image: UIImage(data: crop(page, q.rect)))
     image.contentMode = .scaleAspectFit
+    image.heightAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
     let label = UILabel()
-    label.numberOfLines = 0
+    label.numberOfLines = 3
     label.accessibilityIdentifier = "question"
     label.text = String(format: "Page %d · x %.3f y %.3f w %.3f h %.3f\n%@",
                         q.page + 1, q.rect.x, q.rect.y, q.rect.w, q.rect.h, String(q.text.prefix(300)))
-    let stack = UIStackView(arrangedSubviews: [image, label])
+    let field = UITextField()
+    field.placeholder = "Ask about the marked area (or leave empty)"
+    field.borderStyle = .roundedRect
+    field.returnKeyType = .send
+    let answer = UITextView()
+    answer.isEditable = false
+    answer.font = .preferredFont(forTextStyle: .body)
+    answer.accessibilityIdentifier = "answer"
+    let go = UIButton(configuration: .filled(), primaryAction: UIAction(title: "Ask Claude") { [weak self] _ in
+      field.resignFirstResponder()
+      self?.answer(q, page, field.text ?? "", into: answer)
+    })
+    field.addAction(UIAction { _ in go.sendActions(for: .primaryActionTriggered) }, for: .editingDidEndOnExit)
+    let row = UIStackView(arrangedSubviews: [field, go])
+    row.spacing = 8
+    let stack = UIStackView(arrangedSubviews: [image, label, row, answer])
     stack.axis = .vertical
     stack.spacing = 12
     stack.frame = vc.view.bounds.insetBy(dx: 20, dy: 20)
@@ -369,6 +390,28 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     vc.view.addSubview(stack)
     vc.modalPresentationStyle = .formSheet
     present(vc, animated: true)
+  }
+
+  func answer(_ q: Question, _ page: PDFPage, _ text: String, into view: UITextView) {
+    guard let relay = Self.relay else { view.text = "No relay set (MARGIN_RELAY in Local.xcconfig)."; return }
+    guard let url = pdfView.document?.documentURL else { return }
+    var q = q
+    q.turns = [Turn(id: "u1", role: "user", content: text)]
+    let png = crop(page, q.rect), title = self.title ?? ""
+    view.text = "…"
+    Task { [q] in
+      let paper = await Task.detached { PDFDocument(url: url).map { Paper(title: title, document: $0) } }.value
+      guard let paper else { view.text = "Could not read the paper's text."; return }
+      var got = ""
+      do {
+        for try await piece in MarginCore.ask(body: messagesBody(paper: paper, question: q, png: png, askedTurn: "u1"), key: "relay", base: relay) {
+          got += piece
+          view.text = got
+        }
+      } catch {
+        view.text = got + "\n\n(\(error))"
+      }
+    }
   }
 
   #if DEBUG

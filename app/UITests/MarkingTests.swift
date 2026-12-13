@@ -34,6 +34,30 @@ final class MarkingTests: XCTestCase {
     shot("asked from selection")
     XCTAssertTrue(q.label.hasPrefix("Page 1"), q.label)
   }
+
+  /// A real question through the relay (MARGIN_RELAY); uses the subscription a little.
+  func testAskThroughRelay() {
+    at(0.3, 0.16).press(forDuration: 1.0)
+    let ask = app.menuItems["Ask Claude"].firstMatch.exists ? app.menuItems["Ask Claude"].firstMatch : app.buttons["Ask Claude"].firstMatch
+    XCTAssertTrue(ask.waitForExistence(timeout: 3))
+    ask.tap()
+    let field = app.textFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 3))
+    field.tap()
+    field.typeText("What is rho here, in one sentence?")
+    app.buttons["Ask Claude"].tap()
+    let answer = app.textViews["answer"]
+    let done = NSPredicate { _, _ in
+      let v = answer.value as? String ?? ""
+      return v.count > 20 && !v.hasSuffix("…")
+    }
+    wait(for: [expectation(for: done, evaluatedWith: nil)], timeout: 90)
+    sleep(3)   // let the rest stream in
+    shot("answer")
+    let v = answer.value as? String ?? ""
+    XCTAssertFalse(v.contains("(AskError") || v.contains("No relay"), v)
+    XCTAssertTrue(v.lowercased().contains("discount"), v)
+  }
 }
 
 final class BoxTests: XCTestCase {

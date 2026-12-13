@@ -172,3 +172,11 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   person's own Files folders, and the design promises the PDF is never changed. A folder exists while it holds a
   paper (made from Move to > New Folder…), one level deep. `opened()` keeps the name and folder, so the same PDF coming
   again from Mail keeps them. Removing a Mail copy deletes Margin's copy, after asking. UI test: `LibraryTests`.
+- 2026-12-13. Asking now works end to end through a relay: a Messages API endpoint that runs `claude -p` on a Claude
+  subscription (a separate tool, ClaudeRelay, kept outside this repository). The app reads its address from
+  `MARGIN_RELAY` in the git-ignored `Local.xcconfig` (write `https:/$()/host`: `//` starts a comment there) and sends
+  it the same request as the API; `ask(body:key:base:)` takes the base URL. For now the Ask sheet takes a question and
+  shows the answer as plain text (no chat panel yet). Checked: `testRealFollowUpUsesCache` with `MARGIN_KEY=relay
+  MARGIN_URL=<relay>` passes (the follow-up reads the cache), and `MarkingTests.testAskThroughRelay` asks from the
+  simulator and gets an answer. The direct API is still untested (no key). The app may not sign in with a claude.ai
+  account itself: Anthropic does not allow third-party apps to offer claude.ai login.

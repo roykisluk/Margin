@@ -36,6 +36,7 @@ targets:
       path: Margin/Info.plist
       properties:
         CFBundleDisplayName: Margin
+        MarginRelay: $(MARGIN_RELAY)
         LSSupportsOpeningDocumentsInPlace: true
         UISupportsDocumentBrowser: false
         CFBundleDocumentTypes:

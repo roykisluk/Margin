@@ -22,12 +22,14 @@ public enum AskError: Error, Equatable { case badKey, noCredit, busy, offline, r
 
 public let cutShortNote = "\n\n*(The answer was cut short.)*"
 
-/// Pieces of the answer's text as they come. Throws AskError; a stream that ends before the answer is finished
-/// throws too, so the caller keeps the partial text as incomplete.
-public func ask(body: Data, key: String, session: URLSession = .shared) -> AsyncThrowingStream<String, Error> {
+public let anthropicURL = URL(string: "https://api.anthropic.com")!
+
+/// Pieces of the answer's text as they come, from `base` (the API, or a relay that speaks it). Throws AskError; a
+/// stream that ends before the answer is finished throws too, so the caller keeps the partial text as incomplete.
+public func ask(body: Data, key: String, base: URL = anthropicURL, session: URLSession = .shared) -> AsyncThrowingStream<String, Error> {
   AsyncThrowingStream { cont in
     let task = Task {
-      var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+      var req = URLRequest(url: base.appendingPathComponent("v1/messages"))
       req.httpMethod = "POST"
       req.httpBody = body
       req.setValue("application/json", forHTTPHeaderField: "content-type")
