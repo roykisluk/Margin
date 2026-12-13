@@ -6,7 +6,7 @@ import MarginCore
 
 /// The PDF, its opening and place, and the two ways to mark a question: Ask Claude in the selection's menu, or a box
 /// (the Pencil always draws one; a finger draws one after the Box button).
-final class ReaderController: UIViewController, UIDocumentPickerDelegate, UIGestureRecognizerDelegate {
+final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   let pdfView = PDFView()
   let thumbs = PDFThumbnailView()
   let note = UILabel()
@@ -84,10 +84,6 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate, UIGest
     pdfView.addGestureRecognizer(tap)
 
     navigationItem.rightBarButtonItems = [
-      UIBarButtonItem(title: "Open", primaryAction: UIAction { [weak self] _ in self?.pick() }),
-      UIBarButtonItem(title: "Recent", image: UIImage(systemName: "clock"), menu: UIMenu(children: [
-        UIDeferredMenuElement.uncached { [weak self] done in done(self?.recentActions() ?? []) },
-      ])),
       boxItem,
       UIBarButtonItem(title: "Find", image: UIImage(systemName: "magnifyingglass"), primaryAction: UIAction { [weak self] _ in
         self?.pdfView.findInteraction.presentFindNavigator(showingReplace: false)
@@ -95,6 +91,20 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate, UIGest
       UIBarButtonItem(title: "Pages", image: UIImage(systemName: "square.grid.3x1.below.line.grid.1x2"),
                       primaryAction: UIAction { [weak self] _ in self?.thumbs.isHidden.toggle() }),
     ]
+  }
+
+  /// Back to the library: keep the place, and show nothing of this PDF the next time the reader is pushed.
+  override func viewWillDisappear(_ animated: Bool) {
+    super.viewWillDisappear(animated)
+    savePlace()
+  }
+
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    guard isMovingFromParent else { return }
+    current = nil
+    pdfView.document = nil
+    title = nil
   }
 
   // MARK: bars
@@ -152,8 +162,6 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate, UIGest
     } else { gone(r) }
   }
 
-  func openLast() { if let r = recents.list.first { open(r) } }
-
   static func name(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent }
 
   /// Reads through `NSFileCoordinator`, off the main thread: a file still in iCloud downloads first.
@@ -183,7 +191,7 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate, UIGest
           if let s = scoped, s != url { s.stopAccessingSecurityScopedResource() }
           scoped = ok ? url : nil
           let r = recents.opened(Recent(id: id, name: name, bookmark: bookmark, ownFile: ownFile))
-          show(doc, title: name)
+          show(doc, title: r.name)
           current = r
           restore(r)
         }
@@ -204,18 +212,12 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate, UIGest
     present(a, animated: true)
   }
 
-  /// A file that is gone: say so and offer Recent.
+  /// A file that is gone: say so, drop it from the library and go back there.
   func gone(_ r: Recent) {
     recents.remove(r.id)
     let a = UIAlertController(title: "\(r.name) was moved or deleted", message: nil, preferredStyle: .alert)
-    for action in recentActions().prefix(8) { a.addAction(UIAlertAction(title: action.title, style: .default) { _ in action.performWithSender(nil, target: nil) }) }
-    a.addAction(UIAlertAction(title: "Open…", style: .default) { [self] _ in pick() })
-    a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+    a.addAction(UIAlertAction(title: "OK", style: .default) { [self] _ in navigationController?.popViewController(animated: true) })
     DispatchQueue.main.async { [self] in present(a, animated: true) }
-  }
-
-  func recentActions() -> [UIAction] {
-    recents.list.filter { $0.id != current?.id }.map { r in UIAction(title: r.name) { [weak self] _ in self?.open(r) } }
   }
 
   func say(_ text: String) {
@@ -367,16 +369,6 @@ final class ReaderController: UIViewController, UIDocumentPickerDelegate, UIGest
     vc.view.addSubview(stack)
     vc.modalPresentationStyle = .formSheet
     present(vc, animated: true)
-  }
-
-  func pick() {
-    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf])
-    picker.delegate = self
-    present(picker, animated: true)
-  }
-
-  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-    if let url = urls.first { open(url, inPlace: true) }
   }
 
   #if DEBUG

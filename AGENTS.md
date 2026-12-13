@@ -166,3 +166,9 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   Debug also updates the test label on every scroll frame.
 - 2026-12-13. Decision: a password-protected PDF asks for its password again after every restart. The password is
   not saved (that would mean the Keychain, more code for a rare case). Agreed by the person.
+- 2026-12-13. Decision: the app starts on a library, not on the last PDF (asked for by the person). `Recents` is the
+  library: no 20-entry cap, every PDF opened, with a `folder` label; sorted by last opened (default) or name, saved
+  under `libraryByName`. Rename and folders are labels inside the app, never the file: in-place files live in the
+  person's own Files folders, and the design promises the PDF is never changed. A folder exists while it holds a
+  paper (made from Move to > New Folder…), one level deep. `opened()` keeps the name and folder, so the same PDF coming
+  again from Mail keeps them. Removing a Mail copy deletes Margin's copy, after asking. UI test: `LibraryTests`.

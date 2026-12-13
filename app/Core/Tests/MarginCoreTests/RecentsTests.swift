@@ -27,12 +27,28 @@ final class RecentsTests: XCTestCase {
     XCTAssertEqual(Recents(defaults).list, r.list)   // saved
   }
 
-  func testTwentyFirstPushesOutOldest() {
+  func testKeepsEveryPaper() {
     let r = Recents(defaults)
-    for i in 0...20 { r.opened(recent("p\(i)")) }
-    XCTAssertEqual(r.list.count, 20)
-    XCTAssertEqual(r.list.first?.id, "p20")
-    XCTAssertFalse(r.list.contains { $0.id == "p0" })
+    for i in 0...40 { r.opened(recent("p\(i)")) }
+    XCTAssertEqual(r.list.count, 41)
+    XCTAssertEqual(r.list.first?.id, "p40")
+  }
+
+  func testNameAndFolderSurviveReopening() {
+    let r = Recents(defaults)
+    r.opened(recent("a"))
+    r.update("a") { $0.name = "Growth notes"; $0.folder = "Macro" }
+    r.opened(recent("b"))
+    r.update("b") { $0.folder = "Banking" }
+    let got = r.opened(recent("a"))   // the same PDF again, from Files or Mail, under its file name
+    XCTAssertEqual(got.name, "Growth notes")
+    XCTAssertEqual(got.folder, "Macro")
+    XCTAssertEqual(Recents(defaults).folders, ["Banking", "Macro"])
+  }
+
+  func testOldSavedDataStillReads() {   // saved before `folder` existed
+    defaults.set(Data(#"[{"id":"a","name":"A","page":3,"y":0,"scale":0,"openedAt":0}]"#.utf8), forKey: Recents.key)
+    XCTAssertEqual(Recents(defaults).list.map(\.page), [3])
   }
 
   func testUnreadableDataGivesEmptyList() {

@@ -1,0 +1,206 @@
+import UIKit
+import MarginCore
+
+/// The first screen: every PDF opened, last opened first (or by name), in folders. A name and a folder are the
+/// library's own labels: the file itself is never renamed or moved. The same controller with `folder` set shows one
+/// folder; the top level shows the folders first.
+final class LibraryController: UICollectionViewController, UIDocumentPickerDelegate {
+  enum Item: Hashable { case folder(String), paper(String) }
+
+  let reader: ReaderController
+  let folder: String?
+  var recents: Recents { reader.recents }
+  var source: UICollectionViewDiffableDataSource<Int, Item>!
+  static let sortKey = "libraryByName"
+  var byName: Bool {
+    get { UserDefaults.standard.bool(forKey: Self.sortKey) }
+    set { UserDefaults.standard.set(newValue, forKey: Self.sortKey); reload() }
+  }
+
+  init(reader: ReaderController, folder: String? = nil) {
+    self.reader = reader
+    self.folder = folder
+    var list = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
+    super.init(collectionViewLayout: UICollectionViewCompositionalLayout.list(using: list))
+    list.trailingSwipeActionsConfigurationProvider = { [weak self] ip in self?.swipe(ip) }
+    collectionView.collectionViewLayout = UICollectionViewCompositionalLayout.list(using: list)
+  }
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    title = folder ?? "Library"
+    let date = Date.FormatStyle(date: .abbreviated, time: .omitted)
+    let cell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, item in
+      guard let self else { return }
+      var c = cell.defaultContentConfiguration()
+      switch item {
+      case .folder(let f):
+        c.text = f
+        c.image = UIImage(systemName: "folder")
+        c.secondaryText = "\(recents.list.filter { $0.folder == f }.count) papers"
+        cell.accessories = [.disclosureIndicator()]
+      case .paper(let id):
+        let r = recents.list.first { $0.id == id }
+        c.text = r?.name
+        c.image = UIImage(systemName: "doc.text")
+        c.secondaryText = r.map { "Opened \($0.openedAt.formatted(date)) · page \($0.page + 1)" }
+        cell.accessories = []
+      }
+      c.secondaryTextProperties.color = .secondaryLabel
+      cell.contentConfiguration = c
+    }
+    source = UICollectionViewDiffableDataSource(collectionView: collectionView) { cv, ip, item in
+      cv.dequeueConfiguredReusableCell(using: cell, for: ip, item: item)
+    }
+    navigationItem.rightBarButtonItems = [
+      UIBarButtonItem(title: "Open", primaryAction: UIAction { [weak self] _ in self?.pick() }),
+      UIBarButtonItem(title: "Sort", image: UIImage(systemName: "arrow.up.arrow.down"), menu: UIMenu(children: [
+        UIDeferredMenuElement.uncached { [weak self] done in
+          guard let self else { return done([]) }
+          done([UIAction(title: "Recently Opened", state: byName ? .off : .on) { [weak self] _ in self?.byName = false },
+                UIAction(title: "Name", state: byName ? .on : .off) { [weak self] _ in self?.byName = true }])
+        },
+      ])),
+    ]
+  }
+
+  override func viewWillAppear(_ animated: Bool) {
+    super.viewWillAppear(animated)
+    navigationController?.setNavigationBarHidden(false, animated: animated)   // the reader's tap may have hidden it
+    reload()
+  }
+
+  func reload() {
+    guard let source else { return }
+    var papers = recents.list.filter { $0.folder == folder }
+    if byName { papers.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
+    var snap = NSDiffableDataSourceSnapshot<Int, Item>()
+    snap.appendSections([0])
+    snap.appendItems((folder == nil ? recents.folders.map(Item.folder) : []) + papers.map { .paper($0.id) })
+    snap.reconfigureItems(snap.itemIdentifiers)
+    source.apply(snap, animatingDifferences: view.window != nil)
+    if snap.itemIdentifiers.isEmpty {
+      var c = UIContentUnavailableConfiguration.empty()
+      c.text = folder == nil ? "No PDFs yet" : "Empty folder"
+      c.secondaryText = folder == nil ? "Tap Open, or open a PDF with Margin from Files or Mail." : nil
+      contentUnavailableConfiguration = c
+    } else { contentUnavailableConfiguration = nil }
+  }
+
+  override func collectionView(_ cv: UICollectionView, didSelectItemAt ip: IndexPath) {
+    cv.deselectItem(at: ip, animated: true)
+    switch source.itemIdentifier(for: ip) {
+    case .folder(let f)?:
+      navigationController?.pushViewController(LibraryController(reader: reader, folder: f), animated: true)
+    case .paper(let id)?:
+      guard let r = recents.list.first(where: { $0.id == id }) else { return }
+      reader.open(r)
+      navigationController?.pushViewController(reader, animated: true)
+    case nil: break
+    }
+  }
+
+  // MARK: rename, move, remove
+
+  override func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt ips: [IndexPath],
+                               point: CGPoint) -> UIContextMenuConfiguration? {
+    guard let ip = ips.first, let item = source.itemIdentifier(for: ip) else { return nil }
+    return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
+      guard let self else { return nil }
+      switch item {
+      case .folder(let f):
+        return UIMenu(children: [
+          UIAction(title: "Rename", image: UIImage(systemName: "pencil")) { [weak self] _ in
+            self?.askName("Rename Folder", f) { new in self?.refile(from: f, to: new) }
+          },
+          UIAction(title: "Remove Folder", subtitle: "Its papers stay in the library",
+                   image: UIImage(systemName: "folder.badge.minus")) { [weak self] _ in self?.refile(from: f, to: nil) },
+        ])
+      case .paper(let id):
+        guard let r = recents.list.first(where: { $0.id == id }) else { return nil }
+        return UIMenu(children: [
+          UIAction(title: "Rename", image: UIImage(systemName: "pencil")) { [weak self] _ in
+            self?.askName("Rename", r.name) { new in self?.change(id) { $0.name = new } }
+          },
+          moveMenu(r),
+          UIAction(title: "Remove from Library", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+            self?.remove(r)
+          },
+        ])
+      }
+    })
+  }
+
+  func moveMenu(_ r: Recent) -> UIMenu {
+    let folders = recents.folders.filter { $0 != r.folder }.map { f in
+      UIAction(title: f, image: UIImage(systemName: "folder")) { [weak self] _ in self?.change(r.id) { $0.folder = f } }
+    }
+    let out = r.folder == nil ? [] : [UIAction(title: "Out of \(r.folder!)", image: UIImage(systemName: "arrow.up.left")) {
+      [weak self] _ in self?.change(r.id) { $0.folder = nil }
+    }]
+    let new = UIAction(title: "New Folder…", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
+      self?.askName("New Folder", "") { f in self?.change(r.id) { $0.folder = f } }
+    }
+    return UIMenu(title: "Move to", image: UIImage(systemName: "folder"), children: folders + out + [new])
+  }
+
+  func change(_ id: String, _ edit: (inout Recent) -> Void) {
+    recents.update(id, edit)
+    reload()
+  }
+
+  /// Renames a folder (`to` a name) or removes it (`to` nil): it is only a label on its papers.
+  func refile(from: String, to: String?) {
+    for r in recents.list where r.folder == from { recents.update(r.id) { $0.folder = to } }
+    reload()
+  }
+
+  /// A copy kept by the app (from Mail) is deleted with its entry, so that one asks first. Its chats stay.
+  func remove(_ r: Recent) {
+    func go() {
+      if let f = r.ownFile { try? FileManager.default.removeItem(at: ReaderController.documents.appendingPathComponent(f)) }
+      recents.remove(r.id)
+      reload()
+    }
+    guard r.ownFile != nil else { return go() }
+    let a = UIAlertController(title: "Remove \(r.name)?", message: "This deletes Margin's copy of the PDF.",
+                              preferredStyle: .alert)
+    a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+    a.addAction(UIAlertAction(title: "Remove", style: .destructive) { _ in go() })
+    present(a, animated: true)
+  }
+
+  func swipe(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
+    guard case .paper(let id)? = source.itemIdentifier(for: ip), let r = recents.list.first(where: { $0.id == id })
+    else { return nil }
+    return UISwipeActionsConfiguration(actions: [
+      UIContextualAction(style: .destructive, title: "Remove") { [weak self] _, _, done in self?.remove(r); done(true) },
+    ])
+  }
+
+  func askName(_ title: String, _ name: String, then: @escaping (String) -> Void) {
+    let a = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+    a.addTextField { $0.text = name; $0.clearButtonMode = .whileEditing; $0.autocapitalizationType = .words }
+    a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+    a.addAction(UIAlertAction(title: "Save", style: .default) { _ in
+      let new = a.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      if !new.isEmpty { then(new) }
+    })
+    present(a, animated: true)
+  }
+
+  // MARK: open
+
+  func pick() {
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf])
+    picker.delegate = self
+    present(picker, animated: true)
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    guard let url = urls.first else { return }
+    reader.open(url, inPlace: true)
+    navigationController?.pushViewController(reader, animated: true)
+  }
+}

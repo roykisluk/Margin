@@ -19,8 +19,9 @@ scroll, it has failed, whatever else it does.
     +--------------------------------------+---------------------+
       the panel opens when you ask, and closes to give the page back
 
-- **Open.** Starts on the last PDF, at the same place, full screen. Other PDFs: "Open with Margin" in Files, Mail or
-  the share sheet, the system file picker, or a short Recent list.
+- **Open.** Starts on the library: every PDF opened, last opened first or by name, in folders, renamed as wanted
+  (changed 2026-12-13; the file itself is never renamed or moved). Each PDF reopens at the same place. Other PDFs:
+  "Open with Margin" in Files, Mail or the share sheet, or the system file picker.
 - **Read.** Apple's PDF viewer (PDFKit): scroll, zoom, text selection, search, page thumbnails. Works offline.
 - **Ask.** Select text, then tap the Ask Claude button that appears by it. For an equation or a figure, tap Box and
   draw around it.
@@ -53,7 +54,7 @@ The PDF file itself is never changed.
 
 ## Not in the first version
 
-Highlighting and pen; margin notes and the PDF export with them; Python plots; a library with folders; importing old
+Highlighting and pen; margin notes and the PDF export with them; Python plots; importing old
 chats; iPhone; the App Store.
 
 ## Approaches considered

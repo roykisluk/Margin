@@ -40,6 +40,7 @@ final class ReadingTests: XCTestCase {
     shot("before")
     app.terminate()
     launch([])
+    app.staticTexts["Demo"].tap()   // the app starts on the library
     XCTAssertEqual(place(), before)
     shot("after relaunch")
   }
@@ -51,6 +52,7 @@ final class ReadingTests: XCTestCase {
     XCTAssertFalse(before.hasSuffix(" 0.00"), before)
     app.terminate()
     launch([])
+    app.staticTexts["Demo"].tap()
     XCTAssertEqual(place(), before)
   }
 
@@ -104,6 +106,7 @@ final class ReadingTests: XCTestCase {
     _ = place()
     app.terminate()
     launch(["-gone"])
+    app.staticTexts["Demo"].tap()
     XCTAssertTrue(app.alerts["Demo was moved or deleted"].waitForExistence(timeout: 5))
     shot("gone")
   }
