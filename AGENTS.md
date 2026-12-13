@@ -258,3 +258,9 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
 - 2026-12-13. Wireless install, first try: failed. With the iPad paired (`manualPairing`, transport wired) and then
   unplugged, same Wi-Fi, `devicectl list devices` showed it `unavailable` for the 2 minutes watched, so no install was
   tried. Nothing was changed in Xcode before unplugging (its Devices window was not opened). Cause not known.
+- 2026-12-13. Wireless install, second try: failed again. Xcode 27.2 has no Devices window and no "Connect via network"
+  setting (devices are in a separate app, Device Hub, whose only network item is File > Pair Nearby Device…). With the
+  cable out, the iPad unlocked and both on the same Wi-Fi, `devicectl list devices` showed it `unavailable` for 5
+  minutes. On that network a Bonjour browse (`dns-sd -B _remotepairing._tcp`, `_apple-mobdev2._tcp`,
+  `_companion-link._tcp`) found no other device, only the Mac itself, so the Mac could not see the iPad there at all.
+  Not yet tried: a home network, and Pair Nearby Device…. Installing with the cable works (about 1 s).
