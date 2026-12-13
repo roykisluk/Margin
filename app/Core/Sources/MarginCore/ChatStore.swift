@@ -21,7 +21,7 @@ public func pdfID(_ doc: CGPDFDocument, data: Data) -> String {
 /// a sync can't bring it back.
 public final class ChatStore {
   let local: URL
-  let shared: URL?
+  public let shared: URL?
   public init(local: URL, shared: URL?) { self.local = local; self.shared = shared }
 
   static let encoder: JSONEncoder = {

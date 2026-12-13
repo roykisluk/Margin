@@ -18,6 +18,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     #if DEBUG
     if demo() { return }
     #endif
+    // Only now, never under `-demo`: the UI tests must not touch the real shared folder.
+    reader.recents.mirror = reader.store.shared
+    (nav.viewControllers.first as? LibraryController)?.reload()
+    reader.mirrorAll()
     if let c = options.urlContexts.first { read(c.url, inPlace: c.options.openInPlace) }
   }
 
@@ -32,15 +36,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     nav.pushViewController(reader, animated: false)
   }
 
-  func sceneDidEnterBackground(_ scene: UIScene) { reader.savePlace(); reader.saveRun() }
+  func sceneDidEnterBackground(_ scene: UIScene) { reader.savePlace(); reader.saveRun(); reader.recents.sync() }
 
   #if DEBUG
   /// For the UI tests. The app starts on the library. `-demo` starts afresh and opens a generated PDF as a copy handed over (the Mail path); with
   /// `-turned` it then goes to page 2, with `-zoom` it zooms in twice; `-locked` makes it need the password "margin"; `-mark` adds a question asked before, boxed
   /// on page 1's red square, and one in page 2's top left corner. `-gone` deletes the last PDF's
   /// own copy, so tapping it in the library finds it gone. `-stub` answers without the relay (`StubAnswers`), and with
-  /// `-offline` (`-offline2`) the first (second) ask finds no connection. `-shared` shares chats through a fresh
-  /// folder in which another device has saved a question on page 1 (a picked folder is never used under `-demo`).
+  /// `-offline` (`-offline2`) the first (second) ask finds no connection. `-shared` shares chats and the library
+  /// through a fresh folder in which another device has saved a question on page 1 and a paper of its own, "From the
+  /// iPad" (a picked folder is never used under `-demo`).
   func demo() -> Bool {
     let args = CommandLine.arguments, fm = FileManager.default
     if args.contains("-gone"), let f = reader.recents.list.first?.ownFile {
@@ -53,7 +58,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       ReaderController.session = URLSession(configuration: c)
       ReaderController.relay = URL(string: "http://stub")
     }
-    reader.recents.list.forEach { reader.recents.remove($0.id) }
+    reader.recents.forget()   // no removals noted: they would reach the shared folder at the next normal launch
     for f in (try? fm.contentsOfDirectory(at: ReaderController.documents, includingPropertiesForKeys: nil)) ?? [] {
       try? fm.removeItem(at: f)
     }
@@ -62,6 +67,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let shared = fm.temporaryDirectory.appendingPathComponent("Shared")
     try? fm.removeItem(at: shared)
     reader.store = ChatStore(local: ReaderController.chatsFolder, shared: args.contains("-shared") ? shared : nil)
+    if args.contains("-shared") {   // the other device's paper: its copy in PDFs/ and its entry in library.json
+      try? fm.createDirectory(at: shared.appendingPathComponent("PDFs"), withIntermediateDirectories: true)
+      let d = ReaderController.demoData(), doc = CGPDFDocument(CGDataProvider(data: d as CFData)!)!, id = pdfID(doc, data: d)
+      try? d.write(to: shared.appendingPathComponent("PDFs/\(id).pdf"))
+      let other = Recents(UserDefaults(suiteName: "margin-other-device")!)
+      other.forget()
+      other.mirror = shared
+      other.opened(Recent(id: id, name: "From the iPad", bookmark: nil, ownFile: nil))
+      other.sync()
+      reader.recents.mirror = shared
+    }
     let url = fm.temporaryDirectory.appendingPathComponent("Demo.pdf")
     try? ReaderController.demoData(password: args.contains("-locked") ? "margin" : nil).write(to: url)
     read(url, inPlace: false)

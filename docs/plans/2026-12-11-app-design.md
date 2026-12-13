@@ -46,6 +46,10 @@ The PDF file itself is never changed.
 - **Chats.** One small file per question, in a folder picked once on each device. Pick the same iCloud Drive folder on
   both and the chats are on both. A copy also stays inside the app, so a missing folder loses nothing. A PDF is recognised by its built-in ID (else by its contents), so renaming or moving
   it keeps its chats. A new version of a draft may count as a new PDF.
+- **Library mirror** (added 2026-12-13, asked for by the person). The same folder also holds `library.json` (every
+  paper's name, folder, pin and place, and the papers removed) and `PDFs/<pdfID>.pdf`, a copy of every PDF in the
+  library. Each device merges the file into its own library paper by paper, the later change winning; a removal
+  reaches the other device; a paper whose file is not on this device opens from the copy.
 - **Failures.** No connection, no credit or a cut-off answer: the question and any partial answer stay, with Retry.
 - **Public repository.** The Apple team ID, the app's bundle ID, device names and the reinstall job's paths stay in
   git-ignored files or outside the repository.

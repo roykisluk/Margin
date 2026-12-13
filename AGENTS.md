@@ -322,3 +322,20 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   Test: `LibraryTests.testPin`. In the same run `ReadingTests.testRelaunchKeepsPlace` failed ("0 -0 0.00", a y just
   under 0, where "0 0 0.00" is expected) on the iPad Pro 13-inch (M5) simulator, and fails the same way without these
   changes: open, not looked into.
+- 2026-12-13. Library mirror (asked for by the person, who chose: every PDF copied, place synced, removals on both).
+  The chats folder also holds `library.json` and `PDFs/<pdfID>.pdf`. `Recents.sync()` reads the file through a
+  coordinator, merges (`Recents.merge`: per paper the later `changedAt` wins, this device keeps its own `bookmark` and
+  `ownFile`, which the file leaves out; a removal is kept as id and time in `removed`, and drops a paper changed
+  before it) and writes both. It runs on every library reload, when the app goes to the background, and after a
+  folder is picked; not while reading, so a place reaches the other device once this one goes back to the library or
+  to the background. `ReaderController.mirror` writes a PDF's copy once, after it opens; `mirrorAll` copies the rest
+  at launch and when a folder is picked. `open(_ r:)` falls back to the copy (or iCloud's `.<name>.icloud`
+  placeholder; a coordinated read downloads it); a failure there removes nothing, and a paper with no file here and
+  no copy yet says so instead of being removed (a removal would reach both devices). Tests: `RecentsTests` (two
+  `Recents` on one temporary folder), `SharedTests.testPaperFromSharedFolder` (`-shared` now also writes "From the
+  iPad", another device's paper, with its copy). Danger found on the way: the Mac's Debug UI tests share the real
+  Mac app's settings (same bundle ID, no sandbox), so `-demo` empties the real library there. It now does so with
+  `forget()`, which notes no removals; `remove` in a loop would have removed every paper on both devices at the next
+  normal launch. The mirror is set only after `demo()` returns false. Not yet tried on the two devices: whether a
+  coordinated read of the other device's `library.json` or a placeholder PDF downloads it from a picked iCloud Drive
+  folder, and how long `sync()` holds the main thread there.

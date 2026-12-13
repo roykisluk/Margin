@@ -192,17 +192,65 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     }
   }
 
+  /// From this device's own file if it is there, else from the shared folder's copy (a paper from the other device, or
+  /// one whose file went away here).
   func open(_ r: Recent) {
-    if let f = r.ownFile {
-      let url = Self.documents.appendingPathComponent(f)
-      guard FileManager.default.fileExists(atPath: url.path) else { return gone(r) }
-      load(url, name: r.name, bookmark: nil, ownFile: f, scoped: false, from: r)
-    } else if let b = r.bookmark {
-      var stale = false
-      guard let url = try? URL(resolvingBookmarkData: b, bookmarkDataIsStale: &stale) else { return gone(r) }
+    if let f = r.ownFile, FileManager.default.fileExists(atPath: Self.documents.appendingPathComponent(f).path) {
+      load(Self.documents.appendingPathComponent(f), name: r.name, bookmark: nil, ownFile: f, scoped: false, from: r)
+    } else if let b = r.bookmark, case var stale = false, let url = try? URL(resolvingBookmarkData: b, bookmarkDataIsStale: &stale) {
       let ok = url.startAccessingSecurityScopedResource()
       load(url, name: r.name, bookmark: stale ? (try? url.bookmarkData()) ?? b : b, ownFile: nil, scoped: ok, from: r)
-    } else { gone(r) }
+    } else if let m = mirrored(r.id) {
+      load(m, name: r.name, bookmark: nil, ownFile: nil, scoped: false)   // a failure here removes nothing
+    } else if r.ownFile != nil || r.bookmark != nil {
+      gone(r)
+    } else {
+      say("\(r.name) is not in the shared folder yet. Open it once on the device that has it.")
+    }
+  }
+
+  // MARK: the shared folder's copies of the PDFs
+
+  /// `<shared folder>/PDFs/<pdfID>.pdf`: a copy of every PDF in the library, so the other device can open it.
+  func mirrorURL(_ id: String) -> URL? { store.shared?.appendingPathComponent("PDFs/\(id).pdf") }
+
+  /// The copy, if it is there, or iCloud's placeholder for it (reading it through a coordinator downloads it).
+  func mirrored(_ id: String) -> URL? {
+    guard let m = mirrorURL(id) else { return nil }
+    let placeholder = m.deletingLastPathComponent().appendingPathComponent(".\(m.lastPathComponent).icloud")
+    let fm = FileManager.default
+    return fm.fileExists(atPath: m.path) || fm.fileExists(atPath: placeholder.path) ? m : nil
+  }
+
+  /// Writes the copy once, off the main thread; a PDF is never changed, so a copy there is never written again. A
+  /// shared folder that is gone is not made.
+  func mirror(_ id: String, _ data: Data) {
+    guard let shared = store.shared, let dest = mirrorURL(id), mirrored(id) == nil else { return }
+    DispatchQueue.global(qos: .utility).async {
+      let fm = FileManager.default
+      guard fm.fileExists(atPath: shared.path) else { return }
+      try? fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+      var err: NSError?
+      NSFileCoordinator().coordinate(writingItemAt: dest, options: [], error: &err) { u in try? data.write(to: u) }
+    }
+  }
+
+  /// Copies every paper of the library that has no copy there yet: at launch, and when a folder is picked.
+  func mirrorAll() {
+    guard store.shared != nil else { return }
+    for r in recents.list where mirrored(r.id) == nil {
+      var url: URL?
+      if let f = r.ownFile { url = Self.documents.appendingPathComponent(f) }
+      else if let b = r.bookmark, case var stale = false { url = try? URL(resolvingBookmarkData: b, bookmarkDataIsStale: &stale) }
+      guard let url else { continue }
+      let ok = r.bookmark != nil && url.startAccessingSecurityScopedResource()
+      DispatchQueue.global(qos: .utility).async { [self] in
+        var data: Data?, err: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &err) { u in data = try? Data(contentsOf: u) }
+        if ok { url.stopAccessingSecurityScopedResource() }
+        DispatchQueue.main.async { [self] in if let data { mirror(r.id, data) } }
+      }
+    }
   }
 
   static func name(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent }
@@ -234,6 +282,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
           if let s = scoped, s != url { s.stopAccessingSecurityScopedResource() }
           scoped = ok ? url : nil
           let r = recents.opened(Recent(id: id, name: name, bookmark: bookmark, ownFile: ownFile))
+          mirror(id, data)
           show(doc, title: r.name)
           current = r
           marks.questions = store.load(id)
@@ -446,6 +495,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     shared?.stopAccessingSecurityScopedResource()
     shared = url
     store = ChatStore(local: Self.chatsFolder, shared: url)
+    recents.mirror = url
+    recents.sync()
+    mirrorAll()
     if let id = current?.id { marks.questions = store.load(id) }
   }
 

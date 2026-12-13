@@ -63,4 +63,60 @@ final class RecentsTests: XCTestCase {
     r.remove("a")
     XCTAssertEqual(Recents(defaults).list, [])
   }
+
+  // MARK: the mirror (`library.json` in the shared folder)
+
+  /// Two devices, each with its own settings, one shared folder.
+  func devices() -> (Recents, Recents) {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("margin-mirror-" + UUID().uuidString)
+    try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let a = Recents(defaults), b = Recents(UserDefaults(suiteName: "margin-test-" + UUID().uuidString)!)
+    a.mirror = folder; b.mirror = folder
+    return (a, b)
+  }
+
+  func testPaperReachesTheOtherDeviceWithoutItsFileLinks() {
+    let (a, b) = devices()
+    a.opened(recent("p"))
+    a.update("p") { $0.name = "Growth notes"; $0.folder = "Macro"; $0.pinned = true; $0.page = 4 }
+    a.sync(); b.sync()
+    let got = b.list.first
+    XCTAssertEqual(got?.name, "Growth notes")
+    XCTAssertEqual(got?.folder, "Macro")
+    XCTAssertEqual(got?.pinned, true)
+    XCTAssertEqual(got?.page, 4)
+    XCTAssertNil(got?.ownFile)   // a.pdf is in a's documents, not b's
+    XCTAssertEqual(a.list.first?.ownFile, "p.pdf")   // and a keeps its own
+  }
+
+  func testLaterChangeWins() {
+    let (a, b) = devices()
+    a.opened(recent("p")); a.sync(); b.sync()
+    a.update("p") { $0.name = "Old" }
+    Thread.sleep(forTimeInterval: 0.01)
+    b.update("p") { $0.name = "New" }
+    b.sync(); a.sync()
+    XCTAssertEqual(a.list.first?.name, "New")
+    a.sync(); b.sync()
+    XCTAssertEqual(b.list.first?.name, "New")
+  }
+
+  func testRemovalReachesTheOtherDeviceAndOpeningAgainBringsItBack() {
+    let (a, b) = devices()
+    a.opened(recent("p")); a.opened(recent("q")); a.sync(); b.sync()
+    XCTAssertEqual(Set(b.list.map(\.id)), ["p", "q"])
+    b.remove("p"); b.sync(); a.sync()
+    XCTAssertEqual(a.list.map(\.id), ["q"])
+    Thread.sleep(forTimeInterval: 0.01)
+    a.opened(recent("p")); a.sync(); b.sync()
+    XCTAssertEqual(Set(b.list.map(\.id)), ["p", "q"])
+  }
+
+  func testNoMirrorFolderNoFile() {
+    let r = Recents(defaults)
+    r.mirror = FileManager.default.temporaryDirectory.appendingPathComponent("margin-none-" + UUID().uuidString)
+    r.opened(recent("p")); r.sync()
+    XCTAssertFalse(FileManager.default.fileExists(atPath: r.mirror!.path))
+    XCTAssertEqual(r.list.map(\.id), ["p"])
+  }
 }
