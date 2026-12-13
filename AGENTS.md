@@ -249,3 +249,7 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   and, if they appear, `startDownloadingUbiquitousItem` them and skip those ids; (c) a question reaches the shared
   folder when its PDF is next opened (the copy happens in `load`); (d) the picked iPad folder still holds the folder
   check's `margin-check-*.txt` files.
+- 2026-12-13. Task 8 Step 1, the Mac: `xcodebuild ... -destination 'platform=macOS,variant=Mac Catalyst' -configuration
+  Release -allowProvisioningUpdates -derivedDataPath app/build build` succeeds, signed with the team from
+  `Local.xcconfig`, and the app starts (opened in the background, then quit). The Keychain question of the plan no
+  longer arises (no API key). Not yet copied to Applications, and Step 2's checks need the person.
