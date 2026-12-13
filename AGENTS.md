@@ -164,3 +164,5 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   (`ponytail:`; `testDoubleTapKeepsBars` catches a change). A PDF with no ID of its own is now hashed off the main
   thread. For timings on the iPad, install a Release build (`-configuration Release`; free-account signing takes it):
   Debug also updates the test label on every scroll frame.
+- 2026-12-13. Decision: a password-protected PDF asks for its password again after every restart. The password is
+  not saved (that would mean the Keychain, more code for a rare case). Agreed by the person.
