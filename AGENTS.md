@@ -304,3 +304,21 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   marks through zoom and rotation, selecting beside a mark, a slow drag starting on a mark; the column; a narrow
   window; the shared folder's files, with nothing reported as slow. Xcode itself need not be open: every build and
   install runs from the command line.
+- 2026-12-13. Symptom: on the Mac, Box seemed to do nothing: a click and drag selected text. Root cause: on Mac
+  Catalyst PDFKit's text selection (UITextInteraction's recognizers on `PDFDocumentView`) took the mouse drag before
+  the box pan. Fix: `BoxPan.wins` (the finger pan only) makes every recognizer inside the PDF view except the scroll
+  view's own wait for the box pan to fail (`shouldBeRequiredToFail(by:)`). On the Mac, Box is on at launch and stays
+  on after a box (asked for by the person): click and drag draws, the trackpad or wheel scrolls; Box off gives back
+  click and drag to select. A click on the page still closes the column in Box mode. Box now has an icon
+  (`square.dashed`). Checked with real mouse events (cmux-cua): drag draws and opens the chat, a second drag draws
+  again, the wheel scrolls in Box mode, Box off selects text. XCUITest on Mac Catalyst cannot check this: its
+  `press(forDuration:thenDragTo:)` reached the app as no touch at all; `tap()` on the old title-only Box did nothing,
+  `click()` on the icon one worked (not sorted out which change mattered). cmux-cua clicks on the toolbar were
+  unreliable too, while its drags on the page always landed. Logging from the app: `Logger().notice("\(s, privacy: .public)")` read with `/usr/bin/log show`
+  (zsh has its own `log` builtin); `NSLog` from a Catalyst app launched by `open` did not show up.
+- 2026-12-13. Library pins (asked for by the person): Pin / Unpin in a paper's menu; pinned papers come first, above
+  the folders, in either sort, with a pin at the right of the row. `Recent.pinned` is a `Bool?` so data saved before
+  it still decodes; `opened()` keeps it. Papers only: a folder is a label on its papers and has nowhere to keep a pin.
+  Test: `LibraryTests.testPin`. In the same run `ReadingTests.testRelaunchKeepsPlace` failed ("0 -0 0.00", a y just
+  under 0, where "0 0 0.00" is expected) on the iPad Pro 13-inch (M5) simulator, and fails the same way without these
+  changes: open, not looked into.

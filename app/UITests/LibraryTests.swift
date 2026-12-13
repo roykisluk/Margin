@@ -34,6 +34,28 @@ final class LibraryTests: XCTestCase {
     app.staticTexts["Growth notes"].tap()
     XCTAssertTrue(app.navigationBars["Growth notes"].waitForExistence(timeout: 5))   // the reader takes the new name
   }
+
+  /// Pin from the paper's menu shows a pin, kept across launches; Unpin takes it away.
+  func testPin() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-demo"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Box"].waitForExistence(timeout: 5))
+    app.navigationBars.buttons["Library"].tap()
+    app.staticTexts["Demo"].press(forDuration: 1)
+    app.buttons["Pin"].tap()
+    XCTAssertTrue(app.images["Pinned"].waitForExistence(timeout: 3))
+
+    app.terminate()
+    app.launchArguments = []
+    app.launch()
+    XCTAssertTrue(app.images["Pinned"].waitForExistence(timeout: 5))
+    let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "pinned"; shot.lifetime = .keepAlways; add(shot)
+    app.staticTexts["Demo"].press(forDuration: 1)
+    app.buttons["Unpin"].tap()
+    XCTAssertFalse(app.images["Pinned"].waitForExistence(timeout: 2))
+  }
 }
 
 extension XCUIElement {

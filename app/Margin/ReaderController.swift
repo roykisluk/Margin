@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 import MarginCore
 
 /// The PDF, its opening and place, and the two ways to mark a question: Ask Claude in the selection's menu, or a box
-/// (the Pencil always draws one; a finger draws one after the Box button).
+/// (the Pencil always draws one; a finger draws one after the Box button). On the Mac, Box is on from the start and stays
+/// on: a click and drag draws a box, two fingers on the trackpad scroll; Box off gives back click and drag to select.
 final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   let pdfView = PDFView()
   let thumbs = PDFThumbnailView()
@@ -20,9 +21,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   let boxView = UIView()
   let marks = PageMarks()
   lazy var sidebar = Sidebar(marks: marks)
-  lazy var boxItem = UIBarButtonItem(title: "Box", primaryAction: UIAction { [weak self] _ in self?.boxMode.toggle() })
+  static let mac = ProcessInfo.processInfo.isMacCatalystApp
+  lazy var boxItem = UIBarButtonItem(title: "Box", image: UIImage(systemName: "square.dashed"), primaryAction: UIAction { [weak self] _ in self?.boxMode.toggle() })
 
-  /// Box mode: one finger draws the next box, two fingers scroll and pinch. It turns itself off after a box.
+  /// Box mode: one finger draws the next box, two fingers scroll and pinch. It turns itself off after a box, except
+  /// on the Mac.
   var boxMode = false {
     didSet {
       assert(scrollPan != nil, "PDFKit's scroll view moved: two fingers would not scroll in Box mode")
@@ -68,6 +71,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
       pdfView.addGestureRecognizer(g)
     }
     fingerPan.isEnabled = false
+    fingerPan.wins = true
     boxView.layer.borderColor = UIColor.systemBlue.cgColor
     boxView.layer.borderWidth = 2
     boxView.backgroundColor = .systemBlue.withAlphaComponent(0.08)
@@ -97,9 +101,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     // open, a tap or a click on the page closes it instead.
     let tap = UITapGestureRecognizer(target: self, action: #selector(toggleBars))
     tap.allowedTouchTypes = [UITouch.TouchType.direct.rawValue as NSNumber]
-    let click = UITapGestureRecognizer(target: self, action: #selector(closeColumn))
     click.allowedTouchTypes = [UITouch.TouchType.indirectPointer.rawValue as NSNumber]
     for g in [tap, click] { g.delegate = self; pdfView.addGestureRecognizer(g) }
+    if Self.mac { boxMode = true }
 
     navigationItem.rightBarButtonItems = [   // the first is the rightmost, above the column
       UIBarButtonItem(title: "Questions", image: UIImage(systemName: "list.bullet"), primaryAction: UIAction { [weak self] _ in
@@ -145,7 +149,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
       let v = columnPan.velocity(in: view)
       return v.x > abs(v.y)
     }
-    return !boxMode && (pdfView.currentSelection?.string ?? "").isEmpty
+    return (!boxMode || g === click) && (pdfView.currentSelection?.string ?? "").isEmpty
   }
 
   /// The page's and the column's own scrolling wait until a drag is known not to move the column.
@@ -358,6 +362,12 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   /// counts from there, so the box would lose its first 10 points or so.
   final class BoxPan: UIPanGestureRecognizer {
     var start = CGPoint.zero
+    /// PDFKit's own text selection waits until this pan fails, but not its scrolling and zooming. Without it, a mouse
+    /// drag on the Mac selected text even in Box mode. Not for the Pencil: holding it still still selects text.
+    var wins = false
+    override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
+      wins && other.view.map { $0.isDescendant(of: view!) && !($0 is UIScrollView) } == true
+    }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
       if numberOfTouches == 0, let t = touches.first { start = t.location(in: view) }
       super.touchesBegan(touches, with: event)
@@ -376,7 +386,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
       boxView.isHidden = true
       let r = boxView.frame
       guard r.width >= 8, r.height >= 8, let page = pdfView.page(for: s, nearest: true) else { return }   // a slip
-      boxMode = false
+      if !Self.mac { boxMode = false }
       ask(page, r, text: page.selection(for: pdfView.convert(r, to: page))?.string ?? "")
     default:
       boxView.isHidden = true
@@ -450,6 +460,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   var dragging = false
   lazy var columnX = column.leadingAnchor.constraint(equalTo: view.trailingAnchor)   // 0 closed, -width open
   lazy var columnW = column.widthAnchor.constraint(equalToConstant: 300)
+  lazy var click = UITapGestureRecognizer(target: self, action: #selector(closeColumn))
   lazy var edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(dragColumn))
   lazy var columnPan = UIPanGestureRecognizer(target: self, action: #selector(dragColumn))
 

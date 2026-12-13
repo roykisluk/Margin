@@ -37,12 +37,13 @@ final class RecentsTests: XCTestCase {
   func testNameAndFolderSurviveReopening() {
     let r = Recents(defaults)
     r.opened(recent("a"))
-    r.update("a") { $0.name = "Growth notes"; $0.folder = "Macro" }
+    r.update("a") { $0.name = "Growth notes"; $0.folder = "Macro"; $0.pinned = true }
     r.opened(recent("b"))
     r.update("b") { $0.folder = "Banking" }
     let got = r.opened(recent("a"))   // the same PDF again, from Files or Mail, under its file name
     XCTAssertEqual(got.name, "Growth notes")
     XCTAssertEqual(got.folder, "Macro")
+    XCTAssertEqual(got.pinned, true)
     XCTAssertEqual(Recents(defaults).folders, ["Banking", "Macro"])
   }
 

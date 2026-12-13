@@ -3,11 +3,13 @@ import Foundation
 /// A PDF opened before, and where the reader left it. `id` is its `pdfID`, so a Mail copy and the file in Files are
 /// one entry. It is found again by `bookmark` (opened in place) or by `ownFile`, a path relative to the app's
 /// documents (a copy handed over, as from Mail). `y` is how far down the page the view starts, in the page's points as
-/// shown; `scale` 0 means fit to width. `name` and `folder` are the library's own: the file is never renamed or moved.
+/// shown; `scale` 0 means fit to width. `name`, `folder` and `pinned` are the library's own: the file is never renamed
+/// or moved. `pinned` is optional only so that data saved before it existed still reads.
 public struct Recent: Codable, Equatable {
   public var id: String
   public var name: String
   public var folder: String?
+  public var pinned: Bool?
   public var bookmark: Data?
   public var ownFile: String?
   public var page: Int
@@ -33,12 +35,12 @@ public final class Recents {
     list = (try? JSONDecoder().decode([Recent].self, from: defaults.data(forKey: Self.key) ?? Data())) ?? []
   }
 
-  /// Puts `r` first. If it was there before, its place (page, y, scale), name and folder are kept. Returns the entry as
+  /// Puts `r` first. If it was there before, its place (page, y, scale), name, folder and pin are kept. Returns the entry as
   /// saved.
   @discardableResult public func opened(_ r: Recent) -> Recent {
     var r = r
     if let old = list.first(where: { $0.id == r.id }) {
-      r.page = old.page; r.y = old.y; r.scale = old.scale; r.name = old.name; r.folder = old.folder
+      r.page = old.page; r.y = old.y; r.scale = old.scale; r.name = old.name; r.folder = old.folder; r.pinned = old.pinned
     }
     list = [r] + list.filter { $0.id != r.id }
     save()

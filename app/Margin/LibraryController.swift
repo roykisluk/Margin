@@ -1,7 +1,7 @@
 import UIKit
 import MarginCore
 
-/// The first screen: every PDF opened, last opened first (or by name), in folders. A name and a folder are the
+/// The first screen: every PDF opened, pinned ones first, then last opened first (or by name), in folders. A name and a folder are the
 /// library's own labels: the file itself is never renamed or moved. The same controller with `folder` set shows one
 /// folder; the top level shows the folders first.
 final class LibraryController: UICollectionViewController, UIDocumentPickerDelegate {
@@ -45,7 +45,10 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
         c.text = r?.name
         c.image = UIImage(systemName: "doc.text")
         c.secondaryText = r.map { "Opened \($0.openedAt.formatted(date)) · page \($0.page + 1)" }
-        cell.accessories = []
+        let pin = UIImageView(image: UIImage(systemName: "pin.fill"))
+        pin.tintColor = .secondaryLabel
+        pin.accessibilityLabel = "Pinned"
+        cell.accessories = r?.pinned == true ? [.customView(configuration: .init(customView: pin, placement: .trailing()))] : []
       }
       c.secondaryTextProperties.color = .secondaryLabel
       cell.contentConfiguration = c
@@ -83,9 +86,11 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     guard let source else { return }
     var papers = recents.list.filter { $0.folder == folder }
     if byName { papers.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
+    let pinned = papers.filter { $0.pinned == true }, rest = papers.filter { $0.pinned != true }
     var snap = NSDiffableDataSourceSnapshot<Int, Item>()
     snap.appendSections([0])
-    snap.appendItems((folder == nil ? recents.folders.map(Item.folder) : []) + papers.map { .paper($0.id) })
+    snap.appendItems(pinned.map { .paper($0.id) } + (folder == nil ? recents.folders.map(Item.folder) : [])
+                     + rest.map { .paper($0.id) })
     snap.reconfigureItems(snap.itemIdentifiers)
     source.apply(snap, animatingDifferences: view.window != nil)
     if snap.itemIdentifiers.isEmpty {
@@ -109,7 +114,7 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     }
   }
 
-  // MARK: rename, move, remove
+  // MARK: pin, rename, move, remove
 
   override func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt ips: [IndexPath],
                                point: CGPoint) -> UIContextMenuConfiguration? {
@@ -127,7 +132,11 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
         ])
       case .paper(let id):
         guard let r = recents.list.first(where: { $0.id == id }) else { return nil }
+        let pinned = r.pinned == true
         return UIMenu(children: [
+          UIAction(title: pinned ? "Unpin" : "Pin", image: UIImage(systemName: pinned ? "pin.slash" : "pin")) { [weak self] _ in
+            self?.change(id) { $0.pinned = pinned ? nil : true }
+          },
           UIAction(title: "Rename", image: UIImage(systemName: "pencil")) { [weak self] _ in
             self?.askName("Rename", r.name) { new in self?.change(id) { $0.name = new } }
           },
