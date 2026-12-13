@@ -4,7 +4,7 @@ fonts/note-font.json
 __pycache__/
 app/Margin.xcodeproj/
 app/Local.xcconfig
-app/build/
+app/build.noindex/
 app/Core/.build/
 app/Margin/Info.plist
 app/Core/.swiftpm/

@@ -280,3 +280,6 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
 - 2026-12-13. The sidebar closes when swiped to the left, or on a tap (finger) or click (pointer) on the page; that
   tap then leaves the bars alone. Asked for by the person. Test: `SidebarTests.testSidebarCloses`. A trackpad's
   two-finger swipe does not close it (a swipe recognizer sees only touches).
+- 2026-12-13. Symptom: Alfred (and Spotlight) listed seven "Margin" apps: every build product in `app/build`. Fix: the
+  build folder is `app/build.noindex` (Spotlight skips a folder whose name ends in `.noindex`); use
+  `-derivedDataPath app/build.noindex` everywhere. The installed copy is `/Applications/Margin.app`.

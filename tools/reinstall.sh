@@ -10,7 +10,7 @@ set -uo pipefail
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
 CONF=~/.config/margin STATE=~/.local/state/margin
 SRC=$STATE/src
-APP=$SRC/app/build/Build/Products/Release-iphoneos/Margin.app
+APP=$SRC/app/build.noindex/Build/Products/Release-iphoneos/Margin.app
 PLIST=~/Library/LaunchAgents/app.margin.reinstall.plist
 mkdir -p "$CONF" "$STATE"
 
@@ -48,7 +48,7 @@ fail() {
 profile() { security cms -D -i "$APP/embedded.mobileprovision" 2>/dev/null | plutil -extract "$1" raw - 2>/dev/null; }
 build() {
   (cd "$SRC" && xcodegen -s app/project.yml && xcodebuild -project app/Margin.xcodeproj -scheme Margin \
-    -destination generic/platform=iOS -configuration Release -allowProvisioningUpdates -derivedDataPath app/build build) \
+    -destination generic/platform=iOS -configuration Release -allowProvisioningUpdates -derivedDataPath app/build.noindex build) \
     >> "$STATE/build.log" 2>&1
 }
 
