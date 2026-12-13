@@ -127,3 +127,11 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   --domain-identifier <bundle ID> --source Documents/folder-check.log`. Reinstall over the app with `devicectl device
   install` (never uninstall: that loses the bookmark). `devicectl device process launch` is refused while the iPad is
   locked ("could not be unlocked"), so someone has to open the app once after a reinstall.
+- 2026-12-13. Checked on the iPad (iPadOS 27.2.1): Ask Claude shows first in the selection menu, uncovered; a Pencil
+  drag draws a box and does not scroll; a finger scrolls and selects; with Box on, one finger draws and two scroll and
+  pinch; the icon shows. A Pencil held still before dragging selects text (PDFKit's long press still takes the
+  Pencil). Kept on purpose: the person likes having both with the Pencil.
+- 2026-12-13. Folder check, reinstall half: passed. After `devicectl device install` over the app, the first launch
+  wrote into the picked iCloud Drive folder with no question to the person. The restart half is still open: "swipe
+  it closed and open it again" gave no second launch in the log (the app was resumed, not started), and
+  `devicectl device process launch --terminate-existing` is refused while the iPad is locked (`RequestDenied`).
