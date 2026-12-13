@@ -1,0 +1,101 @@
+import XCTest
+
+/// The chat panel, with answers from the app's stub (`-stub`: "Answer n: …" with an equation, in 4 seconds), not the
+/// relay. The Debug probe "answer" reads "writing" while an answer comes, else the newest answer as saved.
+final class PanelTests: XCTestCase {
+  var app: XCUIApplication!
+
+  override func setUp() { continueAfterFailure = false }
+
+  func launch(_ args: [String] = []) {
+    app = XCUIApplication()
+    app.launchArguments = ["-demo", "-stub"] + args
+    app.launch()
+    XCTAssertTrue(app.staticTexts["place"].waitForExistence(timeout: 5))
+    app.buttons["Box"].tap()   // a box around page 1's red square
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.36))
+      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.475)))
+    XCTAssertTrue(app.webViews.staticTexts["The marked area on p. 1"].waitForExistence(timeout: 5))
+  }
+
+  var answer: String { app.staticTexts["answer"].label }
+
+  func waitAnswer(_ test: @escaping (String) -> Bool, timeout: TimeInterval = 15) {
+    let e = expectation(for: NSPredicate { _, _ in test(self.answer) }, evaluatedWith: nil)
+    wait(for: [e], timeout: timeout)
+  }
+
+  func shot(_ name: String) {
+    let a = XCTAttachment(screenshot: app.screenshot())
+    a.name = name
+    a.lifetime = .keepAlways
+    add(a)
+  }
+
+  /// An empty question asks the default one; the answer's equation is drawn by MathJax (no "$" left as text); a
+  /// follow-up continues from it, and a second question from the same answer makes two branches.
+  func testAskFollowUpAndBranch() {
+    launch()
+    app.webViews.buttons["Ask"].firstMatch.tap()
+    XCTAssertTrue(app.webViews.staticTexts["Explain this in plain words"].waitForExistence(timeout: 3))
+    waitAnswer { $0.hasPrefix("Answer 1:") }
+    sleep(2)
+    shot("answer with math")
+    XCTAssertEqual(app.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS '$'")).count, 0)
+
+    let follow = app.webViews.textViews.firstMatch   // the ask box under the answer in focus
+    follow.tap()
+    follow.typeText("Why?")
+    app.webViews.buttons["Ask"].firstMatch.tap()
+    waitAnswer { $0.hasPrefix("Answer 2:") }
+
+    app.webViews.buttons.matching(identifier: "Ask from here").element(boundBy: 1).tap()   // answer 1's (the root's is first)
+    let box = app.webViews.textViews.firstMatch
+    box.tap()
+    box.typeText("And beta?")
+    app.webViews.buttons["Ask"].firstMatch.tap()
+    waitAnswer { $0.hasPrefix("Answer 3:") }
+    sleep(1)
+    shot("two branches")
+    // Answer 1 now has two branches (rows "Why?" and "And beta?"): see the screenshot. Querying the web view once it
+    // holds <details> rows hung XCTest here (iOS 27.2 simulator), so nothing in it is read after this point.
+  }
+
+  /// Stop keeps the partial answer, marked incomplete, with Retry; Retry writes it again in full.
+  func testStopThenRetry() {
+    launch()
+    app.webViews.buttons["Ask"].firstMatch.tap()
+    waitAnswer { $0 == "writing" }
+    sleep(1)
+    app.webViews.buttons["Stop"].tap()
+    waitAnswer { $0.hasSuffix("[incomplete]") }
+    XCTAssertTrue(app.webViews.staticTexts["The answer stopped before the end."].exists)
+    shot("stopped")
+    app.webViews.buttons["Retry"].tap()
+    waitAnswer { $0.hasPrefix("Answer 2:") && !$0.hasSuffix("[incomplete]") }
+    XCTAssertFalse(app.webViews.staticTexts["The answer stopped before the end."].exists)
+  }
+
+  /// No connection: the question stays, the panel says why, and Retry asks again.
+  func testOfflineThenRetry() {
+    launch(["-offline"])
+    app.webViews.buttons["Ask"].firstMatch.tap()
+    let err = app.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS 'No connection'")).firstMatch
+    XCTAssertTrue(err.waitForExistence(timeout: 10))
+    shot("offline")
+    app.webViews.buttons["Retry"].tap()
+    waitAnswer { $0.hasPrefix("Answer 2:") }
+  }
+
+  /// Delete asks twice, then the question and its mark are gone.
+  func testDelete() {
+    launch()
+    app.webViews.buttons["Ask"].firstMatch.tap()
+    waitAnswer { $0.hasPrefix("Answer 1:") }
+    XCTAssertEqual(app.staticTexts["marks"].label.split(separator: "\n").count, 1)
+    app.webViews.buttons["Delete"].tap()
+    app.webViews.buttons["Delete?"].tap()
+    sleep(1)
+    XCTAssertEqual(app.staticTexts["marks"].label, "")
+  }
+}

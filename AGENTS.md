@@ -209,3 +209,25 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   `XCTInProcessSymbolicationService`); run UI tests under `timeout 500` and treat a timeout as a failure.
   `testAskThroughRelay` had failed that way: the answer said "rate of time preference", not "discount"; it now checks
   for "rho".
+- 2026-12-13. Chat panel (Task 7 Steps 0-2). `ChatPanel` is a WKWebView loaded once with `panel.html` (tree.js from the
+  repository root, `panel.js`, marked, DOMPurify, MathJax `tex-svg-full`, all flat in the app bundle), kept as a child
+  column or moved into a sheet in compact width. Swift calls `panel.show/stream/error` with `callAsyncJavaScript` and
+  JSON text; the page posts ask/retry/stop/delete/close. A content rule list blocks every load but `file:`; links open
+  in the browser (neither checked by a test). While an answer is written its reply is left out of `show`'s turns, or
+  tree.js would draw it as finished with no Stop. Stop cancels the Task, which ends the stream's loop without
+  throwing, so `incomplete` is cleared only if `!Task.isCancelled`. Retry reuses the partial answer's id, so follow-ups
+  asked from it keep their parent. The old Ask sheet and its `textViews["answer"]` are gone; tests read the Debug
+  probes `question` (in the panel) and `answer` ("writing", or the newest saved answer).
+- 2026-12-13. Symptom: the clean-check flagged MathJax's `tex-svg-full.js` (font path data matched a deny-list line).
+  Fix: the three web libraries are not in git; `tools/web-libs.sh` fetches them at pinned versions into the ignored
+  `app/Margin/Web/lib/` and checks `tools/web-libs.sha256`; `project.yml` runs it as `preGenCommand`. `tex-svg-full`
+  rather than `tex-svg`, so TeX extensions (`\boldsymbol`…) never try to autoload from the network.
+- 2026-12-13. tree.js's Ask button is `type="button"` with no handler, so only Enter sends a question (in Carrel too).
+  `panel.js` works around it (a capture-phase click calls `requestSubmit`) and fills an empty first question with
+  "Explain this in plain words"; tree.js is unchanged. Fix it in Carrel when convenient, then drop the workaround.
+- 2026-12-13. Symptom: a UI test hung for good on any query of the web view once it held tree.js's `<details>` branch
+  rows (iOS 27.2 simulator). Fix: `PanelTests` reads nothing from the web view after branching; the screenshot shows
+  it. Also: with two ask boxes open, `buttons["Ask"]` matches twice and XCTest hangs on the failure; use `firstMatch`.
+  `PanelTests` answers through the Debug `-stub` launch flag (`StubAnswers`, a URLProtocol; `-offline` fails the
+  first ask), so Stop, Retry and offline run without the relay. "In full" asks "Answer in full this time: the whole
+  argument, step by step." (wording chosen here; the plan named only the button).

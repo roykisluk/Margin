@@ -6,7 +6,7 @@ import MarginCore
 
 /// The PDF, its opening and place, and the two ways to mark a question: Ask Claude in the selection's menu, or a box
 /// (the Pencil always draws one; a finger draws one after the Box button).
-final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
+final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UISheetPresentationControllerDelegate {
   let pdfView = PDFView()
   let thumbs = PDFThumbnailView()
   let note = UILabel()
@@ -49,9 +49,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
       guard let self else { return }
       marks.scale = pdfView.scaleFactor
     }
-    marks.onOpen = { [weak self] id, page in
+    marks.onOpen = { [weak self] id, _ in
       guard let self, let pdf = current?.id, let q = store.load(pdf).first(where: { $0.id == id }) else { return }
-      preview(q, page)
+      openChat(q)
     }
     sidebar.isHidden = true
     sidebar.onPick = { [weak self] q in
@@ -64,9 +64,12 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     NSLayoutConstraint.activate([
       sidebar.leadingAnchor.constraint(equalTo: view.leadingAnchor), sideWidth,
       sidebar.topAnchor.constraint(equalTo: view.topAnchor), sidebar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-      pdfView.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor), pdfView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      pdfView.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor), pdfRight,
       pdfView.topAnchor.constraint(equalTo: view.topAnchor), pdfView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
+    panel.onMessage = { [weak self] in self?.handle($0) }
+    placePanel()   // loads the panel's page now, so a question opens at once
+    registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _) in self.placePanel() }
 
     for (g, types) in [(pencilPan, [UITouch.TouchType.pencil]), (fingerPan, [.direct, .indirectPointer])] {
       g.allowedTouchTypes = types.map { $0.rawValue as NSNumber }
@@ -128,19 +131,25 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
     guard isMovingFromParent else { return }
+    closeChat()
     current = nil
     marks.questions = []
     pdfView.document = nil
     title = nil
   }
 
-  /// Shows or hides this PDF's questions on the left; the page stays where it was.
+  /// Shows or hides this PDF's questions on the left; the page stays where it was. Where the PDF would be left under
+  /// 420 points, the chat panel closes.
   func toggleSidebar() {
-    savePlace()
-    sidebar.isHidden.toggle()
-    sideWidth.constant = sidebar.isHidden ? 0 : 300
-    view.layoutIfNeeded()
-    if let id = current?.id, let r = recents.list.first(where: { $0.id == id }) { restore(r) }
+    keepingPlace {
+      sidebar.isHidden.toggle()
+      sideWidth.constant = sidebar.isHidden ? 0 : 300
+      if !sidebar.isHidden, chat != nil, traitCollection.horizontalSizeClass != .compact, !bothFit(view.bounds.width) {
+        chat = nil
+        marks.openID = nil
+      }
+      fit(view.bounds.size)
+    }
   }
 
   // MARK: bars
@@ -297,6 +306,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
     #if DEBUG
     _ = marksProbe
+    _ = answerProbe
     placeLabel.text = place().map { String(format: "%d %.0f %.2f", $0.page, $0.y, $0.scale) }
     #endif
   }
@@ -388,70 +398,21 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     guard !c.isNull else { return }
     let rect = MarkRect(x: (c.minX - pr.minX) / pr.width, y: (c.minY - pr.minY) / pr.height,
                         w: c.width / pr.width, h: c.height / pr.height)
-    preview(Question(page: doc.index(for: page), rect: rect, text: text.trimmingCharacters(in: .whitespacesAndNewlines)), page)
+    openChat(Question(page: doc.index(for: page), rect: rect, text: text.trimmingCharacters(in: .whitespacesAndNewlines)))
   }
 
   /// The relay (a Messages API endpoint on the Claude subscription), from `MARGIN_RELAY` in Local.xcconfig.
-  static let relay = (Bundle.main.object(forInfoDictionaryKey: "MarginRelay") as? String).flatMap { URL(string: $0) }
+  static var relay = (Bundle.main.object(forInfoDictionaryKey: "MarginRelay") as? String).flatMap { URL(string: $0) }
     .flatMap { $0.host == nil ? nil : $0 }
 
-  /// Calls `onClose` when it goes away, however it was dismissed.
-  final class Sheet: UIViewController {
-    var onClose = {}
-    override func viewDidDisappear(_ animated: Bool) { super.viewDidDisappear(animated); onClose() }
-  }
+  // MARK: the chat panel
 
-  /// Stands in for the chat panel (Task 7): the marked area, a question, and the answer as plain text, asked through
-  /// the relay. A question asked before shows its first question and answer.
-  func preview(_ q: Question, _ page: PDFPage) {
-    let vc = Sheet()
-    marks.openID = q.id
-    vc.onClose = { [weak self] in if self?.marks.openID == q.id { self?.marks.openID = nil } }
-    vc.view.backgroundColor = .systemBackground
-    let image = UIImageView(image: UIImage(data: crop(page, q.rect)))
-    image.contentMode = .scaleAspectFit
-    image.heightAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
-    let label = UILabel()
-    label.numberOfLines = 3
-    label.accessibilityIdentifier = "question"
-    #if !DEBUG
-    label.isHidden = true   // where the mark is, for the UI tests
-    #endif
-    label.text = String(format: "Page %d · x %.3f y %.3f w %.3f h %.3f\n%@",
-                        q.page + 1, q.rect.x, q.rect.y, q.rect.w, q.rect.h, String(q.text.prefix(300)))
-    let field = UITextField()
-    field.placeholder = defaultQuestion
-    field.borderStyle = .roundedRect
-    field.returnKeyType = .send
-    let answer = UITextView()
-    answer.isEditable = false
-    answer.font = .preferredFont(forTextStyle: .body)
-    answer.accessibilityIdentifier = "answer"
-    let go = UIButton(configuration: .filled(), primaryAction: UIAction(title: "Ask Claude") { [weak self] a in
-      field.resignFirstResponder()
-      field.isEnabled = false   // one question per sheet: follow-ups come with the chat panel
-      (a.sender as? UIButton)?.isEnabled = false
-      self?.answer(q, page, field.text ?? "", into: answer)
-    })
-    field.addAction(UIAction { _ in go.sendActions(for: .primaryActionTriggered) }, for: .editingDidEndOnExit)
-    if let user = q.turns.first(where: { $0.role == "user" }) {   // asked before
-      field.text = user.content
-      field.isEnabled = false
-      go.isEnabled = false
-      let reply = q.turns.first { $0.parent == user.id }
-      answer.text = (reply?.content ?? "") + (reply?.incomplete == true ? "\n\n(The answer stopped before the end.)" : "")
-    }
-    let row = UIStackView(arrangedSubviews: [field, go])
-    row.spacing = 8
-    let stack = UIStackView(arrangedSubviews: [image, label, row, answer])
-    stack.axis = .vertical
-    stack.spacing = 12
-    stack.frame = vc.view.bounds.insetBy(dx: 20, dy: 20)
-    stack.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    vc.view.addSubview(stack)
-    vc.modalPresentationStyle = .formSheet
-    present(vc, animated: true)
-  }
+  let panel = ChatPanel()
+  var chat: Question?              // the question in the panel; saved at its first ask
+  var run: Run?                    // the answer being written: one at a time
+  lazy var pdfRight = pdfView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+
+  static var session = URLSession.shared   // the UI tests' `-stub` swaps it
 
   /// Questions and their chats, one file each, in the app's own folder. The shared iCloud folder comes with Settings.
   let store = ChatStore(local: chatsFolder, shared: nil)
@@ -459,43 +420,206 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Chats")
   }
 
-  /// Saves the question with its user turn at once, then the answer as it comes (about once a second, marked
-  /// incomplete), then the finished answer. A crash, a kill or an error leaves the partial answer marked incomplete.
-  func answer(_ q: Question, _ page: PDFPage, _ text: String, into view: UITextView) {
-    guard let relay = Self.relay else { view.text = "No relay set (MARGIN_RELAY in Local.xcconfig)."; return }
-    guard let url = pdfView.document?.documentURL, let pdf = current?.id else { return }
-    var q = q
-    let user = Turn(id: Question.newID(), role: "user", content: text.isEmpty ? defaultQuestion : text)
-    q.turns.append(user)
-    var reply = Turn(id: Question.newID(), role: "assistant", content: "", parent: user.id, model: claudeModel, incomplete: true)
-    let store = self.store
-    func save(_ reply: Turn?) {
-      var s = q
-      if let reply { s.turns.append(reply) }
-      s.updatedAt = Date()
-      do { try store.save(s, pdf) } catch { view.text = (view.text ?? "") + "\n\n(Not saved: \(error.localizedDescription))" }
-    }
-    save(nil)
-    if current?.id == pdf { marks.questions = store.load(pdf) }   // its mark shows at once
-    let png = crop(page, q.rect), title = self.title ?? ""
-    view.text = "…"
-    Task { [q] in
-      let paper = await Task.detached { PDFDocument(url: url).map { Paper(title: title, document: $0) } }.value
-      guard let paper else { view.text = "Could not read the paper's text."; return save(reply) }
-      var lastSave = Date.distantPast
-      do {
-        for try await piece in MarginCore.ask(body: messagesBody(paper: paper, question: q, png: png, askedTurn: user.id),
-                                              key: "relay", base: relay) {
-          reply.content += piece
-          view.text = reply.content
-          if Date().timeIntervalSince(lastSave) > 1 { save(reply); lastSave = Date() }
+  /// Opens a question (new, or asked before) in the panel.
+  func openChat(_ q: Question) {
+    let was = chat
+    chat = q
+    marks.openID = q.id
+    showChat()
+    if was == nil { placePanel() }
+  }
+
+  func closeChat() {
+    chat = nil
+    marks.openID = nil
+    placePanel()
+  }
+
+  /// Regular width: a column on the right, 38% of the width. Compact: a sheet from below. The page keeps its place.
+  func placePanel() {
+    let sheet = chat != nil && traitCollection.horizontalSizeClass == .compact
+    if !sheet, panel.presentingViewController != nil { panel.dismiss(animated: false) }
+    if sheet {
+      if panel.parent === self { panel.willMove(toParent: nil); panel.view.removeFromSuperview(); panel.removeFromParent() }
+      if panel.presentingViewController == nil {
+        panel.modalPresentationStyle = .pageSheet
+        if let s = panel.sheetPresentationController {
+          s.detents = [.medium(), .large()]
+          s.prefersGrabberVisible = true
+          s.largestUndimmedDetentIdentifier = .medium
+          s.delegate = self
         }
-        reply.incomplete = nil
-        save(reply)
-      } catch {
-        save(reply)
-        view.text = reply.content + "\n\n(\(error))"
+        present(panel, animated: true)
       }
+    } else if panel.parent == nil {
+      addChild(panel)
+      panel.view.translatesAutoresizingMaskIntoConstraints = false
+      view.addSubview(panel.view)
+      NSLayoutConstraint.activate([
+        panel.view.leadingAnchor.constraint(equalTo: pdfView.trailingAnchor),
+        panel.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        panel.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor), panel.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      ])
+      panel.didMove(toParent: self)
+    }
+    keepingPlace { fit(view.bounds.size) }
+  }
+
+  /// The column's width. Where the PDF would be left under 420 points, the sidebar goes (the web reader also keeps
+  /// its list out of the way when narrow).
+  func fit(_ size: CGSize) {
+    let open = chat != nil && traitCollection.horizontalSizeClass != .compact
+    if open, !sidebar.isHidden, !bothFit(size.width) { sidebar.isHidden = true; sideWidth.constant = 0 }
+    pdfRight.constant = open ? -(size.width * 0.38).rounded() : 0
+  }
+
+  /// Room for the sidebar (300 points), the column and 420 points of PDF.
+  func bothFit(_ width: CGFloat) -> Bool { width - 300 - (width * 0.38).rounded() >= 420 }
+
+  override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+    super.viewWillTransition(to: size, with: coordinator)
+    coordinator.animate(alongsideTransition: { [weak self] _ in self?.fit(size) })
+  }
+
+  func presentationControllerDidDismiss(_ p: UIPresentationController) { closeChat() }   // the sheet swiped away
+
+  /// The page stays where it was while the panes beside it change.
+  func keepingPlace(_ change: () -> Void) {
+    savePlace()
+    change()
+    view.layoutIfNeeded()
+    if let id = current?.id, let r = recents.list.first(where: { $0.id == id }) { restore(r) }
+  }
+
+  struct Show: Encodable { let id: String, page: Int, number: Int, text: String, turns: [Turn], running: String?, canAsk: Bool }
+  struct Piece: Encodable { let id: String, text: String }
+  struct Failure: Encodable { let id: String, message: String }
+
+  /// Sends the open question to the panel. While its answer is being written, that answer is left out of the turns:
+  /// the panel streams it into its own place.
+  func showChat() {
+    guard let q = chat else { return }
+    let mine = run?.q.id == q.id ? run : nil
+    let saved = marks.questions.contains { $0.id == q.id }
+    let number = saved ? marks.number(q) : marks.questions.filter { $0.page == q.page }.count + 1
+    panel.call("show", Show(id: q.id, page: q.page, number: number, text: q.text, turns: mine?.q.turns ?? q.turns,
+                            running: mine?.user.id, canAsk: run == nil && Self.relay != nil))
+    #if DEBUG
+    panel.probe.text = String(format: "Page %d · x %.3f y %.3f w %.3f h %.3f\n%@",
+                              q.page + 1, q.rect.x, q.rect.y, q.rect.w, q.rect.h, String(q.text.prefix(300)))
+    #endif
+  }
+
+  func handle(_ m: [String: Any]) {
+    switch m["type"] as? String {
+    case "ask": askChat(parent: m["parent"] as? String, m["question"] as? String ?? "", quote: m["quote"] as? String)
+    case "retry": if let id = m["id"] as? String { retry(id) }
+    case "stop": run?.task?.cancel()
+    case "close": closeChat()
+    case "delete":
+      guard let q = chat, let pdf = current?.id, run?.q.id != q.id else { return }
+      try? store.delete(q, pdf)
+      marks.questions = store.load(pdf)
+      closeChat()
+    default: break
+    }
+  }
+
+  func askChat(parent: String?, _ text: String, quote: String?) {
+    guard run == nil, var q = chat else { return }
+    let user = Turn(id: Question.newID(), role: "user", content: text.isEmpty ? defaultQuestion : text, parent: parent, quote: quote)
+    q.turns.append(user)
+    start(q, user)
+  }
+
+  /// Asks a question's user turn again. A partial answer is replaced under its own id, so follow-ups asked from it
+  /// stay where they were.
+  func retry(_ userID: String) {
+    guard run == nil, var q = chat, let user = q.turns.first(where: { $0.id == userID }) else { return }
+    let old = q.turns.first { $0.parent == userID && $0.role == "assistant" }
+    q.turns.removeAll { $0.id == old?.id }
+    start(q, user, replyID: old?.id ?? Question.newID())
+  }
+
+  /// An answer being written. Saved with its question as it comes (the reply once it has text), marked incomplete
+  /// until it ends; a kill, an error or Stop leaves it so.
+  final class Run {
+    var q: Question
+    let user: Turn
+    var reply: Turn
+    let pdf: String
+    var task: Task<Void, Never>?
+    init(q: Question, user: Turn, replyID: String, pdf: String) {
+      self.q = q; self.user = user; self.pdf = pdf
+      reply = Turn(id: replyID, role: "assistant", content: "", parent: user.id, model: claudeModel, incomplete: true)
+    }
+    var saved: Question {
+      var s = q
+      if !reply.content.isEmpty { s.turns.append(reply) }
+      s.updatedAt = Date()
+      return s
+    }
+  }
+
+  func save(_ r: Run) {
+    do { try store.save(r.saved, r.pdf) } catch {
+      if chat?.id == r.q.id { panel.call("error", Failure(id: r.user.id, message: "Not saved: \(error.localizedDescription)")) }
+    }
+  }
+
+  /// Saves the question with its user turn at once, then the answer about once a second, then the finished answer.
+  func start(_ q: Question, _ user: Turn, replyID: String = Question.newID()) {
+    guard let relay = Self.relay, let url = pdfView.document?.documentURL, let pdf = current?.id,
+          let page = pdfView.document?.page(at: q.page) else { return }
+    let r = Run(q: q, user: user, replyID: replyID, pdf: pdf)
+    run = r
+    save(r)
+    marks.questions = store.load(pdf)   // its mark shows at once
+    chat = r.saved
+    showChat()
+    let png = crop(page, q.rect), title = self.title ?? ""
+    r.task = Task {
+      var failure: String?
+      let paper = await Task.detached { PDFDocument(url: url).map { Paper(title: title, document: $0) } }.value
+      if let paper {
+        var lastSave = Date.distantPast
+        do {
+          for try await piece in MarginCore.ask(body: messagesBody(paper: paper, question: r.q, png: png, askedTurn: user.id),
+                                                key: "relay", base: relay, session: Self.session) {
+            r.reply.content += piece
+            if chat?.id == r.q.id { panel.call("stream", Piece(id: user.id, text: r.reply.content)) }
+            if Date().timeIntervalSince(lastSave) > 1 { save(r); lastSave = Date() }
+          }
+          if !Task.isCancelled { r.reply.incomplete = nil }   // Stop ends the loop without throwing
+        } catch {
+          if !(error is CancellationError) { failure = Self.plain(error) }
+        }
+      } else { failure = "Could not read the paper's text." }
+      finish(r, failure)
+    }
+  }
+
+  func finish(_ r: Run, _ failure: String?) {
+    run = nil
+    save(r)
+    if current?.id == r.pdf { marks.questions = store.load(r.pdf) }
+    if chat?.id == r.q.id { chat = r.saved }
+    showChat()   // asking is possible again
+    if let failure, chat?.id == r.q.id { panel.call("error", Failure(id: r.user.id, message: failure)) }
+  }
+
+  /// Going to the background: the partial answer is saved now, not up to a second later.
+  func saveRun() { if let run { save(run) } }
+
+  static func plain(_ e: Error) -> String {
+    switch e as? AskError {
+    case .badKey?: return "The key was refused."
+    case .noCredit?: return "The account has no credit left."
+    case .busy?: return "Claude is busy. Try again in a minute."
+    case .offline?: return "No connection. Retry when you are online."
+    case .refused?: return "Claude declined to answer this."
+    case .other(let m)?: return m
+    case nil: return e.localizedDescription
     }
   }
 
@@ -518,6 +642,21 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
         let r = m.convert(m.bounds, to: self.view)
         return String(format: "%.0f %.0f %.0f %.0f", r.minX, r.minY, r.width, r.height) + (m.open ? " open" : "")
       }.joined(separator: "\n")
+    }
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests: "writing" while an answer is written, else the open question's newest answer, as saved.
+  lazy var answerProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 40, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "answer"
+    l.accessibilityIdentifier = "answer"
+    l.read = { [weak self] in
+      guard let self else { return "" }
+      if run != nil { return "writing" }
+      return chat?.turns.last { $0.role == "assistant" }.map { $0.content + ($0.incomplete == true ? " [incomplete]" : "") } ?? ""
     }
     view.addSubview(l)
     return l

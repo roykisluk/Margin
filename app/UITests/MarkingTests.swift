@@ -41,22 +41,19 @@ final class MarkingTests: XCTestCase {
     let ask = app.menuItems["Ask Claude"].firstMatch.exists ? app.menuItems["Ask Claude"].firstMatch : app.buttons["Ask Claude"].firstMatch
     XCTAssertTrue(ask.waitForExistence(timeout: 3))
     ask.tap()
-    let field = app.textFields.firstMatch
-    XCTAssertTrue(field.waitForExistence(timeout: 3))
+    let field = app.webViews.textViews.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
     field.tap()
     field.typeText("What is rho here, in one sentence?")
-    app.buttons["Ask Claude"].tap()
-    let answer = app.textViews["answer"]
-    let done = NSPredicate { _, _ in
-      let v = answer.value as? String ?? ""
-      return v.count > 20 && !v.hasSuffix("…")
-    }
-    wait(for: [expectation(for: done, evaluatedWith: nil)], timeout: 90)
-    sleep(3)   // let the rest stream in
+    app.webViews.buttons["Ask"].firstMatch.tap()
+    let answer = app.staticTexts["answer"]
+    XCTAssertTrue(answer.waitForExistence(timeout: 5))
+    let done = NSPredicate { _, _ in !["", "writing"].contains(answer.label) }
+    wait(for: [expectation(for: done, evaluatedWith: nil)], timeout: 120)
+    sleep(2)   // MathJax
     shot("answer")
-    let v = answer.value as? String ?? ""
-    XCTAssertFalse(v.contains("(AskError") || v.contains("No relay"), v)
-    XCTAssertTrue(v.contains("rho"), v)   // its wording varies ("discount rate", "rate of time preference")
+    XCTAssertFalse(answer.label.contains("[incomplete]"), answer.label)
+    XCTAssertTrue(answer.label.contains("rho"), answer.label)   // its wording varies ("discount rate", "rate of time preference")
   }
 }
 

@@ -32,19 +32,26 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     nav.pushViewController(reader, animated: false)
   }
 
-  func sceneDidEnterBackground(_ scene: UIScene) { reader.savePlace() }
+  func sceneDidEnterBackground(_ scene: UIScene) { reader.savePlace(); reader.saveRun() }
 
   #if DEBUG
   /// For the UI tests. The app starts on the library. `-demo` starts afresh and opens a generated PDF as a copy handed over (the Mail path); with
   /// `-turned` it then goes to page 2, with `-zoom` it zooms in twice; `-locked` makes it need the password "margin"; `-mark` adds a question asked before, boxed
   /// on page 1's red square, and one in page 2's top left corner. `-gone` deletes the last PDF's
-  /// own copy, so tapping it in the library finds it gone.
+  /// own copy, so tapping it in the library finds it gone. `-stub` answers without the relay (`StubAnswers`), and with
+  /// `-offline` the first ask finds no connection.
   func demo() -> Bool {
     let args = CommandLine.arguments, fm = FileManager.default
     if args.contains("-gone"), let f = reader.recents.list.first?.ownFile {
       try? fm.removeItem(at: ReaderController.documents.appendingPathComponent(f))
     }
     guard args.contains("-demo") else { return false }
+    if args.contains("-stub") {
+      let c = URLSessionConfiguration.ephemeral
+      c.protocolClasses = [StubAnswers.self]
+      ReaderController.session = URLSession(configuration: c)
+      ReaderController.relay = URL(string: "http://stub")
+    }
     reader.recents.list.forEach { reader.recents.remove($0.id) }
     for f in (try? fm.contentsOfDirectory(at: ReaderController.documents, includingPropertiesForKeys: nil)) ?? [] {
       try? fm.removeItem(at: f)
@@ -75,3 +82,42 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   }
   #endif
 }
+
+#if DEBUG
+/// For the UI tests (`-stub`): each answer is "Answer n: …" with an equation, in eight pieces half a second apart, so
+/// there is time to press Stop. With `-offline` the first one fails as if there were no connection.
+final class StubAnswers: URLProtocol {
+  static var count = 0
+  private var stopped = false
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+  override func startLoading() {
+    Self.count += 1
+    if Self.count == 1, CommandLine.arguments.contains("-offline") {
+      return client!.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+    let pieces = ["Answer \(Self.count): ", "the discount ", "rate is ", "$\\rho = 1/\\beta - 1$", ", so a ", "patient household ",
+                  "has a low ", "$\\rho$."]
+    client!.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                                                          headerFields: ["content-type": "text/event-stream"])!,
+                        cacheStoragePolicy: .notAllowed)
+    func send(_ obj: [String: Any]) {
+      let line = "data: " + String(decoding: try! JSONSerialization.data(withJSONObject: obj), as: UTF8.self) + "\n\n"
+      client?.urlProtocol(self, didLoad: Data(line.utf8))
+    }
+    DispatchQueue.global().async { [self] in
+      for p in pieces {
+        Thread.sleep(forTimeInterval: 0.5)
+        if stopped { return }
+        send(["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": p]])
+      }
+      send(["type": "message_delta", "delta": ["stop_reason": "end_turn"]])
+      send(["type": "message_stop"])
+      client?.urlProtocolDidFinishLoading(self)
+    }
+  }
+
+  override func stopLoading() { stopped = true }
+}
+#endif

@@ -52,12 +52,10 @@ final class MarksTests: XCTestCase {
     shot("mark")
     XCTAssertEqual(mark.midX, app.frame.midX, accuracy: 4)   // on the square, at the page's centre
     tap(mark)
-    let answer = app.textViews["answer"]
-    XCTAssertTrue(answer.waitForExistence(timeout: 3))
-    XCTAssertEqual(answer.value as? String, "A red square.")
+    XCTAssertTrue(app.webViews.staticTexts["A red square."].waitForExistence(timeout: 5))   // drawn by the panel
     XCTAssertTrue(marks().contains { $0.open })
     shot("reopened")
-    app.swipeDown(velocity: .fast)   // the sheet goes; the mark is no longer open
+    app.webViews.buttons["Close"].tap()   // the panel goes; the mark is no longer open
     sleep(2)
     XCTAssertFalse(marks().contains { $0.open })
   }
@@ -145,7 +143,7 @@ final class SidebarTests: XCTestCase {
     a.lifetime = .keepAlways
     add(a)
     side.cells.element(boundBy: 1).tap()   // goes to page 2 and opens its question
-    XCTAssertTrue(app.textViews["answer"].waitForExistence(timeout: 3))
+    XCTAssertTrue(app.webViews.staticTexts["The marked area on p. 2"].waitForExistence(timeout: 5))
     sleep(1)
     let marks = app.staticTexts["marks"].label.split(separator: "\n").map { $0.split(separator: " ").compactMap { Double($0) } }
     let wide = marks.filter { $0[2] > $0[3] }   // page 2's mark (x y w h), now near the top of the view

@@ -2,6 +2,7 @@
 # Team and bundle ID come from Local.xcconfig (git-ignored; copy Local.example.xcconfig).
 name: Margin
 options:
+  preGenCommand: ../tools/web-libs.sh     # the panel's libraries, pinned and hash-checked (not in git)
   deploymentTarget:
     iOS: "18.0"
 configFiles:
@@ -15,7 +16,13 @@ targets:
     type: application
     platform: iOS
     supportedDestinations: [iOS, macCatalyst]
-    sources: [Margin]
+    sources:
+      - path: Margin
+        excludes: ["Web/**"]
+      - path: Margin/Web              # the chat panel; copied flat into the app with tree.js
+        buildPhase: resources
+      - path: ../tree.js
+        buildPhase: resources
     dependencies:
       - package: MarginCore
     scheme:

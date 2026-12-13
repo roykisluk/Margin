@@ -21,3 +21,7 @@ Rebuilt by tools/pack.py from https://cdn.jsdelivr.net/pyodide/v0.26.4/full/ (no
 Loaded by the page from public CDNs at run time (not redistributed): pdf-lib 1.17.1 and @pdf-lib/fontkit 1.1.1 (both
 MIT), pdf.js, marked, DOMPurify, MathJax, and the IBM Plex fonts from Google Fonts.
 
+Bundled in the app (app/), fetched at these versions by tools/web-libs.sh (not in git)
+- marked 12.0.2, MIT. https://github.com/markedjs/marked
+- DOMPurify 3.1.6, Apache-2.0 or MPL-2.0. https://github.com/cure53/DOMPurify
+- MathJax 3.2.2 (es5/tex-svg-full.js), Apache-2.0. https://github.com/mathjax/MathJax
