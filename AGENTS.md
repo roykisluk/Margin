@@ -253,3 +253,5 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   Release -allowProvisioningUpdates -derivedDataPath app/build build` succeeds, signed with the team from
   `Local.xcconfig`, and the app starts (opened in the background, then quit). The Keychain question of the plan no
   longer arises (no API key). Not yet copied to Applications, and Step 2's checks need the person.
+- 2026-12-13. Decision (approved by the person): "In full" keeps its wording, and the sidebar and the panel take turns
+  where both would leave under 420 points of PDF (the one opened last stays; nothing floats over the page).
