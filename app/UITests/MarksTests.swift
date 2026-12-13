@@ -150,4 +150,24 @@ final class SidebarTests: XCTestCase {
     XCTAssertEqual(wide.count, 1)
     XCTAssertLessThan(wide[0][1], app.frame.height / 3)
   }
+
+  /// Swiping the sidebar to the left closes it; so does a tap on the page, which then leaves the bars alone.
+  func testSidebarCloses() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-demo", "-mark"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["place"].waitForExistence(timeout: 5))
+    sleep(2)
+    let side = app.tables["sidebar"]
+    app.buttons["Questions"].tap()
+    XCTAssertTrue(side.waitForExistence(timeout: 2))
+    side.swipeLeft()
+    XCTAssertTrue(side.waitForNonExistence(timeout: 2))
+
+    app.buttons["Questions"].tap()
+    XCTAssertTrue(side.waitForExistence(timeout: 2))
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.85)).tap()   // the page, away from the marks
+    XCTAssertTrue(side.waitForNonExistence(timeout: 2))
+    XCTAssertTrue(app.buttons["Questions"].isHittable)   // the bars stayed
+  }
 }

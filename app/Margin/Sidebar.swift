@@ -2,10 +2,12 @@ import UIKit
 import MarginCore
 
 /// This PDF's questions, as in the web reader's list: by page, then down the page; each with its mark's number, its
-/// page and the first line of its question. The open one is selected. Tapping one calls `onPick`.
+/// page and the first line of its question. The open one is selected. Tapping one calls `onPick`; swiping it to the
+/// left calls `onClose`.
 final class Sidebar: UITableView, UITableViewDataSource, UITableViewDelegate {
   let marks: PageMarks
   var onPick: (Question) -> Void = { _ in }
+  var onClose: () -> Void = {}
   private var list: [Question] = []
 
   init(marks: PageMarks) {
@@ -23,7 +25,12 @@ final class Sidebar: UITableView, UITableViewDataSource, UITableViewDelegate {
     empty.textColor = .secondaryLabel
     empty.font = .preferredFont(forTextStyle: .footnote)
     backgroundView = empty
+    let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swiped))
+    swipe.direction = .left
+    addGestureRecognizer(swipe)
   }
+
+  @objc func swiped() { onClose() }
 
   required init?(coder: NSCoder) { fatalError() }
 

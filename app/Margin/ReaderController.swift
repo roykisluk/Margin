@@ -60,6 +60,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIS
       marks.onOpen(q.id, page)
     }
     marks.onChange = { [weak self] in self?.sidebar.reload() }
+    sidebar.onClose = { [weak self] in self?.toggleSidebar() }
     for v in [sidebar, pdfView] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
     NSLayoutConstraint.activate([
       sidebar.leadingAnchor.constraint(equalTo: view.leadingAnchor), sideWidth,
@@ -103,11 +104,13 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIS
       note.widthAnchor.constraint(lessThanOrEqualTo: g.widthAnchor, multiplier: 0.7),
     ])
 
-    // A tap on the page hides or shows the bars, unless it is the tap that clears a selection.
+    // A tap on the page hides or shows the bars, unless it is the tap that clears a selection; while the sidebar is
+    // open, a tap or a click on the page closes it instead.
     let tap = UITapGestureRecognizer(target: self, action: #selector(toggleBars))
     tap.allowedTouchTypes = [UITouch.TouchType.direct.rawValue as NSNumber]
-    tap.delegate = self
-    pdfView.addGestureRecognizer(tap)
+    let click = UITapGestureRecognizer(target: self, action: #selector(closeSidebar))
+    click.allowedTouchTypes = [UITouch.TouchType.indirectPointer.rawValue as NSNumber]
+    for g in [tap, click] { g.delegate = self; pdfView.addGestureRecognizer(g) }
 
     navigationItem.leftItemsSupplementBackButton = true
     navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Questions", image: UIImage(systemName: "list.bullet"),
@@ -152,6 +155,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIS
     }
   }
 
+  @objc func closeSidebar() { if !sidebar.isHidden { toggleSidebar() } }
+
   // MARK: bars
 
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
@@ -163,6 +168,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIS
   }
 
   @objc func toggleBars() {
+    if !sidebar.isHidden { return toggleSidebar() }
     guard let nav = navigationController else { return }
     let hide = !nav.isNavigationBarHidden
     nav.setNavigationBarHidden(hide, animated: true)
