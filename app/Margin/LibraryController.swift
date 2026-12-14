@@ -183,7 +183,7 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
       reload()
     }
     guard r.ownFile != nil else { return go() }
-    let a = UIAlertController(title: "Remove \(r.name)?", message: "This deletes Margin's copy of the PDF.",
+    let a = UIAlertController(title: "Remove \(r.name)?", message: "This deletes \(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Margin")'s copy of the PDF.",
                               preferredStyle: .alert)
     a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
     a.addAction(UIAlertAction(title: "Remove", style: .destructive) { _ in go() })

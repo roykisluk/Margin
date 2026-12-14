@@ -4,10 +4,12 @@ import MarginCore
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {}
 
-final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
   let reader = ReaderController()
-  lazy var nav = UINavigationController(rootViewController: LibraryController(reader: reader))
+  lazy var nav = UINavigationController(rootViewController: home())
+  /// The first screen. Carrel's app puts its own here.
+  func home() -> UIViewController { LibraryController(reader: reader) }
 
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
     guard let scene = scene as? UIWindowScene else { return }

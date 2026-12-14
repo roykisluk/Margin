@@ -255,8 +255,14 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
 
   static func name(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent }
 
+  /// A change to the entry of the next PDF opened, made before it is shown (Carrel opens a slide's page). Used once:
+  /// taken by the next `load`, even one that fails.
+  var adjust: ((inout Recent) -> Void)?
+
   /// Reads through `NSFileCoordinator`, off the main thread: a file still in iCloud downloads first.
   func load(_ url: URL, name: String, bookmark: Data?, ownFile: String?, scoped ok: Bool, from: Recent? = nil) {
+    let adjust = self.adjust
+    self.adjust = nil
     let downloading = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?
       .ubiquitousItemDownloadingStatus.map { $0 != .current } ?? false
     if downloading { say("Downloading \(name)…") }
@@ -281,7 +287,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
           }
           if let s = scoped, s != url { s.stopAccessingSecurityScopedResource() }
           scoped = ok ? url : nil
-          let r = recents.opened(Recent(id: id, name: name, bookmark: bookmark, ownFile: ownFile))
+          var r = recents.opened(Recent(id: id, name: name, bookmark: bookmark, ownFile: ownFile))
+          if let adjust {
+            recents.update(id, adjust)
+            r = recents.list.first { $0.id == id } ?? r
+          }
           mirror(id, data)
           show(doc, title: r.name)
           current = r

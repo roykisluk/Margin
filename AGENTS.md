@@ -26,6 +26,8 @@ steps (`README.md`), and `tools/pack.py`, which rebuilds the packed files the pa
 - `reader.js`, `reader.css` and `tree.js` are copies of Carrel's `reader/`, where they are maintained. Fix them there
   and copy them here. Once the app works only `tree.js` stays, and a change to it or to the prompt is copied by hand
   between the two projects.
+- Carrel's app compiles `app/Margin/*.swift` and `MarginCore` from this repository. After changing them, build Carrel
+  too: the command is in Carrel's `AGENTS.md`.
 - `capabilities.json` is the declaration a copy is published with. Changing a storage rule changes who can read
   people's notes: say so in the commit message.
 
@@ -339,3 +341,8 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   normal launch. The mirror is set only after `demo()` returns false. Not yet tried on the two devices: whether a
   coordinated read of the other device's `library.json` or a placeholder PDF downloads it from a picked iCloud Drive
   folder, and how long `sync()` holds the main thread there.
+- 2026-12-14. Three hooks for Carrel's app, which compiles this app's Swift files around its own first screen.
+  `SceneDelegate` is no longer `final` and builds `nav` on `home()` (Carrel overrides it). `ReaderController.adjust`
+  changes the entry of the next PDF opened before it is shown (Carrel opens a lecture at a slide's page); `load` takes
+  it and clears it at its start, so a failed open (missing file, cancelled password) does not carry it over to the
+  next PDF. The library's Remove alert names the app from `CFBundleDisplayName`. Behaviour of Margin itself unchanged.
