@@ -80,7 +80,6 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
             UIMenu(options: .displayInline, children: [wide])]
   }
 
-  /// A highlighter's colour; `ink`: the pen's, darker, so writing reads on white.
   /// The Pencil's double tap goes back to the tool before (Apple's convention); a squeeze (Pencil Pro) offers the tools
   /// where the Pencil hovers. Neither does anything when the person turned the gesture off in Settings.
   func pencilInteraction(_ i: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
@@ -106,6 +105,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     present(a, animated: true)
   }
 
+  /// A highlighter's colour; `ink`: the pen's, darker, so writing reads on white.
   static func uiColor(_ name: String, ink: Bool = false) -> UIColor {
     let k = ink ? 0.6 : 1.0
     switch name {
