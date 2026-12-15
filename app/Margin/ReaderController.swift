@@ -1,6 +1,7 @@
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 import PDFKit
+import PencilKit
 import UniformTypeIdentifiers
 import MarginCore
 
@@ -19,6 +20,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   let pencilPan = BoxPan()
   let fingerPan = BoxPan()
   let highlightPan = BoxPan()   // the Highlight tool: the Pencil, or the Mac's mouse, drags over text
+  /// Pen and Eraser: alongside the page's canvas. The Eraser's drag also removes the highlights it passes over; on the Mac
+  /// it keeps PDFKit's text selection from taking the mouse (the canvas, a scroll view, is not made to wait).
+  let inkPan = BoxPan()
   let boxView = UIView()
   let marks = PageMarks()
   lazy var sidebar = Sidebar(marks: marks)
@@ -38,8 +42,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     set { history.pick(newValue); toolChanged() }
   }
   static let colors = ["yellow", "green", "pink", "blue"]
-  var color = "yellow"
-  var inkWide = false
+  var color = "yellow" { didSet { toolChanged() } }
+  var inkWide = false { didSet { toolChanged() } }
   /// Built each time it opens, so its checkmarks are current (a menu replaced while it closed lost its next pick).
   lazy var toolsItem = UIBarButtonItem(title: "Tools", image: UIImage(systemName: "pencil.tip.crop.circle"), menu: UIMenu(children: [
     UIDeferredMenuElement.uncached { [weak self] done in done(self?.toolsMenu() ?? []) },
@@ -48,7 +52,13 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   func toolChanged() {
     pencilPan.isEnabled = tool == .ask
     highlightPan.isEnabled = tool == .highlight
+    inkPan.isEnabled = tool == .pen || tool == .eraser
     boxMode = tool == .ask && Self.mac
+    switch tool {
+    case .pen: marks.pen = PKInkingTool(.pen, color: Self.uiColor(color, ink: true), width: inkWide ? 6 : 2.5)
+    case .eraser: marks.pen = PKEraserTool(.vector)
+    default: marks.pen = nil
+    }
   }
 
   func toolsMenu() -> [UIMenuElement] {
@@ -68,12 +78,14 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
             UIMenu(options: .displayInline, children: [wide])]
   }
 
-  static func uiColor(_ name: String) -> UIColor {
+  /// A highlighter's colour; `ink`: the pen's, darker, so writing reads on white.
+  static func uiColor(_ name: String, ink: Bool = false) -> UIColor {
+    let k = ink ? 0.6 : 1.0
     switch name {
-    case "green": return UIColor(red: 0.45, green: 0.85, blue: 0.4, alpha: 1)
-    case "pink": return UIColor(red: 1, green: 0.5, blue: 0.7, alpha: 1)
-    case "blue": return UIColor(red: 0.4, green: 0.65, blue: 1, alpha: 1)
-    default: return UIColor(red: 1, green: 0.85, blue: 0.2, alpha: 1)
+    case "green": return UIColor(red: 0.45 * k, green: 0.85 * k, blue: 0.4 * k, alpha: 1)
+    case "pink": return UIColor(red: 1 * k, green: 0.5 * k, blue: 0.7 * k, alpha: 1)
+    case "blue": return UIColor(red: 0.4 * k, green: 0.65 * k, blue: 1 * k, alpha: 1)
+    default: return UIColor(red: 1 * k, green: 0.85 * k, blue: 0.2 * k, alpha: 1)
     }
   }
 
@@ -115,6 +127,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     }
     marks.onChange = { [weak self] in self?.sidebar.reload() }
     marks.onHighlightTap = { [weak self] h, v in self?.editHighlight(h, from: v) }
+    marks.onInk = { [weak self] page, data in
+      guard let self, let pdf = current?.id else { return }
+      try? annotations.saveInk(PageInk(page: page, data: data), pdf)
+    }
     panel.onMessage = { [weak self] in self?.handle($0) }
     setUpColumn()
 
@@ -132,6 +148,12 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     highlightPan.isEnabled = false
     highlightPan.addTarget(self, action: #selector(dragHighlight))
     pdfView.addGestureRecognizer(highlightPan)
+    inkPan.allowedTouchTypes = highlightPan.allowedTouchTypes
+    inkPan.wins = Self.mac
+    inkPan.isEnabled = false
+    inkPan.delegate = self   // with the canvas's own drawing, not instead of it
+    inkPan.addTarget(self, action: #selector(eraseHighlights))
+    pdfView.addGestureRecognizer(inkPan)
     boxView.layer.borderColor = UIColor.systemBlue.cgColor
     boxView.layer.borderWidth = 2
     boxView.backgroundColor = .systemBlue.withAlphaComponent(0.08)
@@ -158,10 +180,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
 
     // A tap on the page hides or shows the bars, unless it is the tap that clears a selection; while the column is
     // open, a tap or a click on the page closes it instead.
-    let tap = UITapGestureRecognizer(target: self, action: #selector(toggleBars))
-    tap.allowedTouchTypes = [UITouch.TouchType.direct.rawValue as NSNumber]
+    barsTap.allowedTouchTypes = [UITouch.TouchType.direct.rawValue as NSNumber]
     click.allowedTouchTypes = [UITouch.TouchType.indirectPointer.rawValue as NSNumber]
-    for g in [tap, click] { g.delegate = self; pdfView.addGestureRecognizer(g) }
+    for g in [barsTap, click] { g.delegate = self; pdfView.addGestureRecognizer(g) }
     if Self.mac { boxMode = true }
 
     navigationItem.rightBarButtonItems = [   // the first is the rightmost, above the column
@@ -183,6 +204,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
     savePlace()
+    marks.flush()
   }
 
   override func viewDidDisappear(_ animated: Bool) {
@@ -192,6 +214,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     current = nil
     marks.questions = []
     marks.highlights = []
+    marks.ink = [:]
     pdfView.document = nil
     title = nil
   }
@@ -370,7 +393,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
           show(doc, title: r.name)
           current = r
           marks.questions = store.load(id)
-          marks.highlights = annotations.load(id).highlights
+          let a = annotations.load(id)
+          marks.highlights = a.highlights
+          marks.ink = a.ink.mapValues(\.data)
           restore(r)
         }
       }
@@ -405,6 +430,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
 
   func show(_ doc: PDFDocument, title: String) {
     savePlace()
+    marks.flush()   // to the PDF it was drawn on: `current` still names it
     showPages(false)   // a strip left open from the last PDF would move this one as it opens
     current = nil
     note.isHidden = true
@@ -415,13 +441,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     scrollPan?.allowedTouchTypes = [UITouch.TouchType.direct, .indirect, .indirectPointer].map { $0.rawValue as NSNumber }
     // ponytail: PDFKit's double tap (zoom), found by type in its views; it would also hide the bars. Recheck after
     // iPadOS updates (`testDoubleTapKeepsBars`).
-    if let tap = pdfView.gestureRecognizers?.first(where: { $0.delegate === self }) {
-      func doubleTaps(_ v: UIView) -> [UIGestureRecognizer] {
-        (v.gestureRecognizers ?? []).filter { ($0 as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 }
-          + v.subviews.flatMap(doubleTaps)
-      }
-      doubleTaps(pdfView).forEach { tap.require(toFail: $0) }
+    func doubleTaps(_ v: UIView) -> [UIGestureRecognizer] {
+      (v.gestureRecognizers ?? []).filter { ($0 as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 }
+        + v.subviews.flatMap(doubleTaps)
     }
+    doubleTaps(pdfView).forEach { barsTap.require(toFail: $0) }
     scrollPan?.removeTarget(self, action: #selector(lockAxis))
     scrollPan?.addTarget(self, action: #selector(lockAxis))
     scrolling = (pdfView.subviews.first { $0 is UIScrollView } as? UIScrollView)?.observe(\.contentOffset) { [weak self] sv, _ in
@@ -473,6 +497,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     _ = branchProbe
     _ = toolProbe
     _ = highlightsProbe
+    _ = inkProbe
     placeLabel.text = place().map { String(format: "%d %.0f %.2f", $0.page, $0.y, $0.scale) }
     #endif
   }
@@ -565,6 +590,15 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
       else { pdfView.clearSelection() }
     default: pdfView.clearSelection()
     }
+  }
+
+  @objc func eraseHighlights(_ g: BoxPan) {
+    guard tool == .eraser, let pdf = current?.id else { return }
+    let p = g.location(in: pdfView)
+    let hit = Set(marks.shownShades.filter { $0.convert($0.bounds, to: pdfView).contains(p) }.map(\.highlight.id))
+    guard !hit.isEmpty else { return }
+    for h in marks.highlights where hit.contains(h.id) { try? annotations.delete(h, pdf) }
+    marks.highlights = annotations.load(pdf).highlights
   }
 
   /// A tapped highlight: another colour, or Delete.
@@ -686,7 +720,13 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     recents.mirror = url
     recents.sync()
     mirrorAll()
-    if let id = current?.id { marks.questions = store.load(id); marks.highlights = annotations.load(id).highlights }
+    if let id = current?.id {
+      marks.flush()
+      marks.questions = store.load(id)
+      let a = annotations.load(id)
+      marks.highlights = a.highlights
+      marks.ink = a.ink.mapValues(\.data)
+    }
   }
 
   // MARK: the column
@@ -701,6 +741,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   lazy var columnX = column.leadingAnchor.constraint(equalTo: view.trailingAnchor)   // 0 closed, -width open
   lazy var columnW = column.widthAnchor.constraint(equalToConstant: 300)
   lazy var click = UITapGestureRecognizer(target: self, action: #selector(closeColumn))
+  lazy var barsTap = UITapGestureRecognizer(target: self, action: #selector(toggleBars))
   lazy var edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(dragColumn))
   lazy var columnPan = UIPanGestureRecognizer(target: self, action: #selector(dragColumn))
 
@@ -1046,6 +1087,20 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
         let r = v.convert(v.bounds, to: self.view)
         return String(format: "%.0f %.0f %.0f %.0f %@ %d", r.minX, r.minY, r.width, r.height, v.highlight.color, v.highlight.page)
       }.joined(separator: "\n")
+    }
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests: each page shown with ink, as "page strokes".
+  lazy var inkProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 140, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "ink"
+    l.accessibilityIdentifier = "ink"
+    l.read = { [weak self] in
+      (self?.marks.shownInk ?? []).filter { !$0.canvas.drawing.strokes.isEmpty }
+        .map { "\($0.page) \($0.canvas.drawing.strokes.count)" }.joined(separator: "\n")
     }
     view.addSubview(l)
     return l

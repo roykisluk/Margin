@@ -1,4 +1,5 @@
 import UIKit
+import PencilKit
 import MarginCore
 
 @main
@@ -38,7 +39,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     nav.pushViewController(reader, animated: false)
   }
 
-  func sceneDidEnterBackground(_ scene: UIScene) { reader.savePlace(); reader.saveRun(); reader.recents.sync() }
+  func sceneDidEnterBackground(_ scene: UIScene) { reader.savePlace(); reader.marks.flush(); reader.saveRun(); reader.recents.sync() }
 
   #if DEBUG
   /// For the UI tests. The app starts on the library. `-demo` starts afresh and opens a generated PDF as a copy handed over (the Mail path); with
@@ -48,6 +49,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   /// `-offline` (`-offline2`) the first (second) ask finds no connection. `-shared` shares chats and the library
   /// through a fresh folder in which another device has saved a question on page 1 and a paper of its own, "From the
   /// iPad" (a picked folder is never used under `-demo`). `-spanning` highlights from page 1 into page 2.
+  /// `-ink` saves a stroke on pages 1 and 2; `-clearink` then erases page 1's on its canvas.
   func demo() -> Bool {
     let args = CommandLine.arguments, fm = FileManager.default
     if args.contains("-gone"), let f = reader.recents.list.first?.ownFile {
@@ -112,6 +114,18 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let doc = reader.pdfView.document, let p1 = doc.page(at: 0), let p2 = doc.page(at: 1),
               let sel = doc.selection(from: p1, atCharacterIndex: 0, to: p2, atCharacterIndex: 20) else { return }
         reader.highlight(sel, color: "green")
+      }
+    }
+    if args.contains("-ink") {   // a stroke across page 1 and one across page 2, saved before; `-clearink` erases page 1's
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
+        guard let pdf = reader.current?.id else { return }
+        let pts = (0..<20).map { PKStrokePoint(location: CGPoint(x: 100 + Double($0) * 10, y: 500), timeOffset: Double($0) * 0.01,
+                                               size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2) }
+        let data = PKDrawing(strokes: [PKStroke(ink: PKInk(.pen, color: .blue), path: PKStrokePath(controlPoints: pts, creationDate: Date()))])
+          .dataRepresentation()
+        for page in [0, 1] { try? reader.annotations.saveInk(PageInk(page: page, data: data), pdf) }
+        reader.marks.ink = reader.annotations.load(pdf).ink.mapValues(\.data)
+        if args.contains("-clearink") { reader.marks.shownInk.first { $0.page == 0 }?.canvas.drawing = PKDrawing() }
       }
     }
     if args.contains("-turned") {

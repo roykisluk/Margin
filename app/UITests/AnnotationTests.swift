@@ -148,3 +148,84 @@ final class HighlightTests: XCTestCase {
     XCTAssertEqual(zoomed / fit, 2, accuracy: 0.1)
   }
 }
+
+/// Handwriting (`-ink`: one stroke saved on page 1 and one on page 2). Probe `ink`: one line per page shown with
+/// strokes, "page strokes".
+final class InkTests: XCTestCase {
+  var app: XCUIApplication!
+
+  override func setUp() {
+    continueAfterFailure = false
+    app = XCUIApplication()
+  }
+
+  func ink() -> [Int: Int] {
+    var d: [Int: Int] = [:]
+    for line in app.staticTexts["ink"].label.split(separator: "\n") {
+      let p = line.split(separator: " ").compactMap { Int($0) }
+      d[p[0]] = p[1]
+    }
+    return d
+  }
+
+  func launch(_ args: [String]) {
+    app.launchArguments = ["-demo", "-ink"] + args
+    app.launch()
+    XCTAssertTrue(app.staticTexts["ink"].waitForExistence(timeout: 5))
+    sleep(3)
+  }
+
+  func drag() {
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7))
+      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)))
+    sleep(2)
+  }
+
+  func testSeededInkShows() {
+    launch([])
+    XCTAssertEqual(ink()[0], 1)
+    app.terminate()
+    launch(["-zoom"])
+    XCTAssertEqual(ink()[0], 1)
+    let z = XCTAttachment(screenshot: app.screenshot()); z.name = "zoomed ink"; z.lifetime = .keepAlways; add(z)
+    app.terminate()
+    launch(["-turned"])
+    XCTAssertEqual(ink()[1], 1)
+    let a = XCTAttachment(screenshot: app.screenshot()); a.name = "turned ink"; a.lifetime = .keepAlways; add(a)
+  }
+
+  func testFingerScrollsInPenTool() {
+    launch([])
+    app.buttons["Tools"].tap()
+    app.buttons["Pen"].firstMatch.tap()
+    sleep(1)
+    let place = app.staticTexts["place"].label
+    drag()
+    XCTAssertNotEqual(app.staticTexts["place"].label, place)
+    XCTAssertEqual(ink()[0] ?? 1, 1)   // page 1 may have scrolled away; if it shows, its one stroke only
+  }
+
+  /// With the Ask tool the canvas takes no touches: a drag scrolls and a tap hides the bars.
+  func testToolsOffLeavesCanvasInactive() {
+    launch([])
+    let place = app.staticTexts["place"].label
+    drag()
+    XCTAssertNotEqual(app.staticTexts["place"].label, place)
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertFalse(app.navigationBars.firstMatch.waitForExistence(timeout: 2))
+  }
+
+  /// `-clearink` erases page 1's ink as the eraser would; the emptied page is saved and stays empty after a relaunch.
+  func testEraseAllClearsAndPersists() {
+    launch(["-clearink"])
+    sleep(2)   // the save waits 1 s after the last change
+    XCTAssertNil(ink()[0])
+    app.terminate()
+    app.launchArguments = []
+    app.launch()
+    app.staticTexts["Demo"].tap()
+    XCTAssertTrue(app.staticTexts["ink"].waitForExistence(timeout: 5))
+    sleep(2)
+    XCTAssertNil(ink()[0])
+  }
+}
