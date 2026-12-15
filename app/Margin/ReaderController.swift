@@ -22,7 +22,58 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   let marks = PageMarks()
   lazy var sidebar = Sidebar(marks: marks)
   static let mac = ProcessInfo.processInfo.isMacCatalystApp
-  lazy var boxItem = UIBarButtonItem(title: "Box", image: UIImage(systemName: "square.dashed"), primaryAction: UIAction { [weak self] _ in self?.boxMode.toggle() })
+  lazy var boxItem = UIBarButtonItem(title: "Box", image: UIImage(systemName: "square.dashed"), primaryAction: UIAction { [weak self] _ in
+    guard let self else { return }
+    if tool == .ask { boxMode.toggle() } else { tool = .ask; boxMode = true }
+  })
+
+  // MARK: tools
+
+  /// What the Pencil (and the Mac's mouse) does: Ask draws a question box, as before; the others annotate. A finger
+  /// scrolls and selects in every tool.
+  var history = ToolHistory()
+  var tool: Tool {
+    get { history.current }
+    set { history.pick(newValue); toolChanged() }
+  }
+  static let colors = ["yellow", "green", "pink", "blue"]
+  var color = "yellow"
+  var inkWide = false
+  /// Built each time it opens, so its checkmarks are current (a menu replaced while it closed lost its next pick).
+  lazy var toolsItem = UIBarButtonItem(title: "Tools", image: UIImage(systemName: "pencil.tip.crop.circle"), menu: UIMenu(children: [
+    UIDeferredMenuElement.uncached { [weak self] done in done(self?.toolsMenu() ?? []) },
+  ]))
+
+  func toolChanged() {
+    pencilPan.isEnabled = tool == .ask
+    boxMode = tool == .ask && Self.mac
+  }
+
+  func toolsMenu() -> [UIMenuElement] {
+    let names: [Tool: (String, String)] = [.ask: ("Ask Box", "square.dashed"), .highlight: ("Highlight", "highlighter"),
+                                           .pen: ("Pen", "pencil.tip"), .eraser: ("Eraser", "eraser")]
+    let tools = Tool.allCases.map { t in
+      UIAction(title: names[t]!.0, image: UIImage(systemName: names[t]!.1), state: t == tool ? .on : .off) { [weak self] _ in self?.tool = t }
+    }
+    let colors = Self.colors.map { c in
+      UIAction(title: c.capitalized, image: UIImage(systemName: "circle.fill")?.withTintColor(Self.uiColor(c), renderingMode: .alwaysOriginal),
+               state: c == color ? .on : .off) { [weak self] _ in self?.color = c }
+    }
+    let wide = UIAction(title: "Wide Pen", image: UIImage(systemName: "lineweight"), state: inkWide ? .on : .off) { [weak self] _ in
+      self?.inkWide.toggle()
+    }
+    return [UIMenu(options: .displayInline, children: tools), UIMenu(options: .displayInline, children: colors),
+            UIMenu(options: .displayInline, children: [wide])]
+  }
+
+  static func uiColor(_ name: String) -> UIColor {
+    switch name {
+    case "green": return UIColor(red: 0.45, green: 0.85, blue: 0.4, alpha: 1)
+    case "pink": return UIColor(red: 1, green: 0.5, blue: 0.7, alpha: 1)
+    case "blue": return UIColor(red: 0.4, green: 0.65, blue: 1, alpha: 1)
+    default: return UIColor(red: 1, green: 0.85, blue: 0.2, alpha: 1)
+    }
+  }
 
   /// Box mode: one finger draws the next box, two fingers scroll and pinch. It turns itself off after a box, except
   /// on the Mac.
@@ -110,6 +161,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
         setColumn(!columnOpen)
       }),
       boxItem,
+      toolsItem,
       UIBarButtonItem(title: "Find", image: UIImage(systemName: "magnifyingglass"), primaryAction: UIAction { [weak self] _ in
         self?.pdfView.findInteraction.presentFindNavigator(showingReplace: false)
       }),
@@ -408,6 +460,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     _ = marksProbe
     _ = answerProbe
     _ = branchProbe
+    _ = toolProbe
     placeLabel.text = place().map { String(format: "%d %.0f %.2f", $0.page, $0.y, $0.scale) }
     #endif
   }
@@ -886,6 +939,17 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
       let asked = (self?.chat?.turns ?? []).filter { $0.role == "user" }.compactMap(\.parent)
       return String(Dictionary(grouping: asked) { $0 }.values.map(\.count).max() ?? 0)
     }
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests: the tool and the colour, as "pen yellow".
+  lazy var toolProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 100, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "tool"
+    l.accessibilityIdentifier = "tool"
+    l.read = { [weak self] in self.map { "\($0.tool.rawValue) \($0.color)" } ?? "" }
     view.addSubview(l)
     return l
   }()
