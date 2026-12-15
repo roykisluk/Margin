@@ -45,6 +45,18 @@ final class ReadingTests: XCTestCase {
     shot("after relaunch")
   }
 
+  /// A long PDF stays where it opened, also after the Pages strip was left open (the strip, tied to the PDF while
+  /// hidden, sent it several pages on).
+  func testLongPDFStaysPut() {
+    launch(["-demo", "-long"])
+    XCTAssertEqual(place(), "0 0 0.00")
+    app.buttons["Pages"].tap()
+    let before = place()
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.staticTexts["Demo"].tap()
+    XCTAssertEqual(place(), before)
+  }
+
   func testRelaunchKeepsZoom() {
     launch(["-demo", "-zoom"])
     let before = place()

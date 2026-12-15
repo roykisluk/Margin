@@ -79,7 +79,6 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     boxView.isHidden = true
     pdfView.addSubview(boxView)
 
-    thumbs.pdfView = pdfView
     thumbs.layoutMode = .horizontal
     thumbs.thumbnailSize = CGSize(width: 44, height: 58)
     thumbs.backgroundColor = .secondarySystemBackground
@@ -115,7 +114,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
         self?.pdfView.findInteraction.presentFindNavigator(showingReplace: false)
       }),
       UIBarButtonItem(title: "Pages", image: UIImage(systemName: "square.grid.3x1.below.line.grid.1x2"),
-                      primaryAction: UIAction { [weak self] _ in self?.thumbs.isHidden.toggle() }),
+                      primaryAction: UIAction { [weak self] _ in self?.showPages(self?.thumbs.isHidden == true) }),
     ]
   }
 
@@ -141,7 +140,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     g !== edgePan && g !== columnPan
   }
 
-  func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool { !(touch.view is PageMarks.Mark) }
+  /// A tap that stops a gliding scroll only stops it: it neither toggles the bars nor closes the column.
+  func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    !(touch.view is PageMarks.Mark) && !(g is UITapGestureRecognizer && (scrollPan?.view as? UIScrollView)?.isDecelerating == true)
+  }
 
   func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
     if g === edgePan { return true }
@@ -161,9 +163,19 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     if columnOpen { return setColumn(false) }
     guard let nav = navigationController else { return }
     let hide = !nav.isNavigationBarHidden
+    holdY = (scrollPan?.view as? UIScrollView)?.contentOffset.y
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.holdY = nil }
     nav.setNavigationBarHidden(hide, animated: true)
-    if hide { thumbs.isHidden = true }
+    if hide { showPages(false) }
     setNeedsStatusBarAppearanceUpdate()
+  }
+
+  /// The strip of page thumbnails is tied to the PDF only while it shows. Hidden but tied, its layout went to the page
+  /// its scrubber held, and the PDF jumped a page at a time, several pages in a row, while scrolling and just after
+  /// opening (PDFKit's `PDFIconsView _updateScrubberForPageIndex:goToPage:`; iPadOS 27.2 simulator).
+  func showPages(_ on: Bool) {
+    thumbs.pdfView = on ? pdfView : nil
+    thumbs.isHidden = !on
   }
 
   override var prefersStatusBarHidden: Bool { navigationController?.isNavigationBarHidden ?? false }
@@ -330,6 +342,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
 
   func show(_ doc: PDFDocument, title: String) {
     savePlace()
+    showPages(false)   // a strip left open from the last PDF would move this one as it opens
     current = nil
     note.isHidden = true
     pdfView.document = doc
@@ -346,8 +359,40 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
       }
       doubleTaps(pdfView).forEach { tap.require(toFail: $0) }
     }
-    scrolling = (pdfView.subviews.first { $0 is UIScrollView } as? UIScrollView)?.observe(\.contentOffset) { [weak self] _, _ in
+    scrollPan?.removeTarget(self, action: #selector(lockAxis))
+    scrollPan?.addTarget(self, action: #selector(lockAxis))
+    scrolling = (pdfView.subviews.first { $0 is UIScrollView } as? UIScrollView)?.observe(\.contentOffset) { [weak self] sv, _ in
+      self?.keepAxes(sv)
       DispatchQueue.main.async { self?.placeChanged() }
+    }
+  }
+
+  // MARK: scrolling
+
+  /// The x a mostly vertical drag started at, kept while the finger is down and while the scroll glides on afterwards.
+  /// PDFKit's scroll view has UIKit's directional lock on already, but a drag that starts about 30 degrees off
+  /// vertical still moved sideways on a page zoomed only a little past the width.
+  var lockedX: CGFloat?
+  /// The y the page stays at while the bars slide in or out. Without it the page jumped by the bars' height: the
+  /// scroll view's top inset follows the bars, and its offset moved with it.
+  var holdY: CGFloat?
+
+  /// Decided once, when a drag begins: more down than across locks it to vertical; anything else pans freely.
+  @objc func lockAxis(_ g: UIPanGestureRecognizer) {
+    guard g.state == .began, let sv = g.view as? UIScrollView else { return }
+    let v = g.velocity(in: sv)   // the translation is still zero here
+    lockedX = abs(v.y) > abs(v.x) ? sv.contentOffset.x : nil
+    holdY = nil
+  }
+
+  /// Called on every change of the scroll view's offset. A pinch drops the lock (zooming moves x on purpose).
+  func keepAxes(_ sv: UIScrollView) {
+    if sv.isZooming { lockedX = nil }
+    if let x = lockedX, sv.isTracking || sv.isDecelerating, sv.contentOffset.x != x { sv.contentOffset.x = x }
+    if let y = holdY, !sv.isTracking {
+      let top = -sv.adjustedContentInset.top
+      let y = min(max(y, top), max(top, sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height))
+      if sv.contentOffset.y != y { sv.contentOffset.y = y }
     }
   }
 
@@ -854,7 +899,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     return l
   }()
 
-  /// For the UI tests: three pages of text, each with a red square in the middle; page 2 is turned by 90 degrees.
+  /// For the UI tests: three pages of text, each with a red square in the middle; page 2 is turned by 90 degrees. With
+  /// `-long`, 40 wide pages, as slides are (the Pages strip's jump showed with these, not with 40 tall pages).
   static func demoData(password: String? = nil) -> Data {
     let text = "Page %d. The discount rate rho satisfies rho = 1/beta - 1, where beta is the factor by which "
       + "the household weighs next year's consumption against this year's."
@@ -862,8 +908,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     if let password {
       format.documentInfo = [kCGPDFContextUserPassword as String: password, kCGPDFContextOwnerPassword as String: password]
     }
-    let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792), format: format).pdfData { ctx in
-      for n in 1...3 {
+    let long = CommandLine.arguments.contains("-long")
+    let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: long ? 344 : 792), format: format).pdfData { ctx in
+      for n in 1...(long ? 40 : 3) {
         ctx.beginPage()
         (String(format: text, n) as NSString).draw(in: CGRect(x: 72, y: 72, width: 468, height: 300),
                                                    withAttributes: [.font: UIFont.systemFont(ofSize: 22)])

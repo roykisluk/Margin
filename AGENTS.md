@@ -346,3 +346,25 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   changes the entry of the next PDF opened before it is shown (Carrel opens a lecture at a slide's page); `load` takes
   it and clears it at its start, so a failed open (missing file, cancelled password) does not carry it over to the
   next PDF. The library's Remove alert names the app from `CFBundleDisplayName`. Behaviour of Margin itself unchanged.
+- 2026-12-15. Symptom (on the iPad): "jumps when scrolling a PDF", and a finger drag down also moved the page sideways.
+  Found with a Debug logger of the scroll view's offset (removed after) and XCUITest drags, iPadOS 27.2 simulators. (1)
+  Root cause of the big jumps: the hidden Pages strip (`PDFThumbnailView`) was tied to the PDF view from the start, and
+  its layout called `PDFIconsView _updateScrubberForPageIndex:goToPage:`, which sent the PDF a page at a time, 4 to 6
+  pages in 0.3 s, just after opening and in the middle of a drag (every such jump's stack went through it, with 40
+  wide pages; not with the 3-page demo, nor 40 tall pages on an iPad Air 11). Fix: `showPages` ties the strip to the
+  PDF only while it shows, and `show` closes it, so a strip left open does not move the next PDF. Test:
+  `ReadingTests.testLongPDFStaysPut` (`-long`: 40 wide pages; it opened at "1 15" before the fix). Still open: opening
+  the strip itself moves the PDF a page or more (`keepingPlace` around it did not help: the moves come in later
+  layout passes). (2) A tap that hid or showed the bars moved the page by
+  the bars' height (86 points): the PDF view lies under the bars, and the scroll view's offset followed its top
+  inset. Fix: `holdY` keeps the offset for 0.5 s after the tap (clamped at the document's ends; at the very top it
+  still moves). Also, a tap that stops a gliding scroll no longer toggles the bars (`shouldReceive`); untested, since
+  XCUITest's tap comes too late to land in the glide. (3) PDFKit already sets `isDirectionalLockEnabled`; UIKit's lock
+  held drags 20 degrees off vertical but not 30, on a page zoomed 5% past the width. At fit width the content is
+  exactly as wide as the view in every simulator tried, and the iPad's saved places were at fit, so where the iPad's
+  sideways room comes from is not known. Fix: `lockAxis` decides when a drag begins (more down than across, by its
+  velocity; the translation is still zero then) and `keepAxes` holds x while tracking and gliding; a pinch drops the
+  lock. The price: on a zoomed page, a drag that starts under 45 degrees from vertical stays vertical to its end, so
+  a slanted pan has to start more across than down. Not tried on the Mac (trackpad scrolling goes through the same
+  pan). Tests: `MarksTests.testBarsLeaveThePageStill`, `testSlantedDragScrollsOnlyVertically` (both fail without the
+  fix).

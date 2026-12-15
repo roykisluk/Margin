@@ -110,6 +110,32 @@ final class MarksTests: XCTestCase {
     XCTAssertNotEqual(app.staticTexts["place"].label, place)
   }
 
+  /// Hiding and showing the bars leaves the page where it is (it used to jump by the bars' height).
+  func testBarsLeaveThePageStill() {
+    _ = launch([])
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
+    sleep(2)
+    let before = square()
+    for _ in 0..<2 {
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+      sleep(2)
+      XCTAssertEqual(square().minY, before.minY, accuracy: 1)
+    }
+  }
+
+  /// A drag 35 degrees off vertical on a zoomed page scrolls only up and down (UIKit's own lock let it go sideways).
+  func testSlantedDragScrollsOnlyVertically() {
+    let before = launch(["-zoom"])
+    let size = app.windows.firstMatch.frame.size, dy = 0.25 * size.height
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.75))
+      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4 + dy * tan(35 * .pi / 180) / size.width, dy: 0.5)))
+    sleep(2)
+    let after = square()
+    XCTAssertEqual(after.minX, before.minX, accuracy: 1)
+    XCTAssertLessThan(after.minY, before.minY - 100)
+  }
+
   /// Text beside a mark still selects, and a tap on the page outside it still hides the bars.
   func testPageWorksAroundMark() {
     _ = launch([])
