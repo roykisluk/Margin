@@ -21,6 +21,27 @@ final class SharedTests: XCTestCase {
     XCTAssertEqual(marks.label.split(separator: "\n").count, 1)
   }
 
+  /// The other device's highlight and handwriting show, and are copied into the app's own folder.
+  func testAnnotationsFromSharedFolder() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-demo", "-shared"]
+    app.launch()
+    let highlights = app.staticTexts["highlights"], ink = app.staticTexts["ink"]
+    XCTAssertTrue(highlights.waitForExistence(timeout: 5))
+    sleep(3)
+    XCTAssertEqual(highlights.label.split(separator: "\n").count, 1)
+    XCTAssertEqual(ink.label, "0 1")
+
+    app.terminate()
+    app.launchArguments = []
+    app.launch()
+    app.staticTexts["Demo"].tap()
+    XCTAssertTrue(highlights.waitForExistence(timeout: 5))
+    sleep(3)
+    XCTAssertEqual(highlights.label.split(separator: "\n").count, 1)
+    XCTAssertEqual(ink.label, "0 1")
+  }
+
   /// A paper of the other device's library shows in this one and opens from the shared folder's copy.
   func testPaperFromSharedFolder() {
     let app = XCUIApplication()

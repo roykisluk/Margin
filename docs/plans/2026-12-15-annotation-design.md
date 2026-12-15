@@ -1,7 +1,7 @@
 # Margin — annotation: highlight and handwrite
 
-Status: draft for approval, 2026-12-15. Follows `2026-12-11-app-design.md`, where "Highlighting and pen" was listed
-under "Not in the first version".
+Status: approved and built, 2026-12-15 (see the lesson log in `AGENTS.md`); ink is kept in page points as shown.
+Follows `2026-12-11-app-design.md`, where "Highlighting and pen" was listed under "Not in the first version".
 
 ## Why
 

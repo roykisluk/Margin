@@ -368,3 +368,27 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   a slanted pan has to start more across than down. Not tried on the Mac (trackpad scrolling goes through the same
   pan). Tests: `MarksTests.testBarsLeaveThePageStill`, `testSlantedDragScrollsOnlyVertically` (both fail without the
   fix).
+- 2026-12-15. Annotation (plan `docs/plans/2026-12-15-annotation-plan.md`, Tasks 2-7). A Tools menu in the bar (Ask
+  Box, Highlight, Pen, Eraser; four colours; a wide pen) sets what the Pencil and the Mac's mouse do; a finger scrolls
+  and selects in every tool. `ToolHistory` (MarginCore) keeps the tool before, for the Pencil's double tap; a squeeze
+  shows the four tools where the Pencil hovers. Highlights: "Highlight" beside "Ask Claude" in the selection menu, or a
+  Pencil (Mac: mouse) drag over text; one `Highlight` per page, one `MarkRect` per line, drawn as `Shade` views
+  (multiply blend) under the marks; a tap offers the other colours and Delete; the Eraser's drag deletes those it
+  passes. Ink: a `PKCanvasView` per page inside the overlay's `canvas` (page points as shown, so zoom and turned pages
+  work as for marks), interactive only in Pen and Eraser (`.pencilOnly` on the iPad, `.anyInput` on the Mac), saved per
+  page 1 s after the last stroke (`PageMarks.flush()` also on leaving the reader, on another PDF and in the
+  background); an erased page is saved as empty data. Stored by `AnnotationStore` under `Annotations/<pdfID>/` beside
+  the chats and merged with the shared folder the same way. Debug probes `tool`, `highlights` ("x y w h colour
+  page"), `ink` ("page strokes"); launch flags `-spanning` (a highlight from page 1 into page 2), `-ink` (a stroke on
+  pages 1 and 2), `-clearink`; `-shared` now also seeds a highlight and ink. Tests: `AnnotationTests.swift` (tools,
+  highlights, ink), `SharedTests.testAnnotationsFromSharedFolder`. Symptom on the way: the double tap hid the bars.
+  Root cause: the bars' tap was found as the first PDF-view recognizer whose delegate is the reader, and `inkPan`
+  (delegate set, so it runs alongside the canvas) came first. Fix: `barsTap` is kept as a property. Also: Carrel's own
+  UI tests were running on the booted iPad Pro 11 simulator at the same time and broke this repository's taps
+  ("Activation point invalid", the app put in the background); run on a simulator nobody else uses (here the iPad Air
+  11). Ink sharpness when zoomed: setting the canvas's `contentScaleFactor` from the zoom made no measurable
+  difference in a simulator screenshot (edge ramp unchanged), so it was left out. Only the iPad can confirm: Pencil ink
+  and pressure, palm rejection, a Pencil drag highlighting, the Eraser on strokes and highlights, double tap and
+  squeeze, a Pencil held still still selecting text in Ask Box, no scroll jumps with the canvases present, and whether
+  ink is crisp enough zoomed in. Only the Mac can confirm: the mouse drawing in Pen, erasing in Eraser and highlighting
+  in Highlight (XCUITest cannot drag there).

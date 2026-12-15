@@ -47,8 +47,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   /// on page 1's red square, and one in page 2's top left corner. `-gone` deletes the last PDF's
   /// own copy, so tapping it in the library finds it gone. `-stub` answers without the relay (`StubAnswers`), and with
   /// `-offline` (`-offline2`) the first (second) ask finds no connection. `-shared` shares chats and the library
-  /// through a fresh folder in which another device has saved a question on page 1 and a paper of its own, "From the
-  /// iPad" (a picked folder is never used under `-demo`). `-spanning` highlights from page 1 into page 2.
+  /// through a fresh folder in which another device has saved a question, a highlight and ink on page 1 and a paper of
+  /// its own, "From the iPad" (a picked folder is never used under `-demo`). `-spanning` highlights from page 1 into page 2.
   /// `-ink` saves a stroke on pages 1 and 2; `-clearink` then erases page 1's on its canvas.
   func demo() -> Bool {
     let args = CommandLine.arguments, fm = FileManager.default
@@ -107,6 +107,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let q = Question(page: 0, rect: MarkRect(x: 0.1, y: 0.1, w: 0.3, h: 0.1), text: "")
         try? ChatStore(local: shared, shared: nil).save(q, pdf)
         reader.marks.questions = reader.store.load(pdf)
+        // and a highlight and a page of ink
+        let other = AnnotationStore(local: shared, shared: nil)
+        try? other.save(Highlight(page: 0, color: "blue", rects: [MarkRect(x: 0.1, y: 0.3, w: 0.5, h: 0.03)]), pdf)
+        try? other.saveInk(PageInk(page: 0, data: Self.demoInk()), pdf)
+        let a = reader.annotations.load(pdf)
+        reader.marks.highlights = a.highlights
+        reader.marks.ink = a.ink.mapValues(\.data)
       }
     }
     if args.contains("-spanning") {   // a green highlight from page 1's first character into page 2
@@ -119,11 +126,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     if args.contains("-ink") {   // a stroke across page 1 and one across page 2, saved before; `-clearink` erases page 1's
       DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
         guard let pdf = reader.current?.id else { return }
-        let pts = (0..<20).map { PKStrokePoint(location: CGPoint(x: 100 + Double($0) * 10, y: 500), timeOffset: Double($0) * 0.01,
-                                               size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2) }
-        let data = PKDrawing(strokes: [PKStroke(ink: PKInk(.pen, color: .blue), path: PKStrokePath(controlPoints: pts, creationDate: Date()))])
-          .dataRepresentation()
-        for page in [0, 1] { try? reader.annotations.saveInk(PageInk(page: page, data: data), pdf) }
+        for page in [0, 1] { try? reader.annotations.saveInk(PageInk(page: page, data: Self.demoInk()), pdf) }
         reader.marks.ink = reader.annotations.load(pdf).ink.mapValues(\.data)
         if args.contains("-clearink") { reader.marks.shownInk.first { $0.page == 0 }?.canvas.drawing = PKDrawing() }
       }
@@ -132,6 +135,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.reader.pdfView.go(to: self.reader.pdfView.document!.page(at: 1)!) }
     }
     return true
+  }
+
+  /// One straight stroke, 190 points long, 500 points down the page.
+  static func demoInk() -> Data {
+    let pts = (0..<20).map { PKStrokePoint(location: CGPoint(x: 100 + Double($0) * 10, y: 500), timeOffset: Double($0) * 0.01,
+                                           size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2) }
+    return PKDrawing(strokes: [PKStroke(ink: PKInk(.pen, color: .blue), path: PKStrokePath(controlPoints: pts, creationDate: Date()))])
+      .dataRepresentation()
   }
   #endif
 }
