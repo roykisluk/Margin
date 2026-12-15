@@ -8,7 +8,7 @@ import MarginCore
 /// The PDF, its opening and place, and the two ways to mark a question: Ask Claude in the selection's menu, or a box
 /// (the Pencil always draws one; a finger draws one after the Box button). On the Mac, Box is on from the start and stays
 /// on: a click and drag draws a box, two fingers on the trackpad scroll; Box off gives back click and drag to select.
-final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
+final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIPencilInteractionDelegate {
   let pdfView = PDFView()
   let thumbs = PDFThumbnailView()
   let note = UILabel()
@@ -61,9 +61,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     }
   }
 
+  static let toolNames: [Tool: (String, String)] = [.ask: ("Ask Box", "square.dashed"), .highlight: ("Highlight", "highlighter"),
+                                                    .pen: ("Pen", "pencil.tip"), .eraser: ("Eraser", "eraser")]
+
   func toolsMenu() -> [UIMenuElement] {
-    let names: [Tool: (String, String)] = [.ask: ("Ask Box", "square.dashed"), .highlight: ("Highlight", "highlighter"),
-                                           .pen: ("Pen", "pencil.tip"), .eraser: ("Eraser", "eraser")]
+    let names = Self.toolNames
     let tools = Tool.allCases.map { t in
       UIAction(title: names[t]!.0, image: UIImage(systemName: names[t]!.1), state: t == tool ? .on : .off) { [weak self] _ in self?.tool = t }
     }
@@ -79,6 +81,29 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   }
 
   /// A highlighter's colour; `ink`: the pen's, darker, so writing reads on white.
+  /// The Pencil's double tap goes back to the tool before (Apple's convention); a squeeze (Pencil Pro) offers the tools
+  /// where the Pencil hovers.
+  func pencilInteraction(_ i: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
+    history.back()
+    toolChanged()
+  }
+
+  func pencilInteraction(_ i: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+    guard squeeze.phase == .ended, presentedViewController == nil else { return }
+    let a = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+    for t in Tool.allCases {
+      a.addAction(UIAlertAction(title: Self.toolNames[t]!.0, style: .default) { [weak self] _ in self?.tool = t })
+    }
+    a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+    if let p = squeeze.hoverPose?.location {
+      a.popoverPresentationController?.sourceView = view
+      a.popoverPresentationController?.sourceRect = CGRect(origin: p, size: .zero)
+    } else {
+      a.popoverPresentationController?.sourceItem = toolsItem
+    }
+    present(a, animated: true)
+  }
+
   static func uiColor(_ name: String, ink: Bool = false) -> UIColor {
     let k = ink ? 0.6 : 1.0
     switch name {
@@ -183,7 +208,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     barsTap.allowedTouchTypes = [UITouch.TouchType.direct.rawValue as NSNumber]
     click.allowedTouchTypes = [UITouch.TouchType.indirectPointer.rawValue as NSNumber]
     for g in [barsTap, click] { g.delegate = self; pdfView.addGestureRecognizer(g) }
-    if Self.mac { boxMode = true }
+    if Self.mac { boxMode = true } else {
+      let pencil = UIPencilInteraction()
+      pencil.delegate = self
+      view.addInteraction(pencil)
+    }
 
     navigationItem.rightBarButtonItems = [   // the first is the rightmost, above the column
       UIBarButtonItem(title: "Questions", image: UIImage(systemName: "list.bullet"), primaryAction: UIAction { [weak self] _ in
