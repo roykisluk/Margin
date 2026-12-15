@@ -112,6 +112,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
       marks.onOpen(q.id, page)
     }
     marks.onChange = { [weak self] in self?.sidebar.reload() }
+    marks.onHighlightTap = { [weak self] h, v in self?.editHighlight(h, from: v) }
     panel.onMessage = { [weak self] in self?.handle($0) }
     setUpColumn()
 
@@ -182,6 +183,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     setColumn(false, animated: false)
     current = nil
     marks.questions = []
+    marks.highlights = []
     pdfView.document = nil
     title = nil
   }
@@ -194,7 +196,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
 
   /// A tap that stops a gliding scroll only stops it: it neither toggles the bars nor closes the column.
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-    !(touch.view is PageMarks.Mark) && !(g is UITapGestureRecognizer && (scrollPan?.view as? UIScrollView)?.isDecelerating == true)
+    !(touch.view is PageMarks.Mark || touch.view is PageMarks.Shade) && !(g is UITapGestureRecognizer && (scrollPan?.view as? UIScrollView)?.isDecelerating == true)
   }
 
   func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
@@ -360,6 +362,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
           show(doc, title: r.name)
           current = r
           marks.questions = store.load(id)
+          marks.highlights = annotations.load(id).highlights
           restore(r)
         }
       }
@@ -461,6 +464,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     _ = answerProbe
     _ = branchProbe
     _ = toolProbe
+    _ = highlightsProbe
     placeLabel.text = place().map { String(format: "%d %.0f %.2f", $0.page, $0.y, $0.scale) }
     #endif
   }
@@ -500,17 +504,66 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     guard builder.system == .context else { return }
     builder.insertChild(UIMenu(options: .displayInline, children: [
       UICommand(title: "Ask Claude", image: UIImage(systemName: "sparkles"), action: #selector(askSelection)),
+      UICommand(title: "Highlight", image: UIImage(systemName: "highlighter"), action: #selector(highlightSelection)),
     ]), atStartOfMenu: .root)
   }
 
   override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-    if action == #selector(askSelection) { return !(pdfView.currentSelection?.string ?? "").isEmpty }
+    if action == #selector(askSelection) || action == #selector(highlightSelection) {
+      return !(pdfView.currentSelection?.string ?? "").isEmpty
+    }
     return super.canPerformAction(action, withSender: sender)
   }
 
   @objc func askSelection() {
     guard let sel = pdfView.currentSelection, let page = sel.pages.first else { return }
     ask(page, pdfView.convert(sel.bounds(for: page), from: page), text: sel.string ?? "")
+  }
+
+  // MARK: highlights
+
+  @objc func highlightSelection() {
+    if let sel = pdfView.currentSelection { highlight(sel, color: color) }
+  }
+
+  /// One highlight per page the selection touches, one rect per line, in fractions of the page as shown (as `ask`).
+  func highlight(_ sel: PDFSelection, color: String) {
+    guard let doc = pdfView.document, let pdf = current?.id else { return }
+    let lines = sel.selectionsByLine()
+    for page in sel.pages {
+      let pr = pdfView.convert(page.bounds(for: .cropBox), from: page)
+      let rects = lines.filter { $0.pages.contains(page) }.compactMap { line -> MarkRect? in
+        let c = pdfView.convert(line.bounds(for: page), from: page).intersection(pr)
+        guard !c.isNull, c.width > 0, c.height > 0 else { return nil }
+        return MarkRect(x: (c.minX - pr.minX) / pr.width, y: (c.minY - pr.minY) / pr.height, w: c.width / pr.width, h: c.height / pr.height)
+      }
+      if !rects.isEmpty { try? annotations.save(Highlight(page: doc.index(for: page), color: color, rects: rects), pdf) }
+    }
+    marks.highlights = annotations.load(pdf).highlights
+    pdfView.clearSelection()
+  }
+
+  /// A tapped highlight: another colour, or Delete.
+  func editHighlight(_ h: Highlight, from v: UIView) {
+    guard let pdf = current?.id else { return }
+    let a = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+    for c in Self.colors where c != h.color {
+      a.addAction(UIAlertAction(title: c.capitalized, style: .default) { [self] _ in
+        var n = h
+        n.color = c
+        n.updatedAt = Date()
+        try? annotations.save(n, pdf)
+        marks.highlights = annotations.load(pdf).highlights
+      })
+    }
+    a.addAction(UIAlertAction(title: "Delete", style: .destructive) { [self] _ in
+      try? annotations.delete(h, pdf)
+      marks.highlights = annotations.load(pdf).highlights
+    })
+    a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+    a.popoverPresentationController?.sourceView = v
+    a.popoverPresentationController?.sourceRect = v.bounds
+    present(a, animated: true)
   }
 
   // MARK: a box, by Pencil or (in Box mode) by finger
@@ -577,6 +630,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   /// Questions and their chats, one file each, in the app's own folder and, once picked in the library's menu, in a
   /// shared one (the same iCloud Drive folder on each device).
   lazy var store = ChatStore(local: Self.chatsFolder, shared: shared)
+  /// Highlights and handwriting, beside the questions (`Annotations/<pdfID>/`) and shared the same way.
+  lazy var annotations = AnnotationStore(local: Self.chatsFolder, shared: shared)
   static var chatsFolder: URL {
     FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Chats")
   }
@@ -603,10 +658,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     shared?.stopAccessingSecurityScopedResource()
     shared = url
     store = ChatStore(local: Self.chatsFolder, shared: url)
+    annotations = AnnotationStore(local: Self.chatsFolder, shared: url)
     recents.mirror = url
     recents.sync()
     mirrorAll()
-    if let id = current?.id { marks.questions = store.load(id) }
+    if let id = current?.id { marks.questions = store.load(id); marks.highlights = annotations.load(id).highlights }
   }
 
   // MARK: the column
@@ -950,6 +1006,23 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     l.text = "tool"
     l.accessibilityIdentifier = "tool"
     l.read = { [weak self] in self.map { "\($0.tool.rawValue) \($0.color)" } ?? "" }
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests: each highlighted line on screen, as "x y w h colour page" in the view's points.
+  lazy var highlightsProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 120, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "highlights"
+    l.accessibilityIdentifier = "highlights"
+    l.read = { [weak self] in
+      guard let self else { return "" }
+      return marks.shownShades.map { v in
+        let r = v.convert(v.bounds, to: self.view)
+        return String(format: "%.0f %.0f %.0f %.0f %@ %d", r.minX, r.minY, r.width, r.height, v.highlight.color, v.highlight.page)
+      }.joined(separator: "\n")
+    }
     view.addSubview(l)
     return l
   }()

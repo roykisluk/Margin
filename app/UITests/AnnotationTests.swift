@@ -35,3 +35,102 @@ final class AnnotationTests: XCTestCase {
     XCTAssertEqual(tool(), "ask")
   }
 }
+
+/// Highlights made from a selection (Ask Claude's menu has "Highlight" too). Probe `highlights`: one line per highlighted
+/// line on screen, "x y w h colour page".
+final class HighlightTests: XCTestCase {
+  var app: XCUIApplication!
+
+  override func setUp() {
+    continueAfterFailure = false
+    app = XCUIApplication()
+  }
+
+  func shades() -> [(frame: CGRect, color: String, page: Int)] {
+    app.staticTexts["highlights"].label.split(separator: "\n").map { line in
+      let p = line.split(separator: " ")
+      let n = p.prefix(4).compactMap { Double($0) }
+      return (CGRect(x: n[0], y: n[1], width: n[2], height: n[3]), String(p[4]), Int(p[5])!)
+    }
+  }
+
+  func launch(_ args: [String]) {
+    app.launchArguments = ["-demo"] + args
+    app.launch()
+    XCTAssertTrue(app.staticTexts["highlights"].waitForExistence(timeout: 5))
+    sleep(2)
+  }
+
+  /// Out of the app and back in without `-demo` (which starts afresh): only what was saved shows.
+  func relaunch() {
+    app.terminate()
+    app.launchArguments = []
+    app.launch()
+    app.staticTexts["Demo"].tap()
+    XCTAssertTrue(app.staticTexts["highlights"].waitForExistence(timeout: 5))
+    sleep(2)
+  }
+
+  func highlightWord() {
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.16)).press(forDuration: 1.0)   // a word on page 1
+    let item = app.menuItems["Highlight"].firstMatch.exists ? app.menuItems["Highlight"].firstMatch : app.buttons["Highlight"].firstMatch
+    XCTAssertTrue(item.waitForExistence(timeout: 3))
+    item.tap()
+    sleep(1)
+  }
+
+  func testHighlightFromSelection() {
+    launch([])
+    highlightWord()
+    let s = shades()
+    XCTAssertEqual(s.count, 1)
+    XCTAssertEqual(s[0].color, "yellow")
+    XCTAssertEqual(s[0].frame.midY, app.frame.height * 0.16, accuracy: 20)   // on the word pressed
+    XCTAssertEqual(s[0].frame.midX, app.frame.width * 0.3, accuracy: 40)
+    relaunch()
+    XCTAssertEqual(shades().count, 1)
+  }
+
+  func testTapHighlightRecoloursAndDeletes() {
+    launch([])
+    highlightWord()
+    let f = shades()[0].frame
+    let at = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
+    at.tap()
+    XCTAssertTrue(app.buttons["Pink"].waitForExistence(timeout: 3))
+    app.buttons["Pink"].tap()
+    sleep(1)
+    XCTAssertEqual(shades().map(\.color), ["pink"])
+    at.tap()
+    XCTAssertTrue(app.buttons["Delete"].waitForExistence(timeout: 3))
+    app.buttons["Delete"].tap()
+    sleep(1)
+    XCTAssertEqual(shades().count, 0)
+    relaunch()
+    XCTAssertEqual(shades().count, 0)
+  }
+
+  /// `-spanning` highlights from page 1's start into page 2 (turned): one highlight on each page, every line of page 1.
+  func testHighlightSpanningPages() {
+    launch(["-spanning"])
+    let a = XCTAttachment(screenshot: app.screenshot()); a.name = "spanning"; a.lifetime = .keepAlways; add(a)
+    let s = shades()
+    XCTAssertGreaterThanOrEqual(s.filter { $0.page == 0 }.count, 3, "\(s)")
+    XCTAssertEqual(Set(s.map(\.color)), ["green"])
+    app.terminate()
+    launch(["-spanning", "-turned"])
+    let turned = shades().filter { $0.page == 1 }
+    XCTAssertEqual(turned.count, 1, "\(shades())")
+    XCTAssertGreaterThan(turned[0].frame.height, turned[0].frame.width * 3)   // the line runs down the turned page
+  }
+
+  /// Zoomed in twice, a highlight is twice as wide.
+  func testHighlightFollowsZoom() {
+    launch(["-spanning"])
+    let fit = shades().filter { $0.page == 0 }.map(\.frame.width).max()!
+    app.terminate()
+    launch(["-spanning", "-zoom"])
+    let zoomed = shades().filter { $0.page == 0 }.map(\.frame.width).max()!
+    XCTAssertEqual(zoomed / fit, 2, accuracy: 0.1)
+  }
+}

@@ -47,7 +47,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   /// own copy, so tapping it in the library finds it gone. `-stub` answers without the relay (`StubAnswers`), and with
   /// `-offline` (`-offline2`) the first (second) ask finds no connection. `-shared` shares chats and the library
   /// through a fresh folder in which another device has saved a question on page 1 and a paper of its own, "From the
-  /// iPad" (a picked folder is never used under `-demo`).
+  /// iPad" (a picked folder is never used under `-demo`). `-spanning` highlights from page 1 into page 2.
   func demo() -> Bool {
     let args = CommandLine.arguments, fm = FileManager.default
     if args.contains("-gone"), let f = reader.recents.list.first?.ownFile {
@@ -69,6 +69,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let shared = fm.temporaryDirectory.appendingPathComponent("Shared")
     try? fm.removeItem(at: shared)
     reader.store = ChatStore(local: ReaderController.chatsFolder, shared: args.contains("-shared") ? shared : nil)
+    reader.annotations = AnnotationStore(local: ReaderController.chatsFolder, shared: args.contains("-shared") ? shared : nil)
     if args.contains("-shared") {   // the other device's paper: its copy in PDFs/ and its entry in library.json
       try? fm.createDirectory(at: shared.appendingPathComponent("PDFs"), withIntermediateDirectories: true)
       let d = ReaderController.demoData(), doc = CGPDFDocument(CGDataProvider(data: d as CFData)!)!, id = pdfID(doc, data: d)
@@ -104,6 +105,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let q = Question(page: 0, rect: MarkRect(x: 0.1, y: 0.1, w: 0.3, h: 0.1), text: "")
         try? ChatStore(local: shared, shared: nil).save(q, pdf)
         reader.marks.questions = reader.store.load(pdf)
+      }
+    }
+    if args.contains("-spanning") {   // a green highlight from page 1's first character into page 2
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
+        guard let doc = reader.pdfView.document, let p1 = doc.page(at: 0), let p2 = doc.page(at: 1),
+              let sel = doc.selection(from: p1, atCharacterIndex: 0, to: p2, atCharacterIndex: 20) else { return }
+        reader.highlight(sel, color: "green")
       }
     }
     if args.contains("-turned") {

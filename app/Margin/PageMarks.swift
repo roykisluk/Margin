@@ -4,9 +4,12 @@ import MarginCore
 
 /// Every question's box on its page, as in the web reader's `.mark`: a 2-point outline with a faint fill and its
 /// number on a tab above the top left corner; darker while its chat is open. Tapping one calls `onOpen`. Touches
-/// anywhere else go through to the page, so selecting and scrolling work under the marks.
+/// anywhere else go through to the page, so selecting and scrolling work under the marks. Highlights lie under the
+/// marks, one shade per line of text; tapping one calls `onHighlightTap`.
 final class PageMarks: NSObject, PDFPageOverlayViewProvider {
   var questions: [Question] = [] { didSet { refresh() } }
+  var highlights: [Highlight] = [] { didSet { refresh() } }
+  var onHighlightTap: (Highlight, UIView) -> Void = { _, _ in }
   var openID: String? { didSet { refresh() } }
   var onOpen: (String, PDFPage) -> Void = { _, _ in }
   private let overlays = NSHashTable<Overlay>.weakObjects()
@@ -36,6 +39,7 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
 
   /// The marks on screen now (pages PDFKit has not laid out have none).
   var shown: [Mark] { overlays.allObjects.flatMap { $0.canvas.subviews.compactMap { $0 as? Mark } } }
+  var shownShades: [Shade] { overlays.allObjects.flatMap { $0.canvas.subviews.compactMap { $0 as? Shade } } }
 
   final class Overlay: UIView {
     weak var marks: PageMarks?
@@ -49,6 +53,13 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       if canvas.superview == nil { addSubview(canvas) }
       canvas.subviews.forEach { $0.removeFromSuperview() }
       guard let marks, let page, let i = page.document?.index(for: page) else { return }
+      for h in marks.highlights where h.page == i {
+        for r in h.rects {
+          let v = Shade(h, r)
+          v.onTap = { [weak marks, weak v] in if let v { marks?.onHighlightTap(h, v) } }
+          canvas.addSubview(v)
+        }
+      }
       for (n, q) in marks.questions.filter({ $0.page == i }).enumerated() {
         let m = Mark(q.rect, n + 1, open: q.id == marks.openID)
         m.onTap = { [weak marks, weak page] in if let page { marks?.onOpen(q.id, page) } }
@@ -66,9 +77,10 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       canvas.center = CGPoint(x: bounds.midX, y: bounds.midY)
       canvas.transform = CGAffineTransform(rotationAngle: -CGFloat(turn) * .pi / 180)
       let size = canvas.bounds.size
+      func frame(_ r: MarkRect) -> CGRect { CGRect(x: r.x * size.width, y: r.y * size.height, width: r.w * size.width, height: r.h * size.height) }
+      for case let v as Shade in canvas.subviews { v.frame = frame(v.rect) }
       for case let m as Mark in canvas.subviews {
-        let r = m.rect
-        m.frame = CGRect(x: r.x * size.width, y: r.y * size.height, width: r.w * size.width, height: r.h * size.height)
+        m.frame = frame(m.rect)
         m.layer.borderWidth = 2 * k
         m.layer.cornerRadius = 3 * k
         m.number.transform = CGAffineTransform(scaleX: k, y: k)
@@ -80,6 +92,26 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       let v = super.hitTest(p, with: e)
       return v === self || v === canvas ? nil : v
     }
+  }
+
+  /// One line of a highlight, multiplied over the text as a highlighter pen would be.
+  final class Shade: UIView {
+    var onTap = {}
+    let highlight: Highlight
+    let rect: MarkRect
+
+    init(_ h: Highlight, _ rect: MarkRect) {
+      highlight = h
+      self.rect = rect
+      super.init(frame: .zero)
+      backgroundColor = ReaderController.uiColor(h.color).withAlphaComponent(0.4)
+      layer.compositingFilter = "multiplyBlendMode"
+      addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+    }
+
+    @objc func tapped() { onTap() }
+
+    required init?(coder: NSCoder) { fatalError() }
   }
 
   /// A plain view with a tap, not a UIControl: the scroll view does not take over a touch that begins on a control
