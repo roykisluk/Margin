@@ -109,6 +109,7 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       }
       for (n, q) in marks.questions.filter({ $0.page == i }).enumerated() {
         let m = Mark(q.rect, n + 1, open: q.id == marks.openID)
+        m.isUserInteractionEnabled = marks.pen == nil   // in Pen and Eraser the Pencil writes over a question's box too
         m.onTap = { [weak marks, weak page] in if let page { marks?.onOpen(q.id, page) } }
         canvas.addSubview(m)
       }
@@ -123,6 +124,7 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
 
     func setPen() {
       ink.isUserInteractionEnabled = marks?.pen != nil
+      for case let m as Mark in canvas.subviews { m.isUserInteractionEnabled = marks?.pen == nil }
       if let t = marks?.pen { ink.tool = t }
     }
 

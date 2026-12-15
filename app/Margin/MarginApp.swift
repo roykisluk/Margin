@@ -39,6 +39,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     nav.pushViewController(reader, animated: false)
   }
 
+  func sceneWillEnterForeground(_ scene: UIScene) { reader.reloadAnnotations() }
+
   func sceneDidEnterBackground(_ scene: UIScene) { reader.savePlace(); reader.marks.flush(); reader.saveRun(); reader.recents.sync() }
 
   #if DEBUG

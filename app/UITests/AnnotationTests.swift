@@ -34,6 +34,31 @@ final class AnnotationTests: XCTestCase {
     app.buttons["Box"].tap()   // Box goes back to the Ask tool
     XCTAssertEqual(tool(), "ask")
   }
+
+  /// In Pen the page belongs to the pen: a question's box takes no touches (writing over it must work), so a tap on it
+  /// opens nothing. Back in Ask, it opens again.
+  func testMarksIgnoreTouchesInPen() {
+    app.launchArguments = ["-demo", "-mark"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["marks"].waitForExistence(timeout: 5))
+    sleep(2)
+    /// page 1's mark, around the red square (the page moves when the bars do, at the very top of the document)
+    func square() -> XCUICoordinate {
+      let n = app.staticTexts["marks"].label.split(separator: "\n").map { $0.split(separator: " ").prefix(4).compactMap { Double($0) } }
+        .first { abs($0[2] / $0[3] - 1) < 0.1 }!
+      return app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: n[0] + n[2] / 2, dy: n[1] + n[3] / 2))
+    }
+    pick("Pen")
+    square().tap()
+    sleep(2)
+    XCTAssertFalse(app.staticTexts["marks"].label.contains("open"))
+    if !app.buttons["Tools"].isHittable { square().tap(); sleep(2) }   // the tap hid the bars: show them again
+    pick("Ask Box")
+    square().tap()
+    sleep(2)
+    XCTAssertTrue(app.staticTexts["marks"].label.contains("open"))
+  }
+
 }
 
 /// Highlights made from a selection (Ask Claude's menu has "Highlight" too). Probe `highlights`: one line per highlighted

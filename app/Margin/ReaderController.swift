@@ -53,7 +53,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     pencilPan.isEnabled = tool == .ask
     highlightPan.isEnabled = tool == .highlight
     inkPan.isEnabled = tool == .pen || tool == .eraser
-    boxMode = tool == .ask && Self.mac
+    boxMode = tool == .ask && Self.mac   // also sets the scroll pan's touches for the tool
     switch tool {
     case .pen: marks.pen = PKInkingTool(.pen, color: Self.uiColor(color, ink: true), width: inkWide ? 6 : 2.5)
     case .eraser: marks.pen = PKEraserTool(.vector)
@@ -120,7 +120,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     didSet {
       assert(scrollPan != nil, "PDFKit's scroll view moved: two fingers would not scroll in Box mode")
       fingerPan.isEnabled = boxMode
-      scrollPan?.minimumNumberOfTouches = boxMode ? 2 : 1
+      // on the Mac a mouse drag annotates in the other tools, so there too it must not also scroll
+      scrollPan?.minimumNumberOfTouches = boxMode || (Self.mac && tool != .ask) ? 2 : 1
       boxItem.isSelected = boxMode
     }
   }
@@ -749,6 +750,12 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     recents.mirror = url
     recents.sync()
     mirrorAll()
+    reloadAnnotations()
+  }
+
+  /// The open PDF's questions and annotations, read again: after a folder is picked, and back from the background,
+  /// where the other device may have changed them (a stroke here would otherwise save a stale page over its ink).
+  func reloadAnnotations() {
     if let id = current?.id {
       marks.flush()
       marks.questions = store.load(id)

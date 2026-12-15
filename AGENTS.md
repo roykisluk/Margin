@@ -392,3 +392,13 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   squeeze, a Pencil held still still selecting text in Ask Box, no scroll jumps with the canvases present, and whether
   ink is crisp enough zoomed in. Only the Mac can confirm: the mouse drawing in Pen, erasing in Eraser and highlighting
   in Highlight (XCUITest cannot drag there).
+- 2026-12-15. Review fixes for annotation. (1) In Pen and Eraser a question's box takes no touches (`Mark` user
+  interaction off while `PageMarks.pen` is set), so the Pencil writes over it; questions open from the column then
+  (`AnnotationTests.testMarksIgnoreTouchesInPen`). (2) On the Mac the scroll pan needs two touches in every tool but
+  Ask, as in Box mode, so a mouse drag annotates without also scrolling (untested: XCUITest cannot drag on Mac
+  Catalyst). (3) Back from the background the open PDF's questions and annotations are read again
+  (`reloadAnnotations`), so a stroke here does not save a stale page over ink the other device added meanwhile
+  (untested). Trap met while testing: at the very top of a document hiding and showing the bars still moves the page by
+  their height (known since `holdY`), so a test that taps a mark after toggling the bars must read its place again.
+  Also: never start a second `xcodebuild test` on a simulator while another is running there, this session's own
+  included; the two runs broke each other.
