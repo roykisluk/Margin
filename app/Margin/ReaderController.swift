@@ -18,6 +18,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
   var saveSoon: DispatchWorkItem?
   let pencilPan = BoxPan()
   let fingerPan = BoxPan()
+  let highlightPan = BoxPan()   // the Highlight tool: the Pencil, or the Mac's mouse, drags over text
   let boxView = UIView()
   let marks = PageMarks()
   lazy var sidebar = Sidebar(marks: marks)
@@ -46,6 +47,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
 
   func toolChanged() {
     pencilPan.isEnabled = tool == .ask
+    highlightPan.isEnabled = tool == .highlight
     boxMode = tool == .ask && Self.mac
   }
 
@@ -124,6 +126,12 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     }
     fingerPan.isEnabled = false
     fingerPan.wins = true
+    highlightPan.allowedTouchTypes = [UITouch.TouchType.pencil, .indirectPointer].map { $0.rawValue as NSNumber }
+    highlightPan.maximumNumberOfTouches = 1
+    highlightPan.wins = Self.mac   // the mouse would select text instead; a Pencil held still still selects
+    highlightPan.isEnabled = false
+    highlightPan.addTarget(self, action: #selector(dragHighlight))
+    pdfView.addGestureRecognizer(highlightPan)
     boxView.layer.borderColor = UIColor.systemBlue.cgColor
     boxView.layer.borderWidth = 2
     boxView.backgroundColor = .systemBlue.withAlphaComponent(0.08)
@@ -541,6 +549,22 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate {
     }
     marks.highlights = annotations.load(pdf).highlights
     pdfView.clearSelection()
+  }
+
+  /// The text between where the drag began and where it is now is selected as it moves, and highlighted when it ends.
+  /// Under 8 points is a slip.
+  @objc func dragHighlight(_ g: BoxPan) {
+    let p = g.location(in: pdfView), s = g.start
+    guard let doc = pdfView.document, let a = pdfView.page(for: s, nearest: true), let b = pdfView.page(for: p, nearest: true)
+    else { return }
+    let sel = doc.selection(from: a, at: pdfView.convert(s, to: a), to: b, at: pdfView.convert(p, to: b))
+    switch g.state {
+    case .began, .changed: pdfView.setCurrentSelection(sel, animate: false)
+    case .ended:
+      if hypot(p.x - s.x, p.y - s.y) >= 8, let sel, !(sel.string ?? "").isEmpty { highlight(sel, color: color) }
+      else { pdfView.clearSelection() }
+    default: pdfView.clearSelection()
+    }
   }
 
   /// A tapped highlight: another colour, or Delete.

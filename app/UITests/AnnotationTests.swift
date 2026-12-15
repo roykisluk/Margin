@@ -124,6 +124,20 @@ final class HighlightTests: XCTestCase {
     XCTAssertGreaterThan(turned[0].frame.height, turned[0].frame.width * 3)   // the line runs down the turned page
   }
 
+  /// With the Highlight tool a finger still scrolls, and highlights nothing (only the Pencil and the Mac's mouse do).
+  func testFingerDragWithHighlightToolScrolls() {
+    launch([])
+    app.buttons["Tools"].tap()
+    app.buttons["Highlight"].firstMatch.tap()
+    sleep(1)
+    let place = app.staticTexts["place"].label
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7))
+      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)))
+    sleep(2)
+    XCTAssertNotEqual(app.staticTexts["place"].label, place)
+    XCTAssertEqual(shades().count, 0)
+  }
+
   /// Zoomed in twice, a highlight is twice as wide.
   func testHighlightFollowsZoom() {
     launch(["-spanning"])
