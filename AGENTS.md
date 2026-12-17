@@ -411,3 +411,8 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   moves with scrolling and zoom. Only the band takes touches, and the PDF view's own recognizers wait for its drag.
   `-demo` turns it off. Test: `LineGuideTests` (drag moves it and not the page; a scroll carries it; Off hides it).
   Not yet seen on the iPad: Pencil hover, and how the two looks read on a real paper.
+- 2026-12-17. Symptom: the annotation work never reached the iPad: the daily 11:00 run found it unreachable two days in
+  a row, and nothing tried again. Fix (asked for by the person: "auto try next time"): launchd runs `reinstall.sh` every
+  15 minutes; it fetches main and exits at once when the iPad already has it (`~/.local/state/margin/installed`) and
+  the profile has 6 days or more, so a new push reaches the iPad the first time the Mac can see it. A failure is logged,
+  and notified (2 days or less left), once a day per message (`failed`); the other tries are quiet.
