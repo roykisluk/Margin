@@ -72,6 +72,6 @@ final class ToolPalette: UIViewController, UIPopoverPresentationControllerDelega
       button(name, nil, on: r.guide.follow == f) { [weak self] in r.guide.follow = f; self?.build() }
     }))
     view.layoutIfNeeded()
-    preferredContentSize = CGSize(width: 420, height: stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height + 28)
+    preferredContentSize = CGSize(width: 480, height: stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height + 28)
   }
 }

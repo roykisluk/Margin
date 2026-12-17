@@ -58,6 +58,20 @@ final class ToolSwitchTests: XCTestCase {
     XCTAssertEqual(strokes(), 0)
   }
 
+  /// The laser shows and leaves nothing behind; the Pen works after it.
+  func testLaser() {
+    pick("Laser")
+    XCTAssertEqual(tool(), "laser")
+    drag(0.15, 0.16, 0.45, 0.4)
+    XCTAssertGreaterThan(Int(app.staticTexts["laser"].label) ?? 0, 2)
+    XCTAssertEqual(count("highlights"), 0)
+    XCTAssertEqual(strokes(), 0)
+    XCTAssertFalse(app.staticTexts["question"].exists)
+    pick("Pen")
+    drag(0.2, 0.55, 0.5, 0.55)
+    XCTAssertEqual(strokes(), 1, "Pen after Laser")
+  }
+
   func testDoubleTapAndSqueeze() {
     app.buttons["eraserTap"].tap()
     XCTAssertEqual(tool(), "eraser")

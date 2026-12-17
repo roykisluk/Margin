@@ -429,3 +429,8 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   emulation; real Pencil touches can still differ (PDFKit's text selection takes a Pencil differently from a finger).
   A box with Ask opens the chat; the question (and its mark) is saved only when it is asked, so test the `question`
   probe, not `marks`.
+- 2026-12-17. Laser pointer (asked for by the person): `Tool.laser`, in the Tools menu and the palette. The Pencil (Mac:
+  the mouse) shows a red glowing dot with a trail that fades in 0.5 s (`Laser`, a view over the reader that takes no
+  touches); nothing is saved. Its pan `wins` on the iPad too, so a Pencil held still points instead of selecting text.
+  Test: `ToolSwitchTests.testLaser` (Debug probe `laser`: how many times it moved). The palette is 480 points wide, so
+  "Highlight" is not hyphenated with five tools in a row.

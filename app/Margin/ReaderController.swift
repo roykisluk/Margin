@@ -23,6 +23,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// Pen and Eraser: alongside the page's canvas. The Eraser's drag also removes the highlights it passes over; on the Mac
   /// it keeps PDFKit's text selection from taking the mouse (the canvas, a scroll view, is not made to wait).
   let inkPan = BoxPan()
+  let laserPan = BoxPan()
+  lazy var laser = Laser()
   let boxView = UIView()
   lazy var guide = LineGuide(pdfView)
   let marks = PageMarks()
@@ -61,6 +63,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     pencilPan.isEnabled = tool == .ask
     highlightPan.isEnabled = tool == .highlight
     inkPan.isEnabled = tool == .pen || tool == .eraser
+    laserPan.isEnabled = tool == .laser
     boxMode = tool == .ask && Self.mac   // also sets the scroll pan's touches for the tool
     switch tool {
     case .pen: marks.pen = PKInkingTool(.pen, color: Self.uiColor(color, ink: true), width: inkWide ? 6 : 2.5)
@@ -70,7 +73,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }
 
   static let toolNames: [Tool: (String, String)] = [.ask: ("Ask Box", "square.dashed"), .highlight: ("Highlight", "highlighter"),
-                                                    .pen: ("Pen", "pencil.tip"), .eraser: ("Eraser", "eraser")]
+                                                    .pen: ("Pen", "pencil.tip"), .eraser: ("Eraser", "eraser"),
+                                                    .laser: ("Laser", "light.max")]
 
   func toolsMenu() -> [UIMenuElement] {
     let names = Self.toolNames
@@ -209,6 +213,13 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     inkPan.delegate = self   // with the canvas's own drawing, not instead of it
     inkPan.addTarget(self, action: #selector(eraseHighlights))
     pdfView.addGestureRecognizer(inkPan)
+    laserPan.allowedTouchTypes = highlightPan.allowedTouchTypes
+    laserPan.maximumNumberOfTouches = 1
+    laserPan.wins = true   // the laser only points: it never selects text, even with the Pencil held still
+    laserPan.isEnabled = false
+    laserPan.addTarget(self, action: #selector(pointLaser))
+    pdfView.addGestureRecognizer(laserPan)
+    view.addSubview(laser)
     boxView.layer.borderColor = UIColor.systemBlue.cgColor
     boxView.layer.borderWidth = 2
     boxView.backgroundColor = .systemBlue.withAlphaComponent(0.08)
@@ -558,6 +569,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     _ = branchProbe
     _ = toolProbe
     _ = pencilProbes
+    _ = laserProbe
     _ = highlightsProbe
     _ = inkProbe
     placeLabel.text = place().map { String(format: "%d %.0f %.2f", $0.page, $0.y, $0.scale) }
@@ -652,6 +664,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       else { pdfView.clearSelection() }
     default: pdfView.clearSelection()
     }
+  }
+
+  @objc func pointLaser(_ g: BoxPan) {
+    if g.state == .began { laser.move(to: pdfView.convert(g.start, to: view)) }
+    if g.state == .began || g.state == .changed { laser.move(to: g.location(in: view)) } else { laser.lift() }
   }
 
   @objc func eraseHighlights(_ g: BoxPan) {
@@ -1128,6 +1145,17 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       let asked = (self?.chat?.turns ?? []).filter { $0.role == "user" }.compactMap(\.parent)
       return String(Dictionary(grouping: asked) { $0 }.values.map(\.count).max() ?? 0)
     }
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests: how many times the laser has moved.
+  lazy var laserProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 240, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "laser"
+    l.accessibilityIdentifier = "laser"
+    l.read = { [weak self] in "\(self?.laser.moves ?? 0)" }
     view.addSubview(l)
     return l
   }()
