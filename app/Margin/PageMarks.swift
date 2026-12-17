@@ -92,7 +92,7 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
         ink.backgroundColor = .clear
         ink.isOpaque = false
         ink.overrideUserInterfaceStyle = .light   // the page is white in dark mode too: ink keeps its colour
-        ink.drawingPolicy = ReaderController.mac ? .anyInput : .pencilOnly
+        ink.drawingPolicy = ReaderController.mac || ReaderController.fingerPencil ? .anyInput : .pencilOnly
         ink.delegate = self
         canvas.addSubview(ink)
         loadInk()

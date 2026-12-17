@@ -416,3 +416,16 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   15 minutes; it fetches main and exits at once when the iPad already has it (`~/.local/state/margin/installed`) and
   the profile has 6 days or more, so a new push reaches the iPad the first time the Mac can see it. A failure is logged,
   and notified (2 days or less left), once a day per message (`failed`); the other tries are quiet.
+- 2026-12-17. Pencil double tap and squeeze. Symptom (person): the squeeze showed a bare list of four tool names, and a
+  picked tool seemed not to work. Root cause found: both gestures ignored Settings > Apple Pencil; with the default
+  ("Switch between current tool and eraser") a double tap went to the tool before instead, so the Pencil then did
+  something other than what the person expected. Fix: `pencil(_:at:)` follows `preferredTapAction` /
+  `preferredSqueezeAction` (eraser and back, the tool before, or the palette; ignore and system shortcut do nothing), and
+  the palette is `ToolPalette`, a popover where the Pencil hovers: the four tools (current one filled; a pick closes it),
+  the colours, Wide, the line guide. A second squeeze closes it. Emulation for the UI tests (Debug): `-fingerPencil`
+  makes a finger act as the Pencil (two fingers scroll); the buttons `squeeze`, `eraserTap`, `previousTap` do what each
+  gesture would do with that setting. `ToolSwitchTests` drives every tool after a switch from another (Highlight after
+  Ask and after Eraser, Pen after Highlight, Eraser after Pen, Ask after Pen) and found no tool that failed in
+  emulation; real Pencil touches can still differ (PDFKit's text selection takes a Pencil differently from a finger).
+  A box with Ask opens the chat; the question (and its mark) is saved only when it is asked, so test the `question`
+  probe, not `marks`.

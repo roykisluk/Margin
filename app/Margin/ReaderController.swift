@@ -28,6 +28,13 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   let marks = PageMarks()
   lazy var sidebar = Sidebar(marks: marks)
   static let mac = ProcessInfo.processInfo.isMacCatalystApp
+  /// Debug `-fingerPencil`: a finger works as the Pencil (two fingers scroll), so UI tests can drive the tools.
+  #if DEBUG
+  static let fingerPencil = CommandLine.arguments.contains("-fingerPencil")
+  #else
+  static let fingerPencil = false
+  #endif
+  static let pencilTypes: [UITouch.TouchType] = fingerPencil ? [.pencil, .direct] : [.pencil]
   lazy var boxItem = UIBarButtonItem(title: "Box", image: UIImage(systemName: "square.dashed"), primaryAction: UIAction { [weak self] _ in
     guard let self else { return }
     if tool == .ask { boxMode.toggle() } else { tool = .ask; boxMode = true }
@@ -91,29 +98,37 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
             UIMenu(options: .displayInline, children: [wide, line])]
   }
 
-  /// The Pencil's double tap goes back to the tool before (Apple's convention); a squeeze (Pencil Pro) offers the tools
-  /// where the Pencil hovers. Neither does anything when the person turned the gesture off in Settings.
+  /// The Pencil's double tap and squeeze do what the person chose for them in Settings > Apple Pencil: switch to the
+  /// Eraser and back, go back to the tool before, or show the palette (where the Pencil hovers, else under Tools).
   func pencilInteraction(_ i: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-    guard UIPencilInteraction.preferredTapAction != .ignore else { return }
-    history.back()
-    toolChanged()
+    pencil(UIPencilInteraction.preferredTapAction, at: tap.hoverPose?.location)
   }
 
   func pencilInteraction(_ i: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-    guard UIPencilInteraction.preferredSqueezeAction != .ignore, squeeze.phase == .ended, presentedViewController == nil
-    else { return }
-    let a = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-    for t in Tool.allCases {
-      a.addAction(UIAlertAction(title: Self.toolNames[t]!.0, style: .default) { [weak self] _ in self?.tool = t })
+    guard squeeze.phase == .ended else { return }
+    pencil(UIPencilInteraction.preferredSqueezeAction, at: squeeze.hoverPose?.location)
+  }
+
+  func pencil(_ action: UIPencilPreferredAction, at p: CGPoint?) {
+    if let open = presentedViewController as? ToolPalette { return open.dismiss(animated: true) }   // a second squeeze closes it
+    switch action {
+    case .ignore, .runSystemShortcut: return   // the system runs the shortcut itself
+    case .switchEraser: if tool == .eraser { history.back(); toolChanged() } else { tool = .eraser }
+    case .switchPrevious: history.back(); toolChanged()
+    default: showPalette(at: p)   // the contextual palette, the colours, the ink's attributes: all in the palette
     }
-    a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-    if let p = squeeze.hoverPose?.location {
-      a.popoverPresentationController?.sourceView = view
-      a.popoverPresentationController?.sourceRect = CGRect(origin: p, size: .zero)
+  }
+
+  func showPalette(at p: CGPoint?) {
+    guard presentedViewController == nil else { return }
+    let palette = ToolPalette(self)
+    if let p {
+      palette.popoverPresentationController?.sourceView = view
+      palette.popoverPresentationController?.sourceRect = CGRect(origin: p, size: .zero)
     } else {
-      a.popoverPresentationController?.sourceItem = toolsItem
+      palette.popoverPresentationController?.sourceItem = toolsItem
     }
-    present(a, animated: true)
+    present(palette, animated: true)
   }
 
   /// A highlighter's colour; `ink`: the pen's, darker, so writing reads on white.
@@ -134,7 +149,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       assert(scrollPan != nil, "PDFKit's scroll view moved: two fingers would not scroll in Box mode")
       fingerPan.isEnabled = boxMode
       // on the Mac a mouse drag annotates in the other tools, so there too it must not also scroll
-      scrollPan?.minimumNumberOfTouches = boxMode || (Self.mac && tool != .ask) ? 2 : 1
+      scrollPan?.minimumNumberOfTouches = boxMode || (Self.mac && tool != .ask) || Self.fingerPencil ? 2 : 1
       boxItem.isSelected = boxMode
     }
   }
@@ -174,7 +189,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     panel.onMessage = { [weak self] in self?.handle($0) }
     setUpColumn()
 
-    for (g, types) in [(pencilPan, [UITouch.TouchType.pencil]), (fingerPan, [.direct, .indirectPointer])] {
+    for (g, types) in [(pencilPan, Self.pencilTypes), (fingerPan, [.direct, .indirectPointer])] {
       g.allowedTouchTypes = types.map { $0.rawValue as NSNumber }
       g.maximumNumberOfTouches = 1
       g.addTarget(self, action: #selector(drawBox))
@@ -182,7 +197,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
     fingerPan.isEnabled = false
     fingerPan.wins = true
-    highlightPan.allowedTouchTypes = [UITouch.TouchType.pencil, .indirectPointer].map { $0.rawValue as NSNumber }
+    highlightPan.allowedTouchTypes = (Self.pencilTypes + [.indirectPointer]).map { $0.rawValue as NSNumber }
     highlightPan.maximumNumberOfTouches = 1
     highlightPan.wins = Self.mac   // the mouse would select text instead; a Pencil held still still selects
     highlightPan.isEnabled = false
@@ -542,6 +557,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     _ = answerProbe
     _ = branchProbe
     _ = toolProbe
+    _ = pencilProbes
     _ = highlightsProbe
     _ = inkProbe
     placeLabel.text = place().map { String(format: "%d %.0f %.2f", $0.page, $0.y, $0.scale) }
@@ -1126,6 +1142,21 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     view.addSubview(l)
     return l
   }()
+
+  /// For the UI tests, which cannot squeeze or double-tap a Pencil: nearly invisible buttons that do what each would do
+  /// with that action chosen in Settings, at the middle of the view.
+  lazy var pencilProbes: [UIButton] = [("squeeze", UIPencilPreferredAction.showContextualPalette),
+                                       ("eraserTap", .switchEraser), ("previousTap", .switchPrevious)].enumerated().map { i, e in
+    let b = UIButton(type: .system, primaryAction: UIAction(title: e.0) { [weak self] _ in
+      guard let self else { return }
+      pencil(e.1, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
+    })
+    b.frame = CGRect(x: 0, y: 160 + 24 * i, width: 120, height: 20)
+    b.alpha = 0.02
+    b.accessibilityIdentifier = e.0
+    view.addSubview(b)
+    return b
+  }
 
   /// For the UI tests: each highlighted line on screen, as "x y w h colour page" in the view's points.
   lazy var highlightsProbe: Probe = {
