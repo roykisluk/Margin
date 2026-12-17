@@ -402,3 +402,12 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   their height (known since `holdY`), so a test that taps a mark after toggling the bars must read its place again.
   Also: never start a second `xcodebuild test` on a simulator while another is running there, this session's own
   included; the two runs broke each other.
+- 2026-12-17. Line guide (asked for by the person: "track the line I read, like a finger on a page"). `LineGuide`, a
+  view over the PDF set from Tools > Line Guide: a look (Off, Ruler: a band on the line with a rule under it, Dim Around
+  Line: the rest of the page dimmed) and a way to move (Drag It: drag the band; Follow the Pencil / the Mouse: it
+  follows the hover, and stays put when the Pencil lifts). Both are the person's choice, kept in UserDefaults
+  (`lineGuide`, `lineGuideFollow`). It snaps to the text line under the point (`PDFPage.selectionForLine(at:)`; a
+  12-point band where there is no text or the "line" is over 40 points tall), keeps its line in page points, so it
+  moves with scrolling and zoom. Only the band takes touches, and the PDF view's own recognizers wait for its drag.
+  `-demo` turns it off. Test: `LineGuideTests` (drag moves it and not the page; a scroll carries it; Off hides it).
+  Not yet seen on the iPad: Pencil hover, and how the two looks read on a real paper.

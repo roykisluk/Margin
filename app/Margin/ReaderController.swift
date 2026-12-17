@@ -24,6 +24,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// it keeps PDFKit's text selection from taking the mouse (the canvas, a scroll view, is not made to wait).
   let inkPan = BoxPan()
   let boxView = UIView()
+  lazy var guide = LineGuide(pdfView)
   let marks = PageMarks()
   lazy var sidebar = Sidebar(marks: marks)
   static let mac = ProcessInfo.processInfo.isMacCatalystApp
@@ -76,8 +77,18 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     let wide = UIAction(title: "Wide Pen", image: UIImage(systemName: "lineweight"), state: inkWide ? .on : .off) { [weak self] _ in
       self?.inkWide.toggle()
     }
+    let looks: [(LineGuide.Look, String)] = [(.off, "Off"), (.ruler, "Ruler"), (.window, "Dim Around Line")]
+    let follows: [(LineGuide.Follow, String)] = [(.drag, "Drag It"), (.hover, Self.mac ? "Follow the Mouse" : "Follow the Pencil")]
+    let line = UIMenu(title: "Line Guide", image: UIImage(systemName: "text.line.first.and.arrowtriangle.forward"), children: [
+      UIMenu(options: .displayInline, children: looks.map { l, name in
+        UIAction(title: name, state: guide.look == l ? .on : .off) { [weak self] _ in self?.guide.look = l }
+      }),
+      UIMenu(options: .displayInline, children: follows.map { f, name in
+        UIAction(title: name, state: guide.follow == f ? .on : .off) { [weak self] _ in self?.guide.follow = f }
+      }),
+    ])
     return [UIMenu(options: .displayInline, children: tools), UIMenu(options: .displayInline, children: colors),
-            UIMenu(options: .displayInline, children: [wide])]
+            UIMenu(options: .displayInline, children: [wide, line])]
   }
 
   /// The Pencil's double tap goes back to the tool before (Apple's convention); a squeeze (Pencil Pro) offers the tools
@@ -143,6 +154,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     NotificationCenter.default.addObserver(forName: .PDFViewScaleChanged, object: pdfView, queue: .main) { [weak self] _ in
       guard let self else { return }
       marks.scale = pdfView.scaleFactor
+      guide.update()
     }
     marks.onOpen = { [weak self] id, _ in
       guard let self, let pdf = current?.id, let q = store.load(pdf).first(where: { $0.id == id }) else { return }
@@ -188,6 +200,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     boxView.isUserInteractionEnabled = false
     boxView.isHidden = true
     pdfView.addSubview(boxView)
+    pdfView.addSubview(guide)
 
     thumbs.layoutMode = .horizontal
     thumbs.thumbnailSize = CGSize(width: 44, height: 58)
@@ -482,6 +495,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     scrollPan?.addTarget(self, action: #selector(lockAxis))
     scrolling = (pdfView.subviews.first { $0 is UIScrollView } as? UIScrollView)?.observe(\.contentOffset) { [weak self] sv, _ in
       self?.keepAxes(sv)
+      self?.guide.update()
       DispatchQueue.main.async { self?.placeChanged() }
     }
   }
