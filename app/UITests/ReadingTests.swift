@@ -39,8 +39,8 @@ final class ReadingTests: XCTestCase {
     XCTAssertFalse(before.hasPrefix("0 "), before)
     shot("before")
     app.terminate()
-    launch([])
-    app.staticTexts["Demo"].tap()   // the app starts on the library
+    launch([])   // the app starts on the PDF opened last, at its place
+    XCTAssertTrue(app.navigationBars["Demo"].waitForExistence(timeout: 5))
     XCTAssertEqual(place(), before)
     shot("after relaunch")
   }
@@ -63,8 +63,7 @@ final class ReadingTests: XCTestCase {
     shot("zoomed")
     XCTAssertFalse(before.hasSuffix(" 0.00"), before)
     app.terminate()
-    launch([])
-    app.staticTexts["Demo"].tap()
+    launch([])   // straight back into the PDF opened last
     XCTAssertEqual(place(), before)
   }
 
@@ -117,7 +116,7 @@ final class ReadingTests: XCTestCase {
     launch(["-demo"])
     _ = place()
     app.terminate()
-    launch(["-gone"])
+    launch(["-gone", "-library"])
     app.staticTexts["Demo"].tap()
     XCTAssertTrue(app.alerts["Demo was moved or deleted"].waitForExistence(timeout: 5))
     shot("gone")

@@ -26,7 +26,7 @@ final class LibraryTests: XCTestCase {
     XCTAssertFalse(app.staticTexts["Growth notes"].exists)   // it went into the folder
 
     app.terminate()
-    app.launchArguments = []
+    app.launchArguments = ["-library"]
     app.launch()
     app.staticTexts["Macro"].tap()
     XCTAssertTrue(app.staticTexts["Growth notes"].waitForExistence(timeout: 3))
@@ -48,7 +48,7 @@ final class LibraryTests: XCTestCase {
     XCTAssertTrue(app.images["Pinned"].waitForExistence(timeout: 3))
 
     app.terminate()
-    app.launchArguments = []
+    app.launchArguments = ["-library"]
     app.launch()
     XCTAssertTrue(app.images["Pinned"].waitForExistence(timeout: 5))
     let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "pinned"; shot.lifetime = .keepAlways; add(shot)

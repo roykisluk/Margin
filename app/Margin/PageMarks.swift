@@ -4,9 +4,10 @@ import PencilKit
 import MarginCore
 
 /// Every question's box on its page, as in the web reader's `.mark`: a 2-point outline with a faint fill and its
-/// number on a tab above the top left corner; darker while its chat is open. Tapping one calls `onOpen`. Touches
-/// anywhere else go through to the page, so selecting and scrolling work under the marks. Highlights lie under the
-/// marks, one shade per line of text; tapping one calls `onHighlightTap`.
+/// number on a tab above the top left corner; darker while its chat is open. Highlights lie under the marks, one shade
+/// per line of text. Neither takes touches itself: the reader's one tap recognizer finds what is under a tap
+/// (`hit(at:in:)`), so a finger, the Pencil and the pointer open a box in every tool, and the Pencil still writes over
+/// a box in Pen.
 final class PageMarks: NSObject, PDFPageOverlayViewProvider {
   var questions: [Question] = [] { didSet { refresh() } }
   var highlights: [Highlight] = [] { didSet { refresh() } }
@@ -16,6 +17,8 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
   /// canvas; a stroke drawn here updates it quietly and reaches `onInk` 1 s after the last change, or at `flush()`.
   var ink: [Int: Data] = [:] { didSet { if !quiet { overlays.allObjects.forEach { $0.loadInk() } } } }
   var onInk: (Int, Data) -> Void = { _, _ in }
+  /// The reader's list of steps, where each canvas registers its strokes (so one Undo covers ink and highlights).
+  weak var undo: UndoManager?
   /// The Pen's or the Eraser's tool; nil: the canvases take no touches (Ask, Highlight).
   var pen: PKTool? { didSet { overlays.allObjects.forEach { $0.setPen() } } }
   private var quiet = false
@@ -54,8 +57,13 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
   }
 
   /// The PDF view's scale: the overlays are in page points, so outline and tab are drawn at 1 / scale to stay 2 and
-  /// 20 points on screen at any zoom.
+  /// 20 points on screen at any zoom, and the ink's canvas is drawn at the scale (`Overlay.layoutSubviews`).
   var scale: CGFloat = 1 { didSet { overlays.allObjects.forEach { $0.setNeedsLayout() } } }
+
+  /// Room to write beside the pages: the reader widens every page (in memory only) by this share of its width on each
+  /// side, as shown. Questions and highlights stay in fractions of the page itself, and ink in its points; only the
+  /// view moves them over by the room on the left. Ink may lie in the room (x below 0 or past the page's width).
+  var room: CGFloat = 0 { didSet { overlays.allObjects.forEach { $0.loadInk(); $0.setNeedsLayout() } } }
 
   var onChange = {}
 
@@ -64,8 +72,38 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
     onChange()
   }
 
-  /// A question's number: its place among its page's questions, oldest first.
-  func number(_ q: Question) -> Int { (questions.filter { $0.page == q.page }.firstIndex { $0.id == q.id } ?? 0) + 1 }
+  /// A question's number: its place among all of the document's questions in reading order (by page, then down the
+  /// page, then across), so the list in the column reads 1, 2, 3… from the top. A question not saved yet gets the
+  /// number it will have.
+  func number(_ q: Question) -> Int {
+    (questions.filter { $0.id != q.id } + [q]).sorted(by: Self.reading).firstIndex { $0.id == q.id }! + 1
+  }
+
+  static func reading(_ a: Question, _ b: Question) -> Bool {
+    (a.page, a.rect.y, a.rect.x, a.createdAt) < (b.page, b.rect.y, b.rect.x, b.createdAt)
+  }
+
+  /// What a tap at `p` (in `view`'s points) is on: the topmost question's box, its number's tab included and with a few
+  /// points of slack, else a highlight's line.
+  func hit(at p: CGPoint, in view: UIView) -> UIView? {
+    let box = shown.last { m in
+      m.convert(m.bounds.union(m.number.frame), to: view).insetBy(dx: -4, dy: -4).contains(p)
+    }
+    return box ?? shownShades.last { $0.convert($0.bounds, to: view).contains(p) }
+  }
+
+  /// A Pencil tap that opened a box in Pen left a dot there: the newest stroke under 8 points, drawn in the last 2 s,
+  /// on the page under `p`, is taken out again.
+  func dropDot(at p: CGPoint, in view: UIView) {
+    for (_, c) in shownInk where c.convert(c.bounds, to: view).contains(p) {
+      var d = c.drawing
+      guard let i = d.strokes.lastIndex(where: {
+        $0.renderBounds.width < 8 && $0.renderBounds.height < 8 && $0.path.creationDate.timeIntervalSinceNow > -2
+      }) else { continue }
+      d.strokes.remove(at: i)
+      c.drawing = d
+    }
+  }
 
   /// The marks on screen now (pages PDFKit has not laid out have none).
   var shown: [Mark] { overlays.allObjects.flatMap { $0.canvas.subviews.compactMap { $0 as? Mark } } }
@@ -82,9 +120,19 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
     let canvas = UIView()
     let ink = PKCanvasView()
     private var loading = false
+    /// The room on the left in the canvas's points, as last put into the drawing shown (saved ink has none).
+    private var shift: CGFloat = 0
+    /// The page as shown is this wide in page points, the room included.
+    var shownWidth: CGFloat {
+      guard let page else { return 0 }
+      let b = page.bounds(for: .cropBox)
+      return page.rotation % 180 == 0 ? b.width : b.height
+    }
+    /// The room on the left, in page points: the widened width holds the page and the room on both sides.
+    var side: CGFloat { let r = marks?.room ?? 0; return shownWidth * r / (1 + 2 * r) }
     var index: Int? { page.flatMap { $0.document?.index(for: $0) } }
+    override var undoManager: UndoManager? { marks?.undo ?? super.undoManager }
 
-    /// A question's number is its place among its page's questions, oldest first.
     func reload() {
       if canvas.superview == nil {
         addSubview(canvas)
@@ -107,9 +155,9 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
           canvas.insertSubview(v, belowSubview: ink)
         }
       }
-      for (n, q) in marks.questions.filter({ $0.page == i }).enumerated() {
-        let m = Mark(q.rect, n + 1, open: q.id == marks.openID)
-        m.isUserInteractionEnabled = marks.pen == nil   // in Pen and Eraser the Pencil writes over a question's box too
+      let numbers = Dictionary(marks.questions.sorted(by: PageMarks.reading).enumerated().map { ($1.id, $0 + 1) }, uniquingKeysWith: { a, _ in a })
+      for q in marks.questions where q.page == i {
+        let m = Mark(q.rect, numbers[q.id] ?? 0, open: q.id == marks.openID)
         m.onTap = { [weak marks, weak page] in if let page { marks?.onOpen(q.id, page) } }
         canvas.addSubview(m)
       }
@@ -118,19 +166,21 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
 
     func loadInk() {
       loading = true
-      ink.drawing = index.flatMap { marks?.ink[$0] }.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
+      shift = side
+      let d = index.flatMap { marks?.ink[$0] }.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
+      ink.drawing = shift == 0 ? d : d.transformed(using: CGAffineTransform(translationX: shift, y: 0))
       loading = false
     }
 
     func setPen() {
       ink.isUserInteractionEnabled = marks?.pen != nil
-      for case let m as Mark in canvas.subviews { m.isUserInteractionEnabled = marks?.pen == nil }
       if let t = marks?.pen { ink.tool = t }
     }
 
     func canvasViewDrawingDidChange(_ c: PKCanvasView) {
       guard !loading, let i = index else { return }
-      marks?.inkChanged(i, c.drawing.strokes.isEmpty ? Data() : c.drawing.dataRepresentation())
+      let d = shift == 0 ? c.drawing : c.drawing.transformed(using: CGAffineTransform(translationX: -shift, y: 0))
+      marks?.inkChanged(i, d.strokes.isEmpty ? Data() : d.dataRepresentation())
     }
 
     override func layoutSubviews() {
@@ -141,10 +191,25 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       canvas.bounds.size = turn % 180 == 0 ? bounds.size : CGSize(width: bounds.height, height: bounds.width)
       canvas.center = CGPoint(x: bounds.midX, y: bounds.midY)
       canvas.transform = CGAffineTransform(rotationAngle: -CGFloat(turn) * .pi / 180)
-      let size = canvas.bounds.size
-      func frame(_ r: MarkRect) -> CGRect { CGRect(x: r.x * size.width, y: r.y * size.height, width: r.w * size.width, height: r.h * size.height) }
+      let size = canvas.bounds.size, side = self.side, w = size.width - 2 * side   // the page itself, without the room
+      func frame(_ r: MarkRect) -> CGRect { CGRect(x: side + r.x * w, y: r.y * size.height, width: r.w * w, height: r.h * size.height) }
       for case let v as Shade in canvas.subviews { v.frame = frame(v.rect) }
-      ink.frame = canvas.bounds
+      // Sharp ink: drawn at page points and then magnified with the page, it was blurred at any scale above 1. So
+      // the canvas is as big as the page is on screen, shrunk back by the same factor, and zoomed in by it, which
+      // keeps its drawing in page points (as PencilKit's own zooming does). Capped at 3: a canvas the size of a
+      // page zoomed further would cost a great deal of memory for little gain.
+      let z = min(3, max(1, marks?.scale ?? 1))
+      ink.transform = .identity
+      ink.bounds = CGRect(origin: .zero, size: CGSize(width: size.width * z, height: size.height * z))
+      ink.center = CGPoint(x: size.width / 2, y: size.height / 2)
+      ink.transform = CGAffineTransform(scaleX: 1 / z, y: 1 / z)
+      if ink.zoomScale != z || ink.minimumZoomScale != z {
+        ink.minimumZoomScale = z   // the same both ways: no pinch on the canvas itself, so the page's pinch still zooms
+        ink.maximumZoomScale = z
+        ink.zoomScale = z
+      }
+      ink.contentSize = ink.bounds.size
+      ink.contentOffset = .zero
       for case let m as Mark in canvas.subviews {
         m.frame = frame(m.rect)
         m.layer.borderWidth = 2 * k
@@ -172,16 +237,14 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       super.init(frame: .zero)
       backgroundColor = ReaderController.uiColor(h.color).withAlphaComponent(0.4)
       layer.compositingFilter = "multiplyBlendMode"
-      addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+      isUserInteractionEnabled = false
     }
-
-    @objc func tapped() { onTap() }
 
     required init?(coder: NSCoder) { fatalError() }
   }
 
-  /// A plain view with a tap, not a UIControl: the scroll view does not take over a touch that begins on a control
-  /// and rests before it moves, so a slow drag starting on a mark would not scroll.
+  /// A plain view that takes no touches (see `hit(at:in:)`), not a UIControl: the scroll view does not take over a touch
+  /// that begins on a control and rests before it moves, so a slow drag starting on a mark would not scroll.
   final class Mark: UIView {
     var onTap = {}
     static let blue = UIColor(red: 42 / 255, green: 82 / 255, blue: 190 / 255, alpha: 1)   // reader.css --mark
@@ -205,10 +268,8 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       number.clipsToBounds = true
       number.bounds.size = CGSize(width: max(20, number.intrinsicContentSize.width + 12), height: 20)
       addSubview(number)
-      addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+      isUserInteractionEnabled = false
     }
-
-    @objc func tapped() { onTap() }
 
     required init?(coder: NSCoder) { fatalError() }
   }

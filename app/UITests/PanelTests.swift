@@ -43,13 +43,13 @@ final class PanelTests: XCTestCase {
     shot("answer with math")
     XCTAssertEqual(app.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS '$'")).count, 0)
 
-    let follow = app.webViews.textViews.firstMatch   // the ask box under the answer in focus
+    let follow = app.webViews.textViews.firstMatch   // the one ask box, at the bottom: a follow-up to the newest answer
     follow.tap()
     follow.typeText("Why?")
     app.webViews.buttons["Ask"].firstMatch.tap()
     waitAnswer { $0.hasPrefix("Answer 2:") }
 
-    app.webViews.buttons.matching(identifier: "Ask from here").element(boundBy: 1).tap()   // answer 1's (the root's is first)
+    app.webViews.buttons["Branch here"].firstMatch.tap()   // under answer 1 (the newest, answer 2, has none)
     let box = app.webViews.textViews.firstMatch
     box.tap()
     box.typeText("And beta?")

@@ -88,6 +88,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     let wide = UIAction(title: "Wide Pen", image: UIImage(systemName: "lineweight"), state: inkWide ? .on : .off) { [weak self] _ in
       self?.inkWide.toggle()
     }
+    let roomy = UIAction(title: "Room to Write Beside Pages", image: UIImage(systemName: "arrow.left.and.right.square"),
+                         state: room ? .on : .off) { [weak self] _ in self?.room.toggle() }
     let looks: [(LineGuide.Look, String)] = [(.off, "Off"), (.ruler, "Ruler"), (.window, "Dim Around Line")]
     let follows: [(LineGuide.Follow, String)] = [(.drag, "Drag It"), (.hover, Self.mac ? "Follow the Mouse" : "Follow the Pencil")]
     let line = UIMenu(title: "Line Guide", image: UIImage(systemName: "text.line.first.and.arrowtriangle.forward"), children: [
@@ -99,7 +101,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       }),
     ])
     return [UIMenu(options: .displayInline, children: tools), UIMenu(options: .displayInline, children: colors),
-            UIMenu(options: .displayInline, children: [wide, line])]
+            UIMenu(options: .displayInline, children: [wide, roomy, line])]
   }
 
   /// The Pencil's double tap and squeeze do what the person chose for them in Settings > Apple Pencil: switch to the
@@ -170,6 +172,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     pdfView.displayMode = .singlePageContinuous
     pdfView.isFindInteractionEnabled = true
     pdfView.pageOverlayViewProvider = marks
+    marks.undo = undo
     NotificationCenter.default.addObserver(forName: .PDFViewScaleChanged, object: pdfView, queue: .main) { [weak self] _ in
       guard let self else { return }
       marks.scale = pdfView.scaleFactor
@@ -203,7 +206,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     fingerPan.wins = true
     highlightPan.allowedTouchTypes = (Self.pencilTypes + [.indirectPointer]).map { $0.rawValue as NSNumber }
     highlightPan.maximumNumberOfTouches = 1
-    highlightPan.wins = Self.mac   // the mouse would select text instead; a Pencil held still still selects
+    highlightPan.wins = true   // else PDFKit's own text selection (handles, loupe, menu) took over the drag as well
     highlightPan.isEnabled = false
     highlightPan.addTarget(self, action: #selector(dragHighlight))
     pdfView.addGestureRecognizer(highlightPan)
@@ -249,7 +252,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     // open, a tap or a click on the page closes it instead.
     barsTap.allowedTouchTypes = [UITouch.TouchType.direct.rawValue as NSNumber]
     click.allowedTouchTypes = [UITouch.TouchType.indirectPointer.rawValue as NSNumber]
-    for g in [barsTap, click] { g.delegate = self; pdfView.addGestureRecognizer(g) }
+    pageTap.allowedTouchTypes = [UITouch.TouchType.direct, .pencil, .indirectPointer].map { $0.rawValue as NSNumber }
+    for g in [barsTap, click, pageTap] { g.delegate = self; pdfView.addGestureRecognizer(g) }
+    barsTap.require(toFail: pageTap)   // a tap on a box opens it and leaves the bars and the column alone
+    click.require(toFail: pageTap)
     if Self.mac { boxMode = true } else {
       let pencil = UIPencilInteraction()
       pencil.delegate = self
@@ -263,6 +269,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       }),
       boxItem,
       toolsItem,
+      undoItem,
       UIBarButtonItem(title: "Find", image: UIImage(systemName: "magnifyingglass"), primaryAction: UIAction { [weak self] _ in
         self?.pdfView.findInteraction.presentFindNavigator(showingReplace: false)
       }),
@@ -293,16 +300,18 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   // MARK: bars
 
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-    g !== edgePan && g !== columnPan
+    g !== edgePan && g !== columnPan && g !== gripPan
   }
 
   /// A tap that stops a gliding scroll only stops it: it neither toggles the bars nor closes the column.
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-    !(touch.view is PageMarks.Mark || touch.view is PageMarks.Shade) && !(g is UITapGestureRecognizer && (scrollPan?.view as? UIScrollView)?.isDecelerating == true)
+    if g === columnPan, touch.view?.isDescendant(of: grip) == true { return false }   // the grip moves the edge instead
+    return !(touch.view is PageMarks.Mark || touch.view is PageMarks.Shade) && !(g is UITapGestureRecognizer && (scrollPan?.view as? UIScrollView)?.isDecelerating == true)
   }
 
   func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-    if g === edgePan { return true }
+    if g === edgePan || g === gripPan { return true }
+    if g === pageTap { return marks.hit(at: g.location(in: pdfView), in: pdfView) != nil }
     if g === columnPan {   // only a drag to the right; up and down scroll the list or the chat
       let v = columnPan.velocity(in: view)
       return v.x > abs(v.y)
@@ -313,6 +322,26 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// The page's and the column's own scrolling wait until a drag is known not to move the column.
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
     (g === edgePan || g === columnPan) && other is UIPanGestureRecognizer && other !== edgePan && other !== columnPan
+      && other !== gripPan
+  }
+
+  /// A tap on a question's box opens it, in every tool and with a finger, the Pencil or the pointer. A tap on a
+  /// highlight offers its colours and Delete; with the Eraser it deletes it at once.
+  lazy var pageTap = UITapGestureRecognizer(target: self, action: #selector(tapPage))
+
+  @objc func tapPage(_ g: UITapGestureRecognizer) {
+    let p = g.location(in: pdfView), hit = marks.hit(at: p, in: pdfView)
+    if let m = hit as? PageMarks.Mark {
+      m.onTap()
+    } else if let v = hit as? PageMarks.Shade {
+      if tool == .eraser { changeHighlights(remove: [v.highlight], name: "Erase Highlight") } else { v.onTap() }
+    } else { return }
+    if tool == .pen {   // the Pencil's tap also drew a dot, which the canvas adds as the touch ends
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+        guard let self else { return }
+        marks.dropDot(at: p, in: pdfView)
+      }
+    }
   }
 
   @objc func toggleBars() {
@@ -505,6 +534,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     showPages(false)   // a strip left open from the last PDF would move this one as it opens
     current = nil
     note.isHidden = true
+    undo.removeAllActions()   // its steps belong to the last PDF's pages
+    undoChanged()
+    boxes = [:]
+    setRoom(doc, room)
     pdfView.document = doc
     marks.scale = pdfView.scaleFactor
     self.title = title
@@ -553,6 +586,52 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       let y = min(max(y, top), max(top, sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height))
       if sv.contentOffset.y != y { sv.contentOffset.y = y }
     }
+  }
+
+  // MARK: room beside the pages
+
+  /// Room to write beside the pages (Tools menu, kept for next time): each page is shown wider by `roomShare` of its
+  /// width on both sides, white like the page, so the Pencil can write in the margin of a PDF that has none. Only the
+  /// PDF in memory changes (its pages' crop and media boxes); the file is never written. Off by default: it makes the
+  /// page smaller at fit width.
+  static let roomShare: CGFloat = 0.3
+  var room: Bool {
+    get { UserDefaults.standard.bool(forKey: "writingRoom") }
+    set {
+      UserDefaults.standard.set(newValue, forKey: "writingRoom")
+      guard let doc = pdfView.document else { return }
+      marks.flush()   // ink still waiting is in the old room's points
+      keepingPlace {
+        setRoom(doc, newValue)
+        pdfView.layoutDocumentView()
+      }
+      undo.removeAllActions()   // the canvases' steps are in the old room's points
+      undoChanged()
+    }
+  }
+  /// Each page's own crop and media boxes, from before any room was added.
+  var boxes: [Int: (crop: CGRect, media: CGRect)] = [:]
+
+  func setRoom(_ doc: PDFDocument, _ on: Bool) {
+    for i in 0..<doc.pageCount {
+      guard let p = doc.page(at: i) else { continue }
+      let o = boxes[i] ?? (crop: p.bounds(for: .cropBox), media: p.bounds(for: .mediaBox))
+      boxes[i] = o
+      var crop = o.crop
+      if on {   // across the page as shown: a turned page grows along its own height
+        let k = Self.roomShare
+        crop = p.rotation % 180 == 0 ? crop.insetBy(dx: -crop.width * k, dy: 0) : crop.insetBy(dx: 0, dy: -crop.height * k)
+      }
+      p.setBounds(o.media.union(crop), for: .mediaBox)
+      p.setBounds(crop, for: .cropBox)
+    }
+    marks.room = on ? Self.roomShare : 0
+  }
+
+  /// The page itself (without the room) in the PDF view's points: questions and highlights are fractions of it.
+  func shownFrame(_ page: PDFPage) -> CGRect {
+    let crop = pdfView.document.flatMap { boxes[$0.index(for: page)]?.crop } ?? page.bounds(for: .cropBox)
+    return pdfView.convert(crop, from: page)
   }
 
   // MARK: place
@@ -635,20 +714,71 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   /// One highlight per page the selection touches, one rect per line, in fractions of the page as shown (as `ask`).
   func highlight(_ sel: PDFSelection, color: String) {
-    guard let doc = pdfView.document, let pdf = current?.id else { return }
+    guard let doc = pdfView.document else { return }
     let lines = sel.selectionsByLine()
+    var made: [Highlight] = []
     for page in sel.pages {
-      let pr = pdfView.convert(page.bounds(for: .cropBox), from: page)
+      let pr = shownFrame(page)
       let rects = lines.filter { $0.pages.contains(page) }.compactMap { line -> MarkRect? in
         let c = pdfView.convert(line.bounds(for: page), from: page).intersection(pr)
         guard !c.isNull, c.width > 0, c.height > 0 else { return nil }
         return MarkRect(x: (c.minX - pr.minX) / pr.width, y: (c.minY - pr.minY) / pr.height, w: c.width / pr.width, h: c.height / pr.height)
       }
-      if !rects.isEmpty { try? annotations.save(Highlight(page: doc.index(for: page), color: color, rects: rects), pdf) }
+      if !rects.isEmpty { made.append(Highlight(page: doc.index(for: page), color: color, rects: rects)) }
     }
-    marks.highlights = annotations.load(pdf).highlights
+    changeHighlights(add: made, name: "Highlight")
     pdfView.clearSelection()
   }
+
+  /// Every change to highlights goes through here, so each can be undone (and redone) as one step, with the ink's
+  /// strokes in the same list (the canvases find the reader's `undoManager` up the responder chain).
+  func changeHighlights(add: [Highlight] = [], remove: [Highlight] = [], name: String) {
+    guard let pdf = current?.id, !(add.isEmpty && remove.isEmpty) else { return }
+    let before = Dictionary(marks.highlights.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    let now = Date()
+    // a later stamp than any copy before, so a highlight brought back wins over its own tombstone everywhere
+    let added = add.map { h -> Highlight in
+      var h = h
+      h.updatedAt = max(now, h.updatedAt.addingTimeInterval(0.002))
+      h.deleted = nil
+      return h
+    }
+    for h in remove { try? annotations.delete(h, pdf) }
+    for h in added { try? annotations.save(h, pdf) }
+    marks.highlights = annotations.load(pdf).highlights
+    // the step back: what was removed or replaced comes back, what is new goes
+    let back = remove + added.compactMap { before[$0.id] }, drop = added.filter { before[$0.id] == nil }
+    undo.registerUndo(withTarget: self) { [pdf] r in
+      guard r.current?.id == pdf else { return }
+      r.changeHighlights(add: back, remove: drop, name: name)
+    }
+    undo.setActionName(name)
+  }
+
+  /// One list of steps for this PDF's annotations: highlights, recolours, deletions and the ink (each page's canvas
+  /// registers its strokes here: `PageMarks.Overlay.undoManager`). The bar's Undo button (Redo on a long press) uses it,
+  /// and so does the system's own Undo wherever it reaches the reader. Emptied when another PDF is shown.
+  let undo = UndoManager()
+  override var undoManager: UndoManager? { undo }
+
+  lazy var undoItem: UIBarButtonItem = {
+    let i = UIBarButtonItem(title: "Undo", image: UIImage(systemName: "arrow.uturn.backward"), primaryAction: UIAction { [weak self] _ in
+      self?.undo.undo()
+    }, menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+      guard let self else { return done([]) }
+      let redo = UIAction(title: undo.canRedo ? "Redo \(undo.redoActionName)" : "Redo", image: UIImage(systemName: "arrow.uturn.forward"),
+                          attributes: undo.canRedo ? [] : .disabled) { [weak self] _ in self?.undo.redo() }
+      done([redo])
+    }]))
+    i.isEnabled = false
+    for n in [Notification.Name.NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange,
+              .NSUndoManagerCheckpoint] {
+      NotificationCenter.default.addObserver(forName: n, object: undo, queue: .main) { [weak self] _ in self?.undoChanged() }
+    }
+    return i
+  }()
+
+  func undoChanged() { undoItem.isEnabled = undo.canUndo || undo.canRedo }
 
   /// The text between where the drag began and where it is now is selected as it moves, and highlighted when it ends.
   /// Under 8 points is a slip.
@@ -671,31 +801,39 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     if g.state == .began || g.state == .changed { laser.move(to: g.location(in: view)) } else { laser.lift() }
   }
 
+  /// The Eraser's drag deletes every highlight it passes over: the whole path from the last point to this one is
+  /// checked (a quick stroke skips over a thin line between two samples), with a few points of slack.
+  var eraseFrom: CGPoint?
   @objc func eraseHighlights(_ g: BoxPan) {
-    guard tool == .eraser, let pdf = current?.id else { return }
+    guard tool == .eraser else { return }
     let p = g.location(in: pdfView)
-    let hit = Set(marks.shownShades.filter { $0.convert($0.bounds, to: pdfView).contains(p) }.map(\.highlight.id))
+    if g.state == .began { eraseFrom = g.start }
+    defer { eraseFrom = g.state == .began || g.state == .changed ? p : nil }
+    let a = eraseFrom ?? p
+    let hit = Set(marks.shownShades.filter { v in
+      let r = v.convert(v.bounds, to: pdfView).insetBy(dx: -3, dy: -3)
+      return (0...8).contains { i in
+        let t = CGFloat(i) / 8
+        return r.contains(CGPoint(x: a.x + (p.x - a.x) * t, y: a.y + (p.y - a.y) * t))
+      }
+    }.map(\.highlight.id))
     guard !hit.isEmpty else { return }
-    for h in marks.highlights where hit.contains(h.id) { try? annotations.delete(h, pdf) }
-    marks.highlights = annotations.load(pdf).highlights
+    changeHighlights(remove: marks.highlights.filter { hit.contains($0.id) }, name: "Erase Highlight")
   }
 
   /// A tapped highlight: another colour, or Delete.
   func editHighlight(_ h: Highlight, from v: UIView) {
-    guard let pdf = current?.id else { return }
+    guard presentedViewController == nil else { return }
     let a = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
     for c in Self.colors where c != h.color {
       a.addAction(UIAlertAction(title: c.capitalized, style: .default) { [self] _ in
         var n = h
         n.color = c
-        n.updatedAt = Date()
-        try? annotations.save(n, pdf)
-        marks.highlights = annotations.load(pdf).highlights
+        changeHighlights(add: [n], name: "Highlight Colour")
       })
     }
     a.addAction(UIAlertAction(title: "Delete", style: .destructive) { [self] _ in
-      try? annotations.delete(h, pdf)
-      marks.highlights = annotations.load(pdf).highlights
+      changeHighlights(remove: [h], name: "Delete Highlight")
     })
     a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
     a.popoverPresentationController?.sourceView = v
@@ -743,7 +881,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// `r` is in the PDF view's points; the question keeps it as fractions of the page as shown.
   func ask(_ page: PDFPage, _ r: CGRect, text: String) {
     guard let doc = pdfView.document else { return }
-    let pr = pdfView.convert(page.bounds(for: .cropBox), from: page)
+    let pr = shownFrame(page)
     let c = r.intersection(pr)
     guard !c.isNull else { return }
     let rect = MarkRect(x: (c.minX - pr.minX) / pr.width, y: (c.minY - pr.minY) / pr.height,
@@ -819,8 +957,21 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// On the right: this PDF's questions, and a question's chat over them. It slides in from the right edge with a
   /// swipe (the left edge stays iOS's way back to the library) and out with a swipe to the right, a tap on the page or
   /// the list button. It sits beside the page, which narrows once the column is in; in compact width it covers the
-  /// page.
+  /// page. Its width is the person's: the grip on its left edge drags it wider or narrower (25% to 75% of the window,
+  /// kept for next time); dragged past 85%, or a double tap on the grip, or the chat's ⤢ button, and it covers the
+  /// whole window ("full"), until dragged or tapped back.
   let column = UIView()
+  let grip = UIView()
+  lazy var gripPan = UIPanGestureRecognizer(target: self, action: #selector(dragGrip))
+  var gripStart: CGFloat = 0
+  var columnShare: CGFloat {
+    get { CGFloat(UserDefaults.standard.object(forKey: "columnShare") as? Double ?? 0.38) }
+    set { UserDefaults.standard.set(Double(min(0.75, max(0.25, newValue))), forKey: "columnShare") }
+  }
+  var columnFull: Bool {
+    get { UserDefaults.standard.bool(forKey: "columnFull") }
+    set { UserDefaults.standard.set(newValue, forKey: "columnFull") }
+  }
   var columnOpen = false
   var dragging = false
   lazy var columnX = column.leadingAnchor.constraint(equalTo: view.trailingAnchor)   // 0 closed, -width open
@@ -856,6 +1007,28 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     for g in [edgePan, columnPan] { g.delegate = self }
     view.addGestureRecognizer(edgePan)
     column.addGestureRecognizer(columnPan)
+
+    // the grip: a 16-point strip along the column's left edge, a short bar in the middle of it to show it is there
+    let bar = UIView()
+    bar.backgroundColor = .tertiaryLabel
+    bar.layer.cornerRadius = 2
+    bar.isUserInteractionEnabled = false
+    grip.accessibilityIdentifier = "grip"
+    grip.accessibilityLabel = "Column width"
+    for v in [grip, bar] { v.translatesAutoresizingMaskIntoConstraints = false }
+    column.addSubview(grip)
+    grip.addSubview(bar)
+    NSLayoutConstraint.activate([
+      grip.leadingAnchor.constraint(equalTo: column.leadingAnchor), grip.widthAnchor.constraint(equalToConstant: 16),
+      grip.topAnchor.constraint(equalTo: column.safeAreaLayoutGuide.topAnchor), grip.bottomAnchor.constraint(equalTo: column.bottomAnchor),
+      bar.centerXAnchor.constraint(equalTo: grip.centerXAnchor), bar.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
+      bar.widthAnchor.constraint(equalToConstant: 4), bar.heightAnchor.constraint(equalToConstant: 40),
+    ])
+    gripPan.delegate = self
+    grip.addGestureRecognizer(gripPan)
+    let full = UITapGestureRecognizer(target: self, action: #selector(toggleFull))
+    full.numberOfTapsRequired = 2
+    grip.addGestureRecognizer(full)
     registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _) in self.keepingPlace { self.fit(self.view.bounds.size) } }
   }
 
@@ -903,19 +1076,48 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
   }
 
-  /// The column's width: 38% of the window, all of it in compact width. Where it sits beside the page, the page
-  /// ends at its left edge.
+  /// The column's width: the person's share of the window, all of it in compact width or when full. Where it sits
+  /// beside the page, the page ends at its left edge.
   func fit(_ size: CGSize) {
-    let compact = sizeColumn(size)
+    let over = sizeColumn(size)
     guard !dragging else { return }
     columnX.constant = columnOpen ? -columnW.constant : 0
-    pdfRight.constant = columnOpen && !compact ? -columnW.constant : 0
+    pdfRight.constant = columnOpen && !over ? -columnW.constant : 0
   }
 
+  /// Sets the column's width; true when it covers the page (compact width, or full).
   @discardableResult func sizeColumn(_ size: CGSize) -> Bool {
     let compact = traitCollection.horizontalSizeClass == .compact
-    columnW.constant = compact ? size.width : (size.width * 0.38).rounded()
-    return compact
+    grip.isHidden = compact
+    let over = compact || columnFull
+    columnW.constant = over ? size.width : (size.width * columnShare).rounded()
+    return over
+  }
+
+  /// The grip follows the finger (or the pointer); the page under the column reflows once, when it lets go.
+  @objc func dragGrip(_ g: UIPanGestureRecognizer) {
+    let size = view.bounds.size
+    switch g.state {
+    case .began:
+      dragging = true
+      gripStart = columnW.constant
+      keepingPlace { pdfRight.constant = 0 }   // the column lies over the page while it moves
+    case .changed:
+      let w = min(size.width, max(size.width * 0.2, gripStart - g.translation(in: view).x))
+      columnW.constant = w
+      columnX.constant = -w
+    default:
+      dragging = false
+      let share = columnW.constant / size.width
+      columnFull = share > 0.85
+      if !columnFull { columnShare = share }
+      keepingPlace { fit(size) }
+    }
+  }
+
+  @objc func toggleFull() {
+    columnFull.toggle()
+    keepingPlace { fit(view.bounds.size) }
   }
 
   override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -971,8 +1173,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   func showChat() {
     guard let q = chat else { return }
     let mine = run?.q.id == q.id ? run : nil
-    let saved = marks.questions.contains { $0.id == q.id }
-    let number = saved ? marks.number(q) : marks.questions.filter { $0.page == q.page }.count + 1
+    let number = marks.number(q)
     panel.call("show", Show(id: q.id, page: q.page, number: number, text: q.text, turns: mine?.q.turns ?? q.turns,
                             running: mine?.user.id, canAsk: run == nil && Self.relay != nil))
     #if DEBUG
@@ -987,6 +1188,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     case "retry": if let id = m["id"] as? String { retry(id) }
     case "stop": run?.task?.cancel()
     case "close": closeChat()
+    case "wide": toggleFull()
     case "delete":
       guard let q = chat, let pdf = current?.id, run?.q.id != q.id else { return }
       try? store.delete(q, pdf)

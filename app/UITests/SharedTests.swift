@@ -13,7 +13,7 @@ final class SharedTests: XCTestCase {
     XCTAssertEqual(marks.label.split(separator: "\n").count, 1)
 
     app.terminate()
-    app.launchArguments = []   // no `-demo`: no shared folder, the app's own copy only
+    app.launchArguments = ["-library"]   // no `-demo`: no shared folder, the app's own copy only
     app.launch()
     app.staticTexts["Demo"].tap()
     XCTAssertTrue(marks.waitForExistence(timeout: 5))
@@ -33,7 +33,7 @@ final class SharedTests: XCTestCase {
     XCTAssertEqual(ink.label, "0 1")
 
     app.terminate()
-    app.launchArguments = []
+    app.launchArguments = ["-library"]
     app.launch()
     app.staticTexts["Demo"].tap()
     XCTAssertTrue(highlights.waitForExistence(timeout: 5))

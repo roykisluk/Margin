@@ -33,7 +33,7 @@ final class Sidebar: UITableView, UITableViewDataSource, UITableViewDelegate {
   }
 
   func reload() {
-    list = marks.questions.sorted { ($0.page, $0.rect.y) < ($1.page, $1.rect.y) }
+    list = marks.questions.sorted(by: PageMarks.reading)
     backgroundView?.isHidden = !list.isEmpty
     reloadData()
     if let i = list.firstIndex(where: { $0.id == marks.openID }) {
@@ -47,7 +47,7 @@ final class Sidebar: UITableView, UITableViewDataSource, UITableViewDelegate {
     let q = list[i.row]
     let cell = t.dequeueReusableCell(withIdentifier: "q", for: i)
     var c = UIListContentConfiguration.subtitleCell()
-    c.image = UIImage(systemName: "\(marks.number(q)).square.fill")
+    c.image = UIImage(systemName: "\(i.row + 1).square.fill")   // the list is in reading order, as the numbers are
     c.imageProperties.tintColor = PageMarks.Mark.blue
     c.text = "Page \(q.page + 1)"
     c.textProperties.font = .preferredFont(forTextStyle: .caption1)

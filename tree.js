@@ -72,11 +72,16 @@
   //   state(node): "running" | "queued" | "";  focus: id or null at start;  onFocus(id);
   //   optional: text(el, s) draws a question or label (default: plain text); noAnswer(node): why a question has
   //   no answer; stop(node): a Stop button under a running answer.
+  //   dock: an Element that holds the one ask box, under the chat as in any chat app, instead of an ask box under
+  //   the answer in focus. It asks from the answer in focus (a follow-up) unless a "Branch here" button under another
+  //   answer (branchLabel(id), id null for the root) or a selected passage picked another; a line above the box says
+  //   which. emptyQuestion(id): what an empty box asks from there (none: an empty box asks nothing).
   const plain = (el, s) => { el.textContent = s; };
   function view(opts) {
     css();
     const el = h("div", "tq");
     let tree = build([]), focus = opts.focus || null, asking = null, quote = null;
+    const dock = opts.dock || null;
     const open = new Set(), cache = new Map(), live = new Map();
     const key = (id) => (id == null ? "@root" : id);   // which ask box is open; the root has no id
     let seeded = false;
@@ -110,7 +115,7 @@
         : (typeof opts.placeholder === "function" ? opts.placeholder(id) : opts.placeholder) || "Ask from here…";
       ta.setAttribute("aria-label", "Ask a question from this answer");
       const go = (mod) => {   // mod: ⌘ or Ctrl was held (Margin asks for a plot then)
-        const q = ta.value.trim(); if (!q) return;
+        const q = ta.value.trim() || (opts.emptyQuestion && opts.emptyQuestion(id)) || ""; if (!q) return;
         const qt = asking === key(id) ? quote : null;
         ta.value = ""; asking = quote = null;
         opts.ask(id, q, qt, !!mod);
@@ -124,6 +129,7 @@
     }
     // The buttons under an answer (or the root), and its ask box when open.
     function acts(id, node, formOpen) {
+      if (dock) return dockActs(id, node);
       const out = [];
       if (opts.canAsk()) {
         const a = h("div", "tq-acts");
@@ -135,6 +141,56 @@
       } else if (node && opts.tools) out.push(h("div", "tq-acts", ...opts.tools(node)));
       return out;
     }
+    // With a dock: under the answer the box asks from, the quick buttons; under any other, a button that makes the
+    // box ask from there instead. Never an ask box here.
+    const target = () => (asking != null ? (asking === "@root" ? null : asking) : cur());
+    function dockActs(id, node) {
+      const a = h("div", "tq-acts");
+      if (opts.canAsk()) {
+        if (target() === id) { if (id != null) for (const [l, q] of opts.quick || []) a.append(btn("tq-btn", l, () => opts.ask(id, q, null))); }
+        else if (id != null || tree.kids(null).length) a.append(btn("tq-btn go", opts.branchLabel ? opts.branchLabel(id) : "Ask from here", () => {
+          asking = key(id); quote = null; redraw(); dockBox.ta.focus({ preventScroll: true });
+        }));
+      }
+      if (node && opts.tools) a.append(...opts.tools(node));
+      return a.childNodes.length ? [a] : [];
+    }
+    // The dock's box is made once, so what is typed survives every redraw; only the line above it is redrawn.
+    let dockBox = null;
+    function drawDock() {
+      if (!dockBox) {
+        const f = h("form", "tq-ask tq-dockform"), ta = h("textarea"), send = btn("tq-btn primary", "Ask"), line = h("div", "tq-target");
+        ta.rows = 1; ta.setAttribute("aria-label", "Ask a question");
+        const go = () => {
+          if (!opts.canAsk()) return;
+          const id = target(), q = ta.value.trim() || (opts.emptyQuestion && opts.emptyQuestion(id)) || "";
+          if (!q) return;
+          const qt = quote;
+          ta.value = ""; asking = quote = null;
+          opts.ask(id, q, qt, false);
+          redraw();
+        };
+        ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); go(); } };
+        send.onclick = (e) => { e.preventDefault(); go(); };
+        f.onsubmit = (e) => { e.preventDefault(); go(); };
+        f.append(line, h("div", "tq-row", ta, send));
+        dock.replaceChildren(f);
+        dockBox = { f, ta, send, line };
+      }
+      const id = target(), { ta, send, line } = dockBox, ok = opts.canAsk();
+      ta.disabled = send.disabled = !ok;
+      ta.placeholder = quote ? "Ask about this passage…" : (typeof opts.placeholder === "function" ? opts.placeholder(id) : opts.placeholder) || "Ask…";
+      line.replaceChildren();
+      const picked = asking != null && target() !== cur();
+      if (quote || picked) {
+        const n = id != null && tree.get(id);
+        line.append(h("span", "tq-tl", quote ? "«" + quote + "»" : n ? "Branch from: " + short(n) : (opts.rootLine || "A new question")),
+          btn("tq-x", "×", () => { asking = quote = null; redraw(); }));
+        line.lastChild.setAttribute("aria-label", "Back to the latest answer");
+      }
+      line.hidden = !line.childNodes.length;
+    }
+
     // A node's own question and answer (or its waiting state).
     function body(n, skipQ, formOpen) {
       const out = [];
@@ -210,6 +266,7 @@
       const side = opts.look() === "side";
       el.replaceChildren(side ? lookSide() : lookNested());
       el.classList.toggle("tq-wide", side);
+      if (dock) drawDock();
     }
     function setFocus(id, quiet) {
       focus = id && tree.get(id) ? id : null;
@@ -239,7 +296,10 @@
       if (!n) return hideSel();
       const r = sel.getRangeAt(0).getBoundingClientRect(), b = selBtn();
       b.hidden = false; b.style.left = Math.max(8, r.left) + "px"; b.style.top = r.bottom + 6 + "px";
-      b.onclick = () => { asking = n.id; quote = text.slice(0, 300); hideSel(); sel.removeAllRanges(); redraw(); };
+      b.onclick = () => {
+        asking = n.id; quote = text.slice(0, 300); hideSel(); sel.removeAllRanges(); redraw();
+        if (dock) dockBox.ta.focus({ preventScroll: true });
+      };
     }
 
     return {

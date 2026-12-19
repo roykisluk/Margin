@@ -35,9 +35,9 @@ final class AnnotationTests: XCTestCase {
     XCTAssertEqual(tool(), "ask")
   }
 
-  /// In Pen the page belongs to the pen: a question's box takes no touches (writing over it must work), so a tap on it
-  /// opens nothing. Back in Ask, it opens again.
-  func testMarksIgnoreTouchesInPen() {
+  /// A tap on a question's box opens it in every tool, Pen included (asked for by the person: a box took no touches in
+  /// Pen and Eraser before, so it could not be opened from the page).
+  func testTapOpensMarkInEveryTool() {
     app.launchArguments = ["-demo", "-mark"]
     app.launch()
     XCTAssertTrue(app.staticTexts["marks"].waitForExistence(timeout: 5))
@@ -49,11 +49,6 @@ final class AnnotationTests: XCTestCase {
       return app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: n[0] + n[2] / 2, dy: n[1] + n[3] / 2))
     }
     pick("Pen")
-    square().tap()
-    sleep(2)
-    XCTAssertFalse(app.staticTexts["marks"].label.contains("open"))
-    if !app.buttons["Tools"].isHittable { square().tap(); sleep(2) }   // the tap hid the bars: show them again
-    pick("Ask Box")
     square().tap()
     sleep(2)
     XCTAssertTrue(app.staticTexts["marks"].label.contains("open"))
@@ -89,7 +84,7 @@ final class HighlightTests: XCTestCase {
   /// Out of the app and back in without `-demo` (which starts afresh): only what was saved shows.
   func relaunch() {
     app.terminate()
-    app.launchArguments = []
+    app.launchArguments = ["-library"]
     app.launch()
     app.staticTexts["Demo"].tap()
     XCTAssertTrue(app.staticTexts["highlights"].waitForExistence(timeout: 5))
@@ -246,7 +241,7 @@ final class InkTests: XCTestCase {
     sleep(2)   // the save waits 1 s after the last change
     XCTAssertNil(ink()[0])
     app.terminate()
-    app.launchArguments = []
+    app.launchArguments = ["-library"]
     app.launch()
     app.staticTexts["Demo"].tap()
     XCTAssertTrue(app.staticTexts["ink"].waitForExistence(timeout: 5))

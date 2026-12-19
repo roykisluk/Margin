@@ -25,7 +25,19 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     reader.recents.mirror = reader.store.shared
     (nav.viewControllers.first as? LibraryController)?.reload()
     reader.mirrorAll()
-    if let c = options.urlContexts.first { read(c.url, inPlace: c.options.openInPlace) }
+    if let c = options.urlContexts.first { read(c.url, inPlace: c.options.openInPlace) } else { reopen() }
+  }
+
+  /// The app starts on the PDF opened last, at its place, with the library one step back (asked for by the person).
+  /// Only over Margin's own library: Carrel's first screen stays its own.
+  func reopen() {
+    #if DEBUG
+    if CommandLine.arguments.contains("-library") { return }   // UI tests that start on the library
+    #endif
+    guard nav.viewControllers.first is LibraryController,
+          let last = reader.recents.list.max(by: { $0.openedAt < $1.openedAt }) else { return }
+    reader.open(last)
+    nav.pushViewController(reader, animated: false)
   }
 
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
@@ -44,7 +56,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   func sceneDidEnterBackground(_ scene: UIScene) { reader.savePlace(); reader.marks.flush(); reader.saveRun(); reader.recents.sync() }
 
   #if DEBUG
-  /// For the UI tests. The app starts on the library. `-demo` starts afresh and opens a generated PDF as a copy handed over (the Mail path); with
+  /// For the UI tests. The app starts on the PDF opened last; `-library` keeps it on the library. `-demo` starts afresh and opens a generated PDF as a copy handed over (the Mail path); with
   /// `-turned` it then goes to page 2, with `-zoom` it zooms in twice; `-locked` makes it need the password "margin"; `-mark` adds a question asked before, boxed
   /// on page 1's red square, and one in page 2's top left corner. `-gone` deletes the last PDF's
   /// own copy, so tapping it in the library finds it gone. `-stub` answers without the relay (`StubAnswers`), and with
