@@ -8,7 +8,10 @@
   const DEFAULT_Q = "Explain this in plain words";   // what an empty first question asks, as in reader.js
   const IN_FULL = "Answer in full this time: the whole argument, step by step.";
   const MODELS = { "claude-opus-5-5": "Opus 5.5" };
-  const chat = document.getElementById("chat"), head = document.querySelector("header"), dock = document.getElementById("dock");
+  const chat = document.getElementById("chat"), head = document.querySelector("header");
+  // Carrel's app bundles this panel with its own copy of tree.js: until that copy has the dock, the old ask boxes stay.
+  const dock = MarginTree.dock ? document.getElementById("dock") : null;
+  if (!dock) document.getElementById("dock").hidden = true;
   const $x = (k) => head.querySelector('[data-x="' + k + '"]');
 
   /* ---------- markdown + math: renderMD and typeset from reader.js, without figures ---------- */
@@ -40,7 +43,7 @@
       look: () => "nested", root: () => box, rootTitle: "Question " + S.number,
       // one ask box, at the bottom: a follow-up to the newest answer, or a branch from the answer picked
       dock, branchLabel: (id) => (id == null ? "New question" : "Branch here"), rootLine: "A new question about the box",
-      emptyQuestion: (id) => (id == null && !S.turns.length ? DEFAULT_Q : null),
+      emptyQuestion: (id) => (id == null && !S.turns.length ? DEFAULT_Q : null),   // an old tree.js: fillDefault below
       answer: (t) => {
         const w = document.createElement("div"), a = document.createElement("div"); a.className = "ans";
         renderMD(a, t.content || ""); w.append(a);
@@ -72,6 +75,24 @@
       },
     });
     chat.replaceChildren(V.el);
+  }
+
+  // With an old tree.js (no dock): its Ask button does not submit its form (only Enter does), and an empty question
+  // asks nothing. Here the button submits, and an empty question about the box itself asks DEFAULT_Q.
+  if (!dock) {
+    const fillDefault = (form) => {
+      const ta = form && form.querySelector("textarea");
+      if (ta && !ta.value.trim() && form.parentElement && form.parentElement.classList.contains("tq-rootnode")) ta.value = DEFAULT_Q;
+    };
+    chat.addEventListener("click", (e) => {
+      const b = e.target instanceof Element && e.target.closest(".tq-ask .tq-btn.primary");
+      if (!b) return;
+      e.preventDefault();   // were the button ever to submit by itself, the form would be sent twice
+      const f = b.closest("form"); fillDefault(f); f.requestSubmit();
+    }, true);
+    chat.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target.tagName === "TEXTAREA") fillDefault(e.target.closest("form"));
+    }, true);
   }
 
   $x("close").onclick = () => post({ type: "close" });

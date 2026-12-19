@@ -434,3 +434,28 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   touches); nothing is saved. Its pan `wins` on the iPad too, so a Pencil held still points instead of selecting text.
   Test: `ToolSwitchTests.testLaser` (Debug probe `laser`: how many times it moved). The palette is 480 points wide, so
   "Highlight" is not hyphenated with five tools in a row.
+- 2026-12-19. The person's handwritten list of fixes, done in one session **with no Mac: nothing was compiled or run in
+  a simulator**; only the panel's JavaScript was run (headless Chromium, with tree.js and with Carrel's older copy). The
+  UI tests were updated for the new behaviour but have not run. Decisions and causes: (1) The chat has one ask box,
+  docked at the bottom (`tree.js` `dock` option, off for Carrel's web page): it asks a follow-up to the newest answer;
+  "Branch here" under another answer (or "New question" at the top) points it there, and a line over the box says so.
+  The old layout put an ask box under the answer in focus, so asking about the box itself sat above the whole chat.
+  Carrel's app bundles this panel with its own `reader/tree.js`, so `panel.js` keeps the old ask boxes and their
+  workaround while `MarginTree.dock` is missing: copy `tree.js` to Carrel to give Carrel the new box. (2) Question
+  numbers count through the whole document in reading order (page, down, across); the column's list is in the same
+  order and draws its own badge (SF Symbols' numbered squares stop at 50). (3) Boxes and highlights take no touches; one
+  tap recognizer on the PDF view (`pageTap`) finds what is under the tap. Before, a box took no touches in Pen and
+  Eraser (by design) and a highlight under the ink canvas none either, which read as "tapping a box does nothing" and
+  "a highlight can't be deleted". In Pen, a Pencil tap is ink, so only a finger opens a box there. PDFKit's own single
+  taps wait for `pageTap` to fail (a box over a link). (4) Undo: the reader owns an `UndoManager` and each page's
+  overlay returns it as its `undoManager`, so PencilKit's strokes and the highlights (`changeHighlights`) share one list
+  (bar button; Redo on a long press). The Eraser deletes every highlight its path crosses (sampled between touches).
+  (5) The column's width is the person's (grip on its left edge, 25-75%, kept); past 85% or a double tap on the grip
+  or ⤢ in the chat, it covers the window. Chosen over a floating panel: a floating chat covers the page being asked
+  about. (6) "Room to Write Beside Pages" (Tools) widens each page in memory (crop and media boxes, 30% each side), so
+  the canvas, the boxes and the highlights grow with it; fractions and ink stay in the page's own terms, shifted only
+  in `PageMarks.Overlay`. Writing outside the page is otherwise impossible: the overlay is the page's size and PDFKit's
+  page view stops touches at its edge. (7) Ink was blurred because the canvas drew at page points and PDFKit magnified
+  it; it is now drawn at the page's scale (`zoomScale`, as PencilKit's own zoom), capped at 2 for memory. (8) The app
+  starts on the PDF opened last (`SceneDelegate.reopen`; Carrel's first screen is left alone; a launch-time failure
+  goes back to the library and removes nothing). UI tests that need the library pass `-library`.

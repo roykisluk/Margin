@@ -7,7 +7,7 @@ import MarginCore
 /// number on a tab above the top left corner; darker while its chat is open. Highlights lie under the marks, one shade
 /// per line of text. Neither takes touches itself: the reader's one tap recognizer finds what is under a tap
 /// (`hit(at:in:)`), so a finger, the Pencil and the pointer open a box in every tool, and the Pencil still writes over
-/// a box in Pen.
+/// a box in Pen (where a finger opens it).
 final class PageMarks: NSObject, PDFPageOverlayViewProvider {
   var questions: [Question] = [] { didSet { refresh() } }
   var highlights: [Highlight] = [] { didSet { refresh() } }
@@ -90,19 +90,6 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       m.convert(m.bounds.union(m.number.frame), to: view).insetBy(dx: -4, dy: -4).contains(p)
     }
     return box ?? shownShades.last { $0.convert($0.bounds, to: view).contains(p) }
-  }
-
-  /// A Pencil tap that opened a box in Pen left a dot there: the newest stroke under 8 points, drawn in the last 2 s,
-  /// on the page under `p`, is taken out again.
-  func dropDot(at p: CGPoint, in view: UIView) {
-    for (_, c) in shownInk where c.convert(c.bounds, to: view).contains(p) {
-      var d = c.drawing
-      guard let i = d.strokes.lastIndex(where: {
-        $0.renderBounds.width < 8 && $0.renderBounds.height < 8 && $0.path.creationDate.timeIntervalSinceNow > -2
-      }) else { continue }
-      d.strokes.remove(at: i)
-      c.drawing = d
-    }
   }
 
   /// The marks on screen now (pages PDFKit has not laid out have none).
@@ -196,9 +183,10 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       for case let v as Shade in canvas.subviews { v.frame = frame(v.rect) }
       // Sharp ink: drawn at page points and then magnified with the page, it was blurred at any scale above 1. So
       // the canvas is as big as the page is on screen, shrunk back by the same factor, and zoomed in by it, which
-      // keeps its drawing in page points (as PencilKit's own zooming does). Capped at 3: a canvas the size of a
-      // page zoomed further would cost a great deal of memory for little gain.
-      let z = min(3, max(1, marks?.scale ?? 1))
+      // keeps its drawing in page points (as PencilKit's own zooming does). Capped at 2, which covers fit width on
+      // an iPad: each laid-out page has its own canvas, and one the size of a page zoomed further costs a great deal of
+      // memory (past 2 the ink softens a little again).
+      let z = min(2, max(1, marks?.scale ?? 1))
       ink.transform = .identity
       ink.bounds = CGRect(origin: .zero, size: CGSize(width: size.width * z, height: size.height * z))
       ink.center = CGPoint(x: size.width / 2, y: size.height / 2)

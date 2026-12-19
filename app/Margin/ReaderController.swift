@@ -306,6 +306,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// A tap that stops a gliding scroll only stops it: it neither toggles the bars nor closes the column.
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
     if g === columnPan, touch.view?.isDescendant(of: grip) == true { return false }   // the grip moves the edge instead
+    // in Pen the Pencil writes: a dot over a box or a highlight is ink, not a tap (a finger tap still opens them)
+    if g === pageTap, tool == .pen, touch.type == .pencil || (Self.fingerPencil && touch.type == .direct) { return false }
     return !(touch.view is PageMarks.Mark || touch.view is PageMarks.Shade) && !(g is UITapGestureRecognizer && (scrollPan?.view as? UIScrollView)?.isDecelerating == true)
   }
 
@@ -325,8 +327,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       && other !== gripPan
   }
 
-  /// A tap on a question's box opens it, in every tool and with a finger, the Pencil or the pointer. A tap on a
-  /// highlight offers its colours and Delete; with the Eraser it deletes it at once.
+  /// A tap on a question's box opens it, in every tool and with a finger, the Pencil or the pointer (in Pen, not the
+  /// Pencil: there it writes). A tap on a highlight offers its colours and Delete; with the Eraser it deletes it at
+  /// once. PDFKit's own single taps (links) wait until it fails, so a tap on a box over a link only opens the box.
   lazy var pageTap = UITapGestureRecognizer(target: self, action: #selector(tapPage))
 
   @objc func tapPage(_ g: UITapGestureRecognizer) {
@@ -335,12 +338,6 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       m.onTap()
     } else if let v = hit as? PageMarks.Shade {
       if tool == .eraser { changeHighlights(remove: [v.highlight], name: "Erase Highlight") } else { v.onTap() }
-    } else { return }
-    if tool == .pen {   // the Pencil's tap also drew a dot, which the canvas adds as the touch ends
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-        guard let self else { return }
-        marks.dropDot(at: p, in: pdfView)
-      }
     }
   }
 
@@ -392,15 +389,17 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// From this device's own file if it is there, else from the shared folder's copy (a paper from the other device, or
   /// one whose file went away here).
   func open(_ r: Recent) {
+    let quiet = reopening
+    reopening = false
     if let f = r.ownFile, FileManager.default.fileExists(atPath: Self.documents.appendingPathComponent(f).path) {
-      load(Self.documents.appendingPathComponent(f), name: r.name, bookmark: nil, ownFile: f, scoped: false, from: r)
+      load(Self.documents.appendingPathComponent(f), name: r.name, bookmark: nil, ownFile: f, scoped: false, from: r, quiet: quiet)
     } else if let b = r.bookmark, case var stale = false, let url = try? URL(resolvingBookmarkData: b, bookmarkDataIsStale: &stale) {
       let ok = url.startAccessingSecurityScopedResource()
-      load(url, name: r.name, bookmark: stale ? (try? url.bookmarkData()) ?? b : b, ownFile: nil, scoped: ok, from: r)
+      load(url, name: r.name, bookmark: stale ? (try? url.bookmarkData()) ?? b : b, ownFile: nil, scoped: ok, from: r, quiet: quiet)
     } else if let m = mirrored(r.id) {
       load(m, name: r.name, bookmark: nil, ownFile: nil, scoped: false)   // a failure here removes nothing
     } else if r.ownFile != nil || r.bookmark != nil {
-      gone(r)
+      gone(r, quiet: quiet)
     } else {
       say("\(r.name) is not in the shared folder yet. Open it once on the device that has it.")
     }
@@ -457,7 +456,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   var adjust: ((inout Recent) -> Void)?
 
   /// Reads through `NSFileCoordinator`, off the main thread: a file still in iCloud downloads first.
-  func load(_ url: URL, name: String, bookmark: Data?, ownFile: String?, scoped ok: Bool, from: Recent? = nil) {
+  func load(_ url: URL, name: String, bookmark: Data?, ownFile: String?, scoped ok: Bool, from: Recent? = nil, quiet: Bool = false) {
     let adjust = self.adjust
     self.adjust = nil
     let downloading = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?
@@ -474,7 +473,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       DispatchQueue.main.async { [self] in
         guard let doc, let data else {
           if ok { url.stopAccessingSecurityScopedResource() }
-          if let from { return gone(from) }
+          if let from { return gone(from, quiet: quiet) }
           return say("Could not open \(name).")
         }
         unlock(doc, name: name) { [self] in
@@ -515,8 +514,16 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     present(a, animated: true)
   }
 
+  /// Set just before the PDF opened last is opened at launch: if it cannot be read then (offline, not downloaded), the
+  /// app goes back to the library and removes nothing the person did not open by hand (a removal reaches every device).
+  var reopening = false
+
   /// A file that is gone: say so, drop it from the library and go back there.
-  func gone(_ r: Recent) {
+  func gone(_ r: Recent, quiet: Bool = false) {
+    if quiet {   // after the push that follows the launch's open
+      DispatchQueue.main.async { [self] in navigationController?.popToRootViewController(animated: false) }
+      return
+    }
     recents.remove(r.id)
     let a = UIAlertController(title: "\(r.name) was moved or deleted", message: nil, preferredStyle: .alert)
     a.addAction(UIAlertAction(title: "OK", style: .default) { [self] _ in navigationController?.popViewController(animated: true) })
@@ -550,6 +557,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
         + v.subviews.flatMap(doubleTaps)
     }
     doubleTaps(pdfView).forEach { barsTap.require(toFail: $0) }
+    func singleTaps(_ v: UIView) -> [UIGestureRecognizer] {
+      (v.gestureRecognizers ?? []).filter { ($0 as? UITapGestureRecognizer)?.numberOfTapsRequired == 1 }
+        + v.subviews.flatMap(singleTaps)
+    }
+    singleTaps(pdfView).filter { $0 !== barsTap && $0 !== click && $0 !== pageTap }.forEach { $0.require(toFail: pageTap) }
     scrollPan?.removeTarget(self, action: #selector(lockAxis))
     scrollPan?.addTarget(self, action: #selector(lockAxis))
     scrolling = (pdfView.subviews.first { $0 is UIScrollView } as? UIScrollView)?.observe(\.contentOffset) { [weak self] sv, _ in
@@ -851,7 +863,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     /// drag on the Mac selected text even in Box mode. Not for the Pencil: holding it still still selects text.
     var wins = false
     override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
-      wins && other.view.map { $0.isDescendant(of: view!) && !($0 is UIScrollView) } == true
+      // not the line guide's own drag, which waits for every recognizer of the PDF view (both would wait for good)
+      wins && !(other is LineGuide.Drag) && other.view.map { $0.isDescendant(of: view!) && !($0 is UIScrollView) } == true
     }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
       if numberOfTouches == 0, let t = touches.first { start = t.location(in: view) }

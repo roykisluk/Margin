@@ -143,7 +143,14 @@
     }
     // With a dock: under the answer the box asks from, the quick buttons; under any other, a button that makes the
     // box ask from there instead. Never an ask box here.
-    const target = () => (asking != null ? (asking === "@root" ? null : asking) : cur());
+    // The answer in focus, or the nearest one above it when it has none (a failed ask): a box asking from a node with
+    // no answer would ask nothing.
+    const target = () => {
+      if (asking != null) return asking === "@root" ? null : asking;
+      let n = cur() && tree.get(cur());
+      while (n && !n.a) n = n.parent != null ? tree.get(n.parent) : null;
+      return n ? n.id : null;
+    };
     function dockActs(id, node) {
       const a = h("div", "tq-acts");
       if (opts.canAsk()) {
@@ -405,7 +412,7 @@ details.tq-branch > .tq-node { padding: 6px 0 10px 8px; }
     document.head.append(s);
   }
 
-  const api = { readTurns, build, newId, withQuote, view, mapEl };
+  const api = { readTurns, build, newId, withQuote, view, mapEl, dock: true };   // dock: the view takes opts.dock
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.MarginTree = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

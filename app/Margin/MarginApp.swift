@@ -36,6 +36,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     #endif
     guard nav.viewControllers.first is LibraryController,
           let last = reader.recents.list.max(by: { $0.openedAt < $1.openedAt }) else { return }
+    reader.reopening = true
     reader.open(last)
     nav.pushViewController(reader, animated: false)
   }

@@ -47,8 +47,8 @@ final class Sidebar: UITableView, UITableViewDataSource, UITableViewDelegate {
     let q = list[i.row]
     let cell = t.dequeueReusableCell(withIdentifier: "q", for: i)
     var c = UIListContentConfiguration.subtitleCell()
-    c.image = UIImage(systemName: "\(i.row + 1).square.fill")   // the list is in reading order, as the numbers are
-    c.imageProperties.tintColor = PageMarks.Mark.blue
+    c.image = Self.badge(i.row + 1)   // the list is in reading order, as the numbers are
+
     c.text = "Page \(q.page + 1)"
     c.textProperties.font = .preferredFont(forTextStyle: .caption1)
     c.textProperties.color = .secondaryLabel
@@ -62,4 +62,18 @@ final class Sidebar: UITableView, UITableViewDataSource, UITableViewDelegate {
   }
 
   func tableView(_ t: UITableView, didSelectRowAt i: IndexPath) { onPick(list[i.row]) }
+
+  /// The mark's number on its blue tab, drawn here: SF Symbols' numbered squares stop at 50, and numbers now count
+  /// through the whole document.
+  static func badge(_ n: Int) -> UIImage {
+    let text = NSAttributedString(string: "\(n)", attributes: [.font: UIFont.systemFont(ofSize: 13, weight: .semibold),
+                                                               .foregroundColor: UIColor.white])
+    let size = CGSize(width: max(22, text.size().width + 10), height: 22)
+    return UIGraphicsImageRenderer(size: size).image { _ in
+      PageMarks.Mark.blue.setFill()
+      UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 5).fill()
+      let t = text.size()
+      text.draw(at: CGPoint(x: (size.width - t.width) / 2, y: (size.height - t.height) / 2))
+    }.withRenderingMode(.alwaysOriginal)
+  }
 }
