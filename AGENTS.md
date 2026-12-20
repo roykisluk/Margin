@@ -459,3 +459,17 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   it; it is now drawn at the page's scale (`zoomScale`, as PencilKit's own zoom), capped at 2 for memory. (8) The app
   starts on the PDF opened last (`SceneDelegate.reopen`; Carrel's first screen is left alone; a launch-time failure
   goes back to the library and removes nothing). UI tests that need the library pass `-library`.
+- 2026-12-20. The 2026-12-19 branch compiled at once on a Mac (iPad simulator, Carrel, Mac Catalyst Release) and passed
+  `swift test` (39) and `tree.test.mjs` (11). UI tests found two things. (1) Symptom: `testTouchesOnMark` failed: a
+  finger resting on a box, then dragging, no longer scrolled. Root cause: boxes took no touches (point 3 above), so the
+  finger landed on PDFKit's page and its text selection took the resting touch (on bare page too, a rest then drag
+  selects a word, as in Preview). Fix: a box takes touches again outside Pen and Eraser, still with no recognizer of
+  its own; `pageTap` is let through on it (`shouldReceive`), so a tap opens it in every tool as before. A `markHold`
+  that PDFKit's presses waited on did not help: the scroll pan never began either way. (2) Symptom: typing into the
+  docked ask box failed in XCUITest ("no keyboard focus"). `box.tap()` brought up no keyboard, twice in a row, while a
+  tap at the box's point did, and so did a real tap in the simulator. Fix in the tests (`PanelTests.type`,
+  `testAskThroughRelay`): tap the point, wait for the keyboard. Seen, not fixed: while the keyboard is up the chat
+  above the docked box goes blank (the web view scrolls its content out of sight). `LibraryTests.testRenameAndFolder
+  SurviveRelaunch` passed, then failed three times in a row after the simulator's keyboard had been used by hand: the
+  alert's Save tap did nothing; the same rename by hand works. Run UI tests throttled on a shared Mac: `taskpolicy -b
+  nice -n 15`, `-jobs 2`, `-parallel-testing-enabled NO`, one simulator, one run at a time.

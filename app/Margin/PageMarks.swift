@@ -5,7 +5,8 @@ import MarginCore
 
 /// Every question's box on its page, as in the web reader's `.mark`: a 2-point outline with a faint fill and its
 /// number on a tab above the top left corner; darker while its chat is open. Highlights lie under the marks, one shade
-/// per line of text. Neither takes touches itself: the reader's one tap recognizer finds what is under a tap
+/// per line of text. Neither has a recognizer of its own (a box still takes touches outside Pen and Eraser, see
+/// `Mark`): the reader's one tap recognizer finds what is under a tap
 /// (`hit(at:in:)`), so a finger, the Pencil and the pointer open a box in every tool, and the Pencil still writes over
 /// a box in Pen (where a finger opens it).
 final class PageMarks: NSObject, PDFPageOverlayViewProvider {
@@ -146,6 +147,7 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       for q in marks.questions where q.page == i {
         let m = Mark(q.rect, numbers[q.id] ?? 0, open: q.id == marks.openID)
         m.onTap = { [weak marks, weak page] in if let page { marks?.onOpen(q.id, page) } }
+        m.isUserInteractionEnabled = marks.pen == nil   // in Pen and Eraser the Pencil writes over a question's box too
         canvas.addSubview(m)
       }
       setNeedsLayout()
@@ -161,6 +163,7 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
 
     func setPen() {
       ink.isUserInteractionEnabled = marks?.pen != nil
+      for case let m as Mark in canvas.subviews { m.isUserInteractionEnabled = marks?.pen == nil }
       if let t = marks?.pen { ink.tool = t }
     }
 
@@ -231,8 +234,10 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
     required init?(coder: NSCoder) { fatalError() }
   }
 
-  /// A plain view that takes no touches (see `hit(at:in:)`), not a UIControl: the scroll view does not take over a touch
-  /// that begins on a control and rests before it moves, so a slow drag starting on a mark would not scroll.
+  /// A plain view with no recognizer of its own (the reader's `pageTap` finds it, see `hit(at:in:)`), not a UIControl:
+  /// the scroll view does not take over a touch that begins on a control and rests before it moves. It still takes
+  /// touches outside Pen and Eraser, so PDFKit's text selection leaves a finger resting on it alone and a slow drag
+  /// that starts on it scrolls (`testTouchesOnMark`).
   final class Mark: UIView {
     var onTap = {}
     static let blue = UIColor(red: 42 / 255, green: 82 / 255, blue: 190 / 255, alpha: 1)   // reader.css --mark
@@ -256,7 +261,6 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       number.clipsToBounds = true
       number.bounds.size = CGSize(width: max(20, number.intrinsicContentSize.width + 12), height: 20)
       addSubview(number)
-      isUserInteractionEnabled = false
     }
 
     required init?(coder: NSCoder) { fatalError() }

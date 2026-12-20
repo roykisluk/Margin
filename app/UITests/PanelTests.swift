@@ -25,6 +25,14 @@ final class PanelTests: XCTestCase {
     wait(for: [e], timeout: timeout)
   }
 
+  /// The docked box takes a tap at its point: `box.tap()` brought up no keyboard there (twice in a row), while a tap
+  /// at the same point does, as a real tap in the simulator does.
+  func type(_ box: XCUIElement, _ text: String) {
+    box.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+    box.typeText(text)
+  }
+
   func shot(_ name: String) {
     let a = XCTAttachment(screenshot: app.screenshot())
     a.name = name
@@ -44,15 +52,13 @@ final class PanelTests: XCTestCase {
     XCTAssertEqual(app.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS '$'")).count, 0)
 
     let follow = app.webViews.textViews.firstMatch   // the one ask box, at the bottom: a follow-up to the newest answer
-    follow.tap()
-    follow.typeText("Why?")
+    type(follow, "Why?")
     app.webViews.buttons["Ask"].firstMatch.tap()
     waitAnswer { $0.hasPrefix("Answer 2:") }
 
     app.webViews.buttons["Branch here"].firstMatch.tap()   // under answer 1 (the newest, answer 2, has none)
     let box = app.webViews.textViews.firstMatch
-    box.tap()
-    box.typeText("And beta?")
+    type(box, "And beta?")
     app.webViews.buttons["Ask"].firstMatch.tap()
     waitAnswer { $0.hasPrefix("Answer 3:") }
     sleep(1)

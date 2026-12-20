@@ -308,7 +308,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     if g === columnPan, touch.view?.isDescendant(of: grip) == true { return false }   // the grip moves the edge instead
     // in Pen the Pencil writes: a dot over a box or a highlight is ink, not a tap (a finger tap still opens them)
     if g === pageTap, tool == .pen, touch.type == .pencil || (Self.fingerPencil && touch.type == .direct) { return false }
-    return !(touch.view is PageMarks.Mark || touch.view is PageMarks.Shade) && !(g is UITapGestureRecognizer && (scrollPan?.view as? UIScrollView)?.isDecelerating == true)
+    return (g === pageTap || !(touch.view is PageMarks.Mark || touch.view is PageMarks.Shade)) && !(g is UITapGestureRecognizer && (scrollPan?.view as? UIScrollView)?.isDecelerating == true)
   }
 
   func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {

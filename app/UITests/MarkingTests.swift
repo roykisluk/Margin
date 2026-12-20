@@ -43,7 +43,8 @@ final class MarkingTests: XCTestCase {
     ask.tap()
     let field = app.webViews.textViews.firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 5))
-    field.tap()
+    field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()   // as `PanelTests.type`: tap() gave no keyboard
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
     field.typeText("What is rho here, in one sentence?")
     app.webViews.buttons["Ask"].firstMatch.tap()
     let answer = app.staticTexts["answer"]
