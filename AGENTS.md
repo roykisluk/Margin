@@ -485,3 +485,21 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   `ClaudeStreamTests.testRepository`.
   Also: with Margin's and Carrel's projects both open in Xcode's MCP server, Carrel's build failed with "Missing package
   product 'MarginCore'"; closing Margin's and opening Carrel's again fixed it (a local package belongs to one at a time).
+- 2026-12-21. Edit mode (asked for by the person: mark a document with the pen, and Claude changes its source), done **with no
+  Mac: nothing was compiled**; only the syntax was parsed (tree-sitter), and the relay's half was run. Before relying on it:
+  `swift test`, the UI tests (`EditTests` is new), Carrel's build (`Editor.swift` is a new file in `app/Margin`). How it
+  works: the library's Edit a Document menu lists the Typst and LaTeX documents the relay may edit (its `RELAY_EDIT`
+  folder; its README has the calls); the relay builds the PDF, so what is shown always matches the source. Such an entry has
+  `Recent.document` and a `documentID` as its key, since a `pdfID` changes with every build; it is not mirrored to the
+  shared folder (each device gets it from the relay). Decisions: (1) On a document all pen ink is marks for Claude, and the
+  marks an edit acted on are erased with it. Strokes written meanwhile stay (`Editor.key`: a stroke's date and point count).
+  (2) A page is sent 1 s after the middle of the view has moved on from the page it was on at the last stroke
+  (`PendingMarks`), or on Send, or on going back to the library. Marks that led to nothing (unreadable, failed, no
+  connection) stay and wait for a new stroke or Send, or they would go again at every page turn. (3) The new build is put in
+  only when the Pencil has rested 1.5 s and nothing scrolls. An edit can add or remove a page, so ink, highlights,
+  questions and the place move by `pageMap`. (4) Claude gets the whole page twice, without and with the marks, the room
+  beside it included. (5) Edits are asked about, not streamed: they run on while the iPad sleeps. Undo of an edit is on the bar
+  for 10 s and under a long press of Send; the ink's own Undo steps end when a new build comes in. Only the iPad can
+  confirm: how well handwriting is read, whether the swap flickers, whether `creationDate` survives saving a drawing.
+  Seen, not fixed: with Room to Write Beside Pages on, `start` crops the picture for a question from the widened page while
+  the box is in fractions of the page itself, so Claude gets a picture of the wrong part.

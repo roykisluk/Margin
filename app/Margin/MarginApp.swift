@@ -64,7 +64,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   /// `-offline` (`-offline2`) the first (second) ask finds no connection. `-shared` shares chats and the library
   /// through a fresh folder in which another device has saved a question, a highlight and ink on page 1 and a paper of
   /// its own, "From the iPad" (a picked folder is never used under `-demo`). `-spanning` highlights from page 1 into page 2.
-  /// `-ink` saves a stroke on pages 1 and 2; `-clearink` then erases page 1's on its canvas.
+  /// `-ink` saves a stroke on pages 1 and 2; `-clearink` then erases page 1's on its canvas. `-document` (with `-stub`)
+  /// opens the stub relay's document in edit mode instead.
   func demo() -> Bool {
     let args = CommandLine.arguments, fm = FileManager.default
     if args.contains("-gone"), let f = reader.recents.list.first?.ownFile {
@@ -98,6 +99,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       other.opened(Recent(id: id, name: "From the iPad", bookmark: nil, ownFile: nil))
       other.sync()
       reader.recents.mirror = shared
+    }
+    if args.contains("-stub") { (StubAnswers.before, StubAnswers.after) = (ReaderController.demoData(), ReaderController.demoData(edited: true)) }
+    if args.contains("-document") {
+      reader.openDocument(StubAnswers.document)
+      nav.pushViewController(reader, animated: false)
+      return true
     }
     let url = fm.temporaryDirectory.appendingPathComponent("Demo.pdf")
     try? ReaderController.demoData(password: args.contains("-locked") ? "margin" : nil).write(to: url)
@@ -174,10 +181,10 @@ final class StubAnswers: URLProtocol {
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
   override func startLoading() {
-    if request.url?.lastPathComponent == "repositories" {
+    if let data = fixed() {
       client!.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!,
                           cacheStoragePolicy: .notAllowed)
-      client!.urlProtocol(self, didLoad: Data(#"{"repositories":["Model code"]}"#.utf8))
+      client!.urlProtocol(self, didLoad: data)
       return client!.urlProtocolDidFinishLoading(self)
     }
     Self.count += 1
@@ -208,5 +215,23 @@ final class StubAnswers: URLProtocol {
   }
 
   override func stopLoading() { stopped = true }
+
+  /// The relay's short answers. It has one document; an edit takes one look ("working") and is then done, and the
+  /// document's pages say "Edited page"; the next one undoes it.
+  static let document = "Talks/labor/main.typ"
+  static var edited = false, looks = 0
+  static var before = Data(), after = Data()   // set by `demo()`
+  private func fixed() -> Data? {
+    let path = request.url?.path ?? ""
+    if path.hasSuffix("/repositories") { return Data(#"{"repositories":["Model code"]}"#.utf8) }
+    if path.hasSuffix("/documents") { return Data("{\"documents\":[\"\(Self.document)\"]}".utf8) }
+    if path.hasSuffix("/pdf") { return Self.edited ? Self.after : Self.before }
+    guard path.contains("/v1/edits") else { return nil }
+    if path.hasSuffix("/edits"), request.httpMethod != "POST" { return Data(#"{"edits":[]}"#.utf8) }
+    if request.httpMethod == "POST" { Self.looks = 0 } else { Self.looks += 1 }
+    if Self.looks == 2 { Self.edited.toggle() }
+    let state = Self.looks < 2 ? "working" : "done"
+    return Data("{\"id\":\"x\",\"state\":\"\(state)\",\"note\":\"\(Self.edited ? "Edited the page." : "Undone.")\",\"commit\":\"c1\"}".utf8)
+  }
 }
 #endif

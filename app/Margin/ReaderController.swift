@@ -188,6 +188,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       marks.onOpen(q.id, page)
     }
     marks.onChange = { [weak self] in self?.sidebar.reload() }
+    marks.onWrite = { [weak self] page, empty in self?.editor?.wrote(page, empty: empty); self?.editor?.moved() }
     marks.onHighlightTap = { [weak self] h, v in self?.editHighlight(h, from: v) }
     marks.onInk = { [weak self] page, data in
       guard let self, let pdf = current?.id else { return }
@@ -239,13 +240,15 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     note.textAlignment = .center
     note.textColor = .secondaryLabel
     note.accessibilityIdentifier = "note"
-    for v in [thumbs, note] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+    for v in [thumbs, note, editBar] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
     let g = view.safeAreaLayoutGuide
     NSLayoutConstraint.activate([
       thumbs.leadingAnchor.constraint(equalTo: g.leadingAnchor), thumbs.trailingAnchor.constraint(equalTo: g.trailingAnchor),
       thumbs.bottomAnchor.constraint(equalTo: g.bottomAnchor), thumbs.heightAnchor.constraint(equalToConstant: 76),
       note.centerXAnchor.constraint(equalTo: g.centerXAnchor), note.centerYAnchor.constraint(equalTo: g.centerYAnchor),
       note.widthAnchor.constraint(lessThanOrEqualTo: g.widthAnchor, multiplier: 0.7),
+      editBar.centerXAnchor.constraint(equalTo: pdfView.centerXAnchor), editBar.topAnchor.constraint(equalTo: g.topAnchor, constant: 8),
+      editBar.widthAnchor.constraint(lessThanOrEqualTo: pdfView.widthAnchor, multiplier: 0.8),
     ])
 
     // A tap on the page hides or shows the bars, unless it is the tap that clears a selection; while the column is
@@ -262,7 +265,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       view.addInteraction(pencil)
     }
 
-    navigationItem.rightBarButtonItems = [   // the first is the rightmost, above the column
+    barItems = [   // the first is the rightmost, above the column
       UIBarButtonItem(title: "Questions", image: UIImage(systemName: "list.bullet"), primaryAction: UIAction { [weak self] _ in
         guard let self else { return }
         setColumn(!columnOpen)
@@ -276,6 +279,85 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       UIBarButtonItem(title: "Pages", image: UIImage(systemName: "square.grid.3x1.below.line.grid.1x2"),
                       primaryAction: UIAction { [weak self] _ in self?.showPages(self?.thumbs.isHidden == true) }),
     ]
+    navigationItem.rightBarButtonItems = barItems
+  }
+
+  // MARK: edit mode
+
+  var barItems: [UIBarButtonItem] = []
+  let editBar = EditBar()
+  /// Set while a document the relay builds is shown: the pen's marks on it are edits (`Editor`).
+  var editor: Editor? {
+    didSet {
+      guard editor !== oldValue else { return }
+      editBar.isHidden = true
+      navigationItem.rightBarButtonItems = editor == nil ? barItems : Array(barItems[..<4]) + [sendItem] + barItems[4...]
+    }
+  }
+  /// Kept once made: an edit may still be under way when its document is opened again.
+  var editors: [String: Editor] = [:]
+  lazy var sendItem = UIBarButtonItem(title: "Send Marks", image: UIImage(systemName: "paperplane"), primaryAction: UIAction { [weak self] _ in
+    self?.editor?.sendAll()
+  }, menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in done(self?.editor?.menu() ?? []) }]))
+
+  func findEditor(_ document: String) -> Editor? {
+    if let e = editors[document] { return e }
+    guard let relay = Self.relay else { return nil }
+    let e = Editor(document, reader: self, relay: EditRelay(base: relay, session: Self.session))
+    editors[document] = e
+    return e
+  }
+
+  /// Opens a document the relay builds: the last build at once if there is one here (`Editor.opened` then asks for a newer
+  /// one), else after the relay has sent it.
+  func openDocument(_ document: String, name: String? = nil) {
+    let id = documentID(document), file = Editor.file(id), name = name ?? documentName(document)
+    func go() { load(file, name: name, bookmark: nil, ownFile: file.lastPathComponent, scoped: false, document: document) }
+    if FileManager.default.fileExists(atPath: file.path) { return go() }
+    guard let relay = Self.relay else { return say("Editing needs the relay (MARGIN_RELAY).") }
+    say("Building \(name)…")
+    Task {
+      do {
+        try await EditRelay(base: relay, session: Self.session).pdf(document).write(to: file, options: .atomic)
+        if navigationController != nil, current == nil { go() }   // still waiting for it, not back in the library or reading
+      } catch { say(error is AskError ? Self.plain(error) : "Could not open \(name): \(error.localizedDescription)") }
+    }
+  }
+
+  /// The page in the middle of the view, from 0.
+  var middlePage: Int? {
+    guard let doc = pdfView.document, let p = pdfView.page(for: CGPoint(x: pdfView.bounds.midX, y: pdfView.bounds.midY), nearest: true)
+    else { return nil }
+    return doc.index(for: p)
+  }
+
+  /// The person is writing (or has just stopped), scrolling or zooming.
+  var busy: Bool {
+    let sv = scrollPan?.view as? UIScrollView
+    return marks.writing || Date().timeIntervalSince(marks.lastWrite) < 1.5
+      || sv.map { $0.isTracking || $0.isDecelerating || $0.isZooming } ?? false
+  }
+
+  /// A new build of the shown document takes its place, at the same place; `page`: where each old page is now. The open
+  /// question and an answer being written move along.
+  func replace(_ doc: PDFDocument, page: (Int) -> Int) {
+    guard let id = current?.id else { return }
+    show(doc, title: title ?? "")
+    recents.update(id) { $0.page = page($0.page) }
+    if let c = chat { chat?.page = page(c.page) }
+    if let r = run, r.pdf == id { r.q.page = page(r.q.page) }
+    if let r = recents.list.first(where: { $0.id == id }) { fill(r) }
+  }
+
+  /// What was saved for the PDF just shown: its questions, highlights, ink and place.
+  func fill(_ r: Recent) {
+    current = r
+    marks.questions = store.load(r.id)
+    let a = annotations.load(r.id)
+    marks.highlights = a.highlights
+    marks.ink = a.ink.mapValues(\.data)
+    restore(r)
+    editor = r.document.flatMap { findEditor($0) }
   }
 
   /// Back to the library: keep the place, and show nothing of this PDF the next time the reader is pushed.
@@ -283,12 +365,14 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     super.viewWillDisappear(animated)
     savePlace()
     marks.flush()
+    if isMovingFromParent { editor?.leave() }
   }
 
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
     guard isMovingFromParent else { return }
     setColumn(false, animated: false)
+    if editor != nil { editor = nil; tool = .ask }   // the pen was edit mode's choice
     current = nil
     marks.questions = []
     marks.highlights = []
@@ -391,6 +475,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   func open(_ r: Recent) {
     let quiet = reopening
     reopening = false
+    if let d = r.document { return openDocument(d, name: r.name) }
     if let f = r.ownFile, FileManager.default.fileExists(atPath: Self.documents.appendingPathComponent(f).path) {
       load(Self.documents.appendingPathComponent(f), name: r.name, bookmark: nil, ownFile: f, scoped: false, from: r, quiet: quiet)
     } else if let b = r.bookmark, case var stale = false, let url = try? URL(resolvingBookmarkData: b, bookmarkDataIsStale: &stale) {
@@ -434,7 +519,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// Copies every paper of the library that has no copy there yet: at launch, and when a folder is picked.
   func mirrorAll() {
     guard store.shared != nil else { return }
-    for r in recents.list where mirrored(r.id) == nil {
+    for r in recents.list where r.document == nil && mirrored(r.id) == nil {   // a document comes from the relay on every device
       var url: URL?
       if let f = r.ownFile { url = Self.documents.appendingPathComponent(f) }
       else if let b = r.bookmark, case var stale = false { url = try? URL(resolvingBookmarkData: b, bookmarkDataIsStale: &stale) }
@@ -456,7 +541,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   var adjust: ((inout Recent) -> Void)?
 
   /// Reads through `NSFileCoordinator`, off the main thread: a file still in iCloud downloads first.
-  func load(_ url: URL, name: String, bookmark: Data?, ownFile: String?, scoped ok: Bool, from: Recent? = nil, quiet: Bool = false) {
+  /// `document`: it is that document's build, so its key is the document's, not the PDF's own.
+  func load(_ url: URL, name: String, bookmark: Data?, ownFile: String?, scoped ok: Bool, from: Recent? = nil, quiet: Bool = false,
+            document: String? = nil) {
     let adjust = self.adjust
     self.adjust = nil
     let downloading = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?
@@ -477,25 +564,26 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
           return say("Could not open \(name).")
         }
         unlock(doc, name: name) { [self] in
-          let id = id ?? pdfID(doc.documentRef!, data: data)
+          let id = document.map(documentID) ?? id ?? pdfID(doc.documentRef!, data: data)
           if let old = recents.list.first(where: { $0.id == id })?.ownFile, old != ownFile {   // one copy is enough
             try? FileManager.default.removeItem(at: Self.documents.appendingPathComponent(old))
           }
           if let s = scoped, s != url { s.stopAccessingSecurityScopedResource() }
           scoped = ok ? url : nil
-          var r = recents.opened(Recent(id: id, name: name, bookmark: bookmark, ownFile: ownFile))
+          var new = Recent(id: id, name: name, bookmark: bookmark, ownFile: ownFile)
+          new.document = document
+          var r = recents.opened(new)
           if let adjust {
             recents.update(id, adjust)
             r = recents.list.first { $0.id == id } ?? r
           }
-          mirror(id, data)
+          if document == nil { mirror(id, data) }
           show(doc, title: r.name)
-          current = r
-          marks.questions = store.load(id)
-          let a = annotations.load(id)
-          marks.highlights = a.highlights
-          marks.ink = a.ink.mapValues(\.data)
-          restore(r)
+          fill(r)
+          if let editor {
+            tool = .pen
+            editor.opened()
+          }
         }
       }
     }
@@ -654,6 +742,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     let w = DispatchWorkItem { [weak self] in self?.savePlace() }
     saveSoon = w
     DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
+    editor?.moved()
     #if DEBUG
     _ = marksProbe
     _ = answerProbe
@@ -1443,8 +1532,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   /// For the UI tests: three pages of text, each with a red square in the middle; page 2 is turned by 90 degrees. With
   /// `-long`, 40 wide pages, as slides are (the Pages strip's jump showed with these, not with 40 tall pages).
-  static func demoData(password: String? = nil) -> Data {
-    let text = "Page %d. The discount rate rho satisfies rho = 1/beta - 1, where beta is the factor by which "
+  /// `edited`: the same after an edit (`-document`).
+  static func demoData(password: String? = nil, edited: Bool = false) -> Data {
+    let text = (edited ? "Edited page" : "Page") + " %d. The discount rate rho satisfies rho = 1/beta - 1, where beta is the factor by which "
       + "the household weighs next year's consumption against this year's."
     let format = UIGraphicsPDFRendererFormat()
     if let password {

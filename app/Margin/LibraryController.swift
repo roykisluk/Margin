@@ -43,8 +43,11 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
       case .paper(let id):
         let r = recents.list.first { $0.id == id }
         c.text = r?.name
-        c.image = UIImage(systemName: "doc.text")
-        c.secondaryText = r.map { "Opened \($0.openedAt.formatted(date)) · page \($0.page + 1)" + ($0.repository.map { " · reads \($0)" } ?? "") }
+        c.image = UIImage(systemName: r?.document == nil ? "doc.text" : "pencil.and.outline")
+        c.secondaryText = r.map {
+          "Opened \($0.openedAt.formatted(date)) · page \($0.page + 1)" + ($0.repository.map { " · reads \($0)" } ?? "")
+            + ($0.document.map { " · edits \($0)" } ?? "")
+        }
         let pin = UIImageView(image: UIImage(systemName: "pin.fill"))
         pin.tintColor = .secondaryLabel
         pin.accessibilityLabel = "Pinned"
@@ -58,6 +61,9 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     }
     navigationItem.rightBarButtonItems = [
       UIBarButtonItem(title: "Open", primaryAction: UIAction { [weak self] _ in self?.pick() }),
+      UIBarButtonItem(title: "Edit a Document", image: UIImage(systemName: "pencil.and.outline"), menu: UIMenu(title: "Edit a Document", children: [
+        documentList(),
+      ])),
       UIBarButtonItem(title: "Sort", image: UIImage(systemName: "arrow.up.arrow.down"), menu: UIMenu(children: [
         UIDeferredMenuElement.uncached { [weak self] done in
           guard let self else { return done([]) }
@@ -182,6 +188,26 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
       self?.change(r.id) { $0.repository = nil }
     }
     return UIMenu(title: "Repository", image: UIImage(systemName: "books.vertical"), children: [none, list])
+  }
+
+  /// The documents Claude may edit, from the relay's list, asked for when the menu opens. One opens in edit mode.
+  func documentList() -> UIMenuElement {
+    UIDeferredMenuElement.uncached { [weak self] done in
+      Task { @MainActor in
+        guard let relay = ReaderController.relay,
+              let all = try? await EditRelay(base: relay, session: ReaderController.session).documents() else {
+          return done([UIAction(title: "The relay did not answer", attributes: .disabled) { _ in }])
+        }
+        if all.isEmpty { return done([UIAction(title: "The relay has no documents to edit", attributes: .disabled) { _ in }]) }
+        done(all.map { d in
+          UIAction(title: documentName(d), subtitle: d) { [weak self] _ in
+            guard let self else { return }
+            reader.openDocument(d, name: recents.list.first { $0.document == d }?.name)
+            navigationController?.pushViewController(reader, animated: true)
+          }
+        })
+      }
+    }
   }
 
   func change(_ id: String, _ edit: (inout Recent) -> Void) {

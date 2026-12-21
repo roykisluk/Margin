@@ -1,0 +1,83 @@
+import XCTest
+@testable import MarginCore
+
+final class EditsTests: XCTestCase {
+  func testPageMap() {
+    XCTAssertEqual(pageMap(["a", "b", "c"], ["a", "b", "c"]), [0, 1, 2])
+    XCTAssertEqual(pageMap(["a", "b", "c"], ["a", "B", "c"]), [0, 1, 2])            // changed
+    XCTAssertEqual(pageMap(["a", "b", "c"], ["a", "b1", "b2", "c"]), [0, 1, 3])     // split in two
+    XCTAssertEqual(pageMap(["a", "b", "c"], ["a", "c"]), [0, 0, 1])                 // removed
+    XCTAssertEqual(pageMap(["a", "b"], ["new", "a", "b"]), [1, 2])                  // one put in front
+    XCTAssertEqual(pageMap(["a", "b", "c"], ["a"]), [0, 0, 0])
+    XCTAssertEqual(pageMap(["", "", "x"], ["", "", "y"]), [0, 1, 2])                // pages with no text
+    XCTAssertEqual(pageMap(["a"], []), [0])
+  }
+
+  func testMarksGoOnceThePersonMovesOn() {
+    var m = PendingMarks()
+    m.wrote(on: 2, middle: 2)
+    XCTAssertEqual(m.due(middle: 2), [])
+    XCTAssertEqual(m.due(middle: 3), [2])
+    m.hold(2)                                       // sent, nothing changed: not again by itself
+    XCTAssertEqual(m.due(middle: 3), [])
+    XCTAssertEqual(m.pages, [2])
+    m.wrote(on: 2, middle: 2)                       // a new stroke
+    XCTAssertEqual(m.due(middle: 3), [2])
+    m.erased(2)
+    XCTAssertEqual(m.due(middle: 3), [])
+  }
+
+  /// Two slides on screen: written on the lower one while the upper one is in the middle.
+  func testMarksOnThePageBesideTheMiddle() {
+    var m = PendingMarks()
+    m.wrote(on: 3, middle: 2)
+    XCTAssertEqual(m.due(middle: 2), [])
+    XCTAssertEqual(m.due(middle: 3), [])
+    XCTAssertEqual(m.due(middle: 4), [3])
+  }
+
+  func testMarksLeftFromLastTime() {
+    let m = PendingMarks(found: [1, 4], middle: 4)
+    XCTAssertEqual(m.pages, [1, 4])
+    XCTAssertEqual(m.due(middle: 4), [])            // page 1's wait for Send
+    XCTAssertEqual(m.due(middle: 5), [4])
+  }
+
+  func testMarksMoveWithTheirPages() {
+    var m = PendingMarks()
+    m.wrote(on: 1, middle: 1); m.wrote(on: 3, middle: 3); m.hold(1)
+    m.move { $0 >= 2 ? $0 + 1 : $0 }
+    XCTAssertEqual(m.pages, [1, 4])
+    XCTAssertEqual(m.due(middle: 0), [4])
+  }
+
+  func testNames() {
+    XCTAssertEqual(documentName("Talks/labor/talk.typ"), "talk")
+    XCTAssertEqual(documentName("Talks/labor/main.tex"), "labor")
+    XCTAssertEqual(documentName("Talks/main.typ"), "Talks")
+    XCTAssertEqual(documentID("a"), documentID("a"))
+    XCTAssertNotEqual(documentID("a"), documentID("b"))
+  }
+
+  func testRelayCalls() async throws {
+    let c = URLSessionConfiguration.ephemeral
+    c.protocolClasses = [Stub.self]
+    let relay = EditRelay(base: anthropicURL, session: URLSession(configuration: c))
+    defer { Stub.status = 200 }
+    Stub.status = 200
+    Stub.body = #"{"documents":["Talks/a+b c.typ"]}"#
+    let names = try await relay.documents()
+    XCTAssertEqual(names, ["Talks/a+b c.typ"])
+    Stub.body = #"{"edits":[{"commit":"c1","date":"2026-12-21T22:10:03+02:00","page":3,"note":"Cut a line."}]}"#
+    let past = try await relay.past(names[0])
+    XCTAssertEqual(past.first?.note, "Cut a line.")
+    XCTAssertEqual(Stub.last?.url?.query(percentEncoded: true), "document=Talks%2Fa%2Bb%20c%2Etyp")
+    Stub.body = #"{"id":"12345678","state":"working","note":"","commit":null}"#
+    let job = try await relay.send(EditRequest(id: "12345678", document: "d", undo: "c1"))
+    XCTAssertFalse(job.over)
+    XCTAssertEqual(Stub.last?.value(forHTTPHeaderField: "Content-Type"), "application/json")
+    Stub.status = 409
+    Stub.body = #"{"type":"error","error":{"type":"x","message":"It does not build."}}"#
+    do { _ = try await relay.pdf("d"); XCTFail("should throw") } catch { XCTAssertEqual(error as? AskError, .other("It does not build.")) }
+  }
+}
