@@ -68,6 +68,40 @@ final class PanelTests: XCTestCase {
     XCTAssertEqual(app.staticTexts["branches"].label, "2")
   }
 
+  /// A repository picked in the library shows in the paper's row, goes with its questions, and None takes it away.
+  func testRepository() {
+    app = XCUIApplication()
+    app.launchArguments = ["-demo", "-stub"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Box"].waitForExistence(timeout: 5))
+    app.navigationBars.buttons["Library"].tap()
+    func pick(_ name: String) {
+      app.staticTexts["Demo"].press(forDuration: 1)
+      app.buttons["Repository"].tap()
+      XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 5))
+      if name != "None" { shot("repositories") }
+      app.buttons[name].tap()
+    }
+    let row = app.staticTexts.containing(NSPredicate(format: "label ENDSWITH 'reads Model code'")).firstMatch
+    pick("Model code")
+    XCTAssertTrue(row.waitForExistence(timeout: 3))
+    shot("row")
+
+    app.staticTexts["Demo"].tap()
+    XCTAssertTrue(app.buttons["Box"].waitForExistence(timeout: 5))
+    sleep(1)
+    app.buttons["Box"].tap()
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.36))
+      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.475)))
+    XCTAssertTrue(app.webViews.buttons["Ask"].firstMatch.waitForExistence(timeout: 5))
+    app.webViews.buttons["Ask"].firstMatch.tap()
+    waitAnswer { $0.hasSuffix("(Read Model code.)") }
+
+    app.navigationBars.buttons["Library"].tap()
+    pick("None")
+    XCTAssertTrue(row.waitForNonExistence(timeout: 3))
+  }
+
   /// Stop keeps the partial answer, marked incomplete, with Retry; Retry writes it again in full.
   func testStopThenRetry() {
     launch()

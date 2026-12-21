@@ -41,6 +41,17 @@ final class ClaudeStreamTests: XCTestCase {
     XCTAssertEqual(got, ["a", cutShortNote])
   }
 
+  func testRepository() async throws {
+    Stub.body = #"{"repositories":["A","B"]}"#
+    let names = try await repositories(base: anthropicURL, session: session())
+    XCTAssertEqual(names, ["A", "B"])
+    Stub.body = #"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}"# + "\n\n"
+    for try await _ in ask(body: Data(), key: "k", repository: "A", session: session()) {}
+    XCTAssertEqual(Stub.last?.value(forHTTPHeaderField: "X-Relay-Repository"), "A")
+    for try await _ in ask(body: Data(), key: "k", session: session()) {}
+    XCTAssertNil(Stub.last?.value(forHTTPHeaderField: "X-Relay-Repository"))
+  }
+
   /// One real question and a follow-up; runs only with MARGIN_KEY set (any value for a relay at MARGIN_URL). Costs a
   /// few cents on the API.
   func testRealFollowUpUsesCache() async throws {
@@ -77,9 +88,11 @@ final class ClaudeStreamTests: XCTestCase {
 final class Stub: URLProtocol {
   nonisolated(unsafe) static var status = 200
   nonisolated(unsafe) static var body = ""
+  nonisolated(unsafe) static var last: URLRequest?
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
+    Stub.last = request
     let r = HTTPURLResponse(url: request.url!, statusCode: Stub.status, httpVersion: nil, headerFields: nil)!
     client?.urlProtocol(self, didReceive: r, cacheStoragePolicy: .notAllowed)
     client?.urlProtocol(self, didLoad: Data(Stub.body.utf8))

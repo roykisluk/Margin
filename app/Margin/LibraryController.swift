@@ -44,7 +44,7 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
         let r = recents.list.first { $0.id == id }
         c.text = r?.name
         c.image = UIImage(systemName: "doc.text")
-        c.secondaryText = r.map { "Opened \($0.openedAt.formatted(date)) · page \($0.page + 1)" }
+        c.secondaryText = r.map { "Opened \($0.openedAt.formatted(date)) · page \($0.page + 1)" + ($0.repository.map { " · reads \($0)" } ?? "") }
         let pin = UIImageView(image: UIImage(systemName: "pin.fill"))
         pin.tintColor = .secondaryLabel
         pin.accessibilityLabel = "Pinned"
@@ -143,6 +143,7 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
             self?.askName("Rename", r.name) { new in self?.change(id) { $0.name = new } }
           },
           moveMenu(r),
+          repositoryMenu(r),
           UIAction(title: "Remove from Library", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
             self?.remove(r)
           },
@@ -162,6 +163,25 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
       self?.askName("New Folder", "") { f in self?.change(r.id) { $0.folder = f } }
     }
     return UIMenu(title: "Move to", image: UIImage(systemName: "folder"), children: folders + out + [new])
+  }
+
+  /// The repository Claude may read when this paper is asked about, from the relay's list, asked for when the menu opens.
+  func repositoryMenu(_ r: Recent) -> UIMenu {
+    let list = UIDeferredMenuElement.uncached { [weak self] done in
+      Task { @MainActor in
+        guard let relay = ReaderController.relay,
+              let names = try? await repositories(base: relay, session: ReaderController.session) else {
+          return done([UIAction(title: "The relay did not answer", attributes: .disabled) { _ in }])
+        }
+        done(names.map { n in
+          UIAction(title: n, state: r.repository == n ? .on : .off) { [weak self] _ in self?.change(r.id) { $0.repository = n } }
+        })
+      }
+    }
+    let none = UIAction(title: "None", state: r.repository == nil ? .on : .off) { [weak self] _ in
+      self?.change(r.id) { $0.repository = nil }
+    }
+    return UIMenu(title: "Repository", image: UIImage(systemName: "books.vertical"), children: [none, list])
   }
 
   func change(_ id: String, _ edit: (inout Recent) -> Void) {

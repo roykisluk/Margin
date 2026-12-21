@@ -4,13 +4,15 @@ import Foundation
 /// one entry. It is found again by `bookmark` (opened in place) or by `ownFile`, a path relative to the app's
 /// documents (a copy handed over, as from Mail). `y` is how far down the page the view starts, in the page's points as
 /// shown; `scale` 0 means fit to width. `name`, `folder` and `pinned` are the library's own: the file is never renamed
-/// or moved. `pinned` and `changedAt` are optional only so that data saved before them still reads. `changedAt` is
+/// or moved. `repository` is the relay's name for the repository Claude may read for this paper's questions. `pinned`,
+/// `repository` and `changedAt` are optional only so that data saved before them still reads. `changedAt` is
 /// when the name, folder, pin or place last changed: between two devices the later one wins.
 public struct Recent: Codable, Equatable {
   public var id: String
   public var name: String
   public var folder: String?
   public var pinned: Bool?
+  public var repository: String?
   public var bookmark: Data?
   public var ownFile: String?
   public var page: Int
@@ -42,12 +44,13 @@ public final class Recents {
     removed = (try? JSONDecoder().decode([String: Date].self, from: defaults.data(forKey: Self.removedKey) ?? Data())) ?? [:]
   }
 
-  /// Puts `r` first. If it was there before, its place (page, y, scale), name, folder and pin are kept. Returns the entry as
-  /// saved.
+  /// Puts `r` first. If it was there before, its place (page, y, scale), name, folder, pin and repository are kept. Returns the
+  /// entry as saved.
   @discardableResult public func opened(_ r: Recent) -> Recent {
     var r = r
     if let old = list.first(where: { $0.id == r.id }) {
       r.page = old.page; r.y = old.y; r.scale = old.scale; r.name = old.name; r.folder = old.folder; r.pinned = old.pinned
+      r.repository = old.repository
       r.changedAt = old.changedAt
     } else { r.changedAt = Date() }   // later than a removal on another device, so opening it again brings it back
     list = [r] + list.filter { $0.id != r.id }

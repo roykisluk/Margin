@@ -166,7 +166,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 #if DEBUG
 /// For the UI tests (`-stub`): each answer is "Answer n: …" with an equation, in eight pieces half a second apart, so
 /// there is time to press Stop. With `-offline` the first one fails as if there were no connection, with `-offline2`
-/// the second.
+/// the second. It knows one repository, "Model code", and an answer asked with one ends in "(Read <name>.)".
 final class StubAnswers: URLProtocol {
   static var count = 0
   private var stopped = false
@@ -174,6 +174,12 @@ final class StubAnswers: URLProtocol {
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
   override func startLoading() {
+    if request.url?.lastPathComponent == "repositories" {
+      client!.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                          cacheStoragePolicy: .notAllowed)
+      client!.urlProtocol(self, didLoad: Data(#"{"repositories":["Model code"]}"#.utf8))
+      return client!.urlProtocolDidFinishLoading(self)
+    }
     Self.count += 1
     let args = CommandLine.arguments, failing = args.contains("-offline") ? 1 : args.contains("-offline2") ? 2 : 0
     if Self.count == failing {
@@ -181,6 +187,7 @@ final class StubAnswers: URLProtocol {
     }
     let pieces = ["Answer \(Self.count): ", "the discount ", "rate is ", "$\\rho = 1/\\beta - 1$", ", so a ", "patient household ",
                   "has a low ", "$\\rho$."]
+      + (request.value(forHTTPHeaderField: "X-Relay-Repository").map { [" (Read \($0).)"] } ?? [])
     client!.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
                                                           headerFields: ["content-type": "text/event-stream"])!,
                         cacheStoragePolicy: .notAllowed)

@@ -1265,7 +1265,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     marks.questions = store.load(pdf)   // its mark shows at once
     chat = r.saved
     showChat()
-    let png = crop(page, q.rect), title = self.title ?? ""
+    let png = crop(page, q.rect), title = self.title ?? "", repository = recents.list.first { $0.id == pdf }?.repository
     r.task = Task {
       var failure: String?
       let paper = await Task.detached { PDFDocument(url: url).map { Paper(title: title, document: $0) } }.value
@@ -1273,7 +1273,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
         var lastSave = Date.distantPast
         do {
           for try await piece in MarginCore.ask(body: messagesBody(paper: paper, question: r.q, png: png, askedTurn: user.id),
-                                                key: "relay", base: relay, session: Self.session) {
+                                                key: "relay", base: relay, repository: repository, session: Self.session) {
             r.reply.content += piece
             if chat?.id == r.q.id { panel.call("stream", Piece(id: user.id, text: r.reply.content)) }
             if Date().timeIntervalSince(lastSave) > 1 { save(r); lastSave = Date() }

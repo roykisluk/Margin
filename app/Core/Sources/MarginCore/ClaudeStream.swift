@@ -26,7 +26,8 @@ public let anthropicURL = URL(string: "https://api.anthropic.com")!
 
 /// Pieces of the answer's text as they come, from `base` (the API, or a relay that speaks it). Throws AskError; a
 /// stream that ends before the answer is finished throws too, so the caller keeps the partial text as incomplete.
-public func ask(body: Data, key: String, base: URL = anthropicURL, session: URLSession = .shared) -> AsyncThrowingStream<String, Error> {
+/// `repository`: one of the relay's `repositories`, which Claude may then read.
+public func ask(body: Data, key: String, base: URL = anthropicURL, repository: String? = nil, session: URLSession = .shared) -> AsyncThrowingStream<String, Error> {
   AsyncThrowingStream { cont in
     let task = Task {
       var req = URLRequest(url: base.appendingPathComponent("v1/messages"))
@@ -36,6 +37,7 @@ public func ask(body: Data, key: String, base: URL = anthropicURL, session: URLS
       req.setValue(key, forHTTPHeaderField: "x-api-key")
       req.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
       req.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
+      if let repository { req.setValue(repository, forHTTPHeaderField: "X-Relay-Repository") }
       do {
         let (bytes, resp) = try await session.bytes(for: req)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -68,6 +70,13 @@ public func ask(body: Data, key: String, base: URL = anthropicURL, session: URLS
     }
     cont.onTermination = { _ in task.cancel() }
   }
+}
+
+/// The repositories the relay lets Claude read, by name.
+public func repositories(base: URL, session: URLSession = .shared) async throws -> [String] {
+  struct Reply: Decodable { let repositories: [String] }
+  let (data, _) = try await session.data(for: URLRequest(url: base.appendingPathComponent("v1/repositories"), timeoutInterval: 10))
+  return try JSONDecoder().decode(Reply.self, from: data).repositories
 }
 
 func httpError(_ status: Int, _ body: String) -> AskError {

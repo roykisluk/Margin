@@ -473,3 +473,15 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   SurviveRelaunch` passed, then failed three times in a row after the simulator's keyboard had been used by hand: the
   alert's Save tap did nothing; the same rename by hand works. Run UI tests throttled on a shared Mac: `taskpolicy -b
   nice -n 15`, `-jobs 2`, `-parallel-testing-enabled NO`, one simulator, one run at a time.
+- 2026-12-21. Asking with a repository (asked for by the person: a page made in a repository needs its code to be
+  explained). A paper's menu in the library has Repository: the names come from the relay (`GET /v1/repositories`,
+  asked when the menu opens), the choice is `Recent.repository` (synced in `library.json`, shown in the row as "reads
+  <name>") and goes with each question as the header `X-Relay-Repository`. The relay does the rest: it runs Claude
+  inside its own clone with read-only tools, adds what Claude must know to the prompt and sends only the final answer, so
+  `Request.swift` and the stream parser are unchanged, and the answer arrives at once instead of word by word (17-22 s
+  when it searched). Names never go into this repository: they live on the relay's machine. Decision: Margin still
+  opens only PDFs; an HTML page is printed to PDF by whatever builds it (headless Chrome, `<details>` opened first), as
+  marks, ink and place all hang on PDF pages. Tests: `PanelTests.testRepository` (the stub knows "Model code"),
+  `ClaudeStreamTests.testRepository`.
+  Also: with Margin's and Carrel's projects both open in Xcode's MCP server, Carrel's build failed with "Missing package
+  product 'MarginCore'"; closing Margin's and opening Carrel's again fixed it (a local package belongs to one at a time).
