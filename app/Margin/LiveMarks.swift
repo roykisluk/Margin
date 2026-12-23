@@ -79,6 +79,7 @@ struct LiveShown: Equatable {
       // a drawing goes on while nothing is typed for it; any other note left open is sent if it says something
       if let d = draft, let card { if card.text.isEmpty, d.shape == .draw, shape == .draw { closeCard() } else if card.text.isEmpty { cancel() } else { send() } }
       reader.becomeFirstResponder()
+      reader.pdfView.clearSelection()
       points = [g.start, p]
     case .changed: if shape == .draw { points.append(p) } else { points = [g.start, p] }
     case .ended: finish(shape)
@@ -268,7 +269,7 @@ struct LiveShown: Equatable {
           let page = reader.pdfView.document?.page(at: m.page) else { return }
     let f = reader.pdfView.convert(reader.shownFrame(page), to: reader.view), k = corners(m)
     let area = reader.pdfView.frame.inset(by: reader.view.safeAreaInsets).insetBy(dx: 8, dy: 8)
-    let size = c.systemLayoutSizeFitting(CGSize(width: min(320, area.width), height: 0), withHorizontalFittingPriority: .required,
+    let size = c.systemLayoutSizeFitting(CGSize(width: min(LiveCard.width, area.width), height: 0), withHorizontalFittingPriority: .required,
                                          verticalFittingPriority: .fittingSizeLevel)
     let bottom = f.minY + k.maxY * f.height + 10, top = f.minY + k.minY * f.height - 10 - size.height
     let y = bottom + size.height <= area.maxY || top < area.minY ? bottom : top
@@ -427,10 +428,12 @@ final class LiveText: UITextView, UITextViewDelegate {
 
 /// The box under a mark: its note while that is typed, later what was said about it, with a line to write back.
 final class LiveCard: UIVisualEffectView {
+  static let width: CGFloat = 320
   let input: LiveText
   var onUndo = {}, onAgain = {}, onClear = {}, onResize = {}
   private let thread = UITextView()
   private let buttons = UIStackView()
+  private lazy var threadHeight = thread.heightAnchor.constraint(equalToConstant: 0)
   private var shown: (LiveShown, LiveReply?)?
   var text: String { input.text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -457,7 +460,7 @@ final class LiveCard: UIVisualEffectView {
       all.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 8), all.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
       all.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6), all.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
       input.heightAnchor.constraint(greaterThanOrEqualToConstant: 34), input.heightAnchor.constraint(lessThanOrEqualToConstant: 150),
-      thread.heightAnchor.constraint(lessThanOrEqualToConstant: 260),
+      threadHeight,
     ])
   }
 
@@ -477,7 +480,10 @@ final class LiveCard: UIVisualEffectView {
       if let a = r?.turns.first(where: { $0.to == m.id }) { add("Claude", a.text, .systemBlue) }
     }
     thread.attributedText = t
-    thread.isScrollEnabled = thread.sizeThatFits(CGSize(width: 300, height: CGFloat.infinity)).height > 260
+    // set here: on the Mac the text view's own height, taken before it had its width, cut off the last line
+    let tall = thread.sizeThatFits(CGSize(width: Self.width - 16, height: .greatestFiniteMagnitude)).height.rounded(.up)
+    threadHeight.constant = min(tall, 260)
+    thread.isScrollEnabled = tall > 260
     buttons.arrangedSubviews.forEach { $0.removeFromSuperview() }
     func button(_ title: String, _ act: @escaping () -> Void) {
       var c = UIButton.Configuration.plain()

@@ -266,7 +266,7 @@ final class StubAnswers: URLProtocol {
     beat()
     beating = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.beat() } }
     let acts: [(String, () -> Void)] = [("build", { [weak self] in self?.build() }), ("quiet", { [weak self] in self?.beating?.invalidate() }),
-                                       ("answer", { [weak self] in self?.reply("answer", "Yes, it is.") }),
+                                       ("answer", { [weak self] in self?.reply("answer", "Yes, it is. The sentence names the wage, the price and the productivity, in that order, and the figure beside it shows the same three.") }),
                                        ("done", { [weak self] in self?.reply("done", "Cut.") }), ("fail", { [weak self] in self?.reply("failed", "Could not.") }),
                                        ("escape", Self.escape)]
     for (i, (name, act)) in acts.enumerated() {

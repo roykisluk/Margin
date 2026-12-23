@@ -183,6 +183,7 @@ final class LiveTests: XCTestCase {
     let thread = app.textViews["liveThread"]
     XCTAssertTrue(thread.waitForExistence(timeout: 5))
     XCTAssertTrue((thread.value as? String ?? "").contains("Yes, it is."))
+    XCTAssertGreaterThan(thread.frame.height, 75)   // the stand-in's answer takes three lines, and all of them show
     let field = app.textViews["liveReply"]
     field.tap()
     field.typeText("then cut it")

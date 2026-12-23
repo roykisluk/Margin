@@ -98,6 +98,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   override var keyCommands: [UIKeyCommand]? {
     guard live != nil, liveMarks.card?.input.isFirstResponder != true, presentedViewController == nil, !textHasKeys else { return super.keyCommands }
     let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapeLive))
+    esc.wantsPriorityOverSystemBehavior = true   // or it may mean Back
     return [esc] + (typing ? [] : Self.shapes.map { UIKeyCommand(input: $0.key, modifierFlags: [], action: #selector(pickShape)) })
   }
 
