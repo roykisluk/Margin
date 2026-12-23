@@ -1,0 +1,5 @@
+{
+  "name": "margin-live",
+  "version": "0.1.0",
+  "description": "Marks made on a Typst deck in Margin reach the open Claude Code session, and its answers go back to them"
+}
