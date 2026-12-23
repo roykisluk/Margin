@@ -503,3 +503,21 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   confirm: how well handwriting is read, whether the swap flickers, whether `creationDate` survives saving a drawing.
   Seen, not fixed: with Room to Write Beside Pages on, `start` crops the picture for a question from the widened page while
   the box is in fractions of the page itself, so Claude gets a picture of the wrong part.
+- 2026-12-23. First Mac build of edit mode (the 2026-12-21 entry): nothing had to be fixed. It built without errors for the
+  iPad simulator, iOS Release (unsigned) and Mac Catalyst (Debug and Release), and Carrel built against it. Passed:
+  `swift test` (47, the real-API one skipped), the node tests (15), and every UI test (53, iPad Air 11-inch simulator, iOS
+  27.2), two of them new: turning the page sends its marks without Send, and so does going back to the library, where the
+  edit is finished (`testTurningThePageSends`, `testLeavingSends`). Checked by running `Editor.pictures` on the demo PDF:
+  marks land where they were drawn, also on the turned page and in the room beside it; `Editor.key` (`creationDate` and
+  point count) is unchanged after a drawing is saved and read three times. The relay answers `GET /v1/documents`; no real
+  edit was sent. Left for the iPad: real handwriting being read, the wait and the flicker of the swap on a real document,
+  the swap holding off under a real Pencil. The wrong crop with Room to Write Beside Pages on is still there (seen in the
+  code, not reproduced).
+- 2026-12-23. Symptom: a run of the UI tests "by class" (`-only-testing:MarginUITests/<file name>`) was all green with 14
+  tests never run. Root cause: some files hold more than one class (`BoxTests` in `MarkingTests.swift`, `HighlightTests` and
+  `InkTests` in `AnnotationTests.swift`, `SidebarTests` in `MarksTests.swift`). Fix: take the class names from the
+  `XCTestCase` lines, and compare the number of passed tests with the number of `func test`. In parts, one after another,
+  with `build-for-testing` once and then `test-without-building`, the whole set takes about 17 minutes.
+- 2026-12-23. The Xcode MCP server's `RunCodeSnippet` fails with `Editor.swift` as its context ("missing return in instance
+  method expected to return 'T'"): its instrumentation breaks `insist`'s endless loop, which compiles normally. Give it
+  another file of the target (`PageMarks.swift` worked).

@@ -40,6 +40,34 @@ final class EditTests: XCTestCase {
     wait("edit", "Undone.")
   }
 
+  /// No Send needed: turning the page sends the marks of the page left.
+  func testTurningThePageSends() {
+    launch(["-document"])
+    wait("tool", "pen yellow")
+    write()
+    wait("ink", "0 1")
+    app.navigationBars.buttons["Pages"].tap()
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 60, dy: -58)).tap()   // the last of the three
+    wait("edit", "Edited the page.")
+    XCTAssertEqual(app.staticTexts["ink"].label, "")
+  }
+
+  /// Back to the library sends too, and the edit is finished there: opened again, the page is without its marks.
+  func testLeavingSends() {
+    launch(["-document"])
+    wait("tool", "pen yellow")
+    write()
+    wait("ink", "0 1")
+    app.navigationBars.buttons["Library"].tap()
+    let row = app.staticTexts.containing(NSPredicate(format: "label ENDSWITH 'edits Talks/labor/main.typ'")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    sleep(5)   // the stub's edit takes about 2 s; nothing in the library shows it
+    row.tap()
+    wait("tool", "pen yellow")
+    wait("ink", "")
+    XCTAssertFalse(app.navigationBars.buttons["Send Marks"].isEnabled)
+  }
+
   /// The library lists the relay's documents, and keeps one that was opened.
   func testLibrary() {
     launch([])
