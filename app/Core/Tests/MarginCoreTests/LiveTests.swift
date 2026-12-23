@@ -81,6 +81,17 @@ final class LiveTests: XCTestCase {
                    "drawing from 10%, 10% to 50%, 40% (from the left, from the top)")
   }
 
+  func testState() {
+    var m = mark("x")
+    let last = m.messages[0].id
+    XCTAssertEqual(liveState(m, nil), "waiting")
+    XCTAssertEqual(liveState(m, LiveReply(state: "working", turns: [])), "working")
+    XCTAssertEqual(liveState(m, LiveReply(state: "done", turns: [.init(to: last, text: "Moved.")])), "done")
+    m.messages.append(LiveMessage(id: "m2", text: "why?", at: Date()))   // a new message is not answered by the old answer
+    XCTAssertEqual(liveState(m, LiveReply(state: "done", turns: [.init(to: last, text: "Moved.")])), "waiting")
+    XCTAssertEqual(liveState(m, LiveReply(state: "working", turns: [.init(to: last, text: "Moved.")])), "working")
+  }
+
   func testPageMap() {
     func pages(_ s: String...) -> [(label: String, text: String)] {
       s.map { let p = $0.split(separator: " ", maxSplits: 1).map(String.init); return (p[0], p[1]) }

@@ -43,10 +43,10 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
       case .paper(let id):
         let r = recents.list.first { $0.id == id }
         c.text = r?.name
-        c.image = UIImage(systemName: r?.document == nil ? "doc.text" : "pencil.and.outline")
+        c.image = UIImage(systemName: r?.document == nil && r?.live == nil ? "doc.text" : "pencil.and.outline")
         c.secondaryText = r.map {
           "Opened \($0.openedAt.formatted(date)) · page \($0.page + 1)" + ($0.repository.map { " · reads \($0)" } ?? "")
-            + ($0.document.map { " · edits \($0)" } ?? "")
+            + ($0.document.map { " · edits \($0)" } ?? "") + ($0.live == nil ? "" : " · live slides")
         }
         let pin = UIImageView(image: UIImage(systemName: "pin.fill"))
         pin.tintColor = .secondaryLabel
@@ -190,9 +190,21 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     return UIMenu(title: "Repository", image: UIImage(systemName: "books.vertical"), children: [none, list])
   }
 
-  /// The documents Claude may edit, from the relay's list, asked for when the menu opens. One opens in edit mode.
+  /// The live decks first (a Claude Code session on this Mac edits them), then the documents Claude may edit, from the
+  /// relay's list, asked for when the menu opens. One of those opens in edit mode.
   func documentList() -> UIMenuElement {
     UIDeferredMenuElement.uncached { [weak self] done in
+      let decks = !ReaderController.canBeLive ? [] : LiveFolder.all(in: LiveDeck.root).map { id, info in
+        UIAction(title: documentName(info.main), subtitle: LiveDeck.hears(info) ? "Live now" : "Not live: the last build",
+                 image: UIImage(systemName: "dot.radiowaves.left.and.right")) { [weak self] _ in
+          guard let self else { return }
+          reader.openLive(id)
+          navigationController?.pushViewController(reader, animated: true)
+        }
+      }
+      let done = { (rest: [UIMenuElement]) in
+        done(decks.isEmpty ? rest : [UIMenu(options: .displayInline, children: decks), UIMenu(options: .displayInline, children: rest)])
+      }
       Task { @MainActor in
         guard let relay = ReaderController.relay,
               let all = try? await EditRelay(base: relay, session: ReaderController.session).documents() else {

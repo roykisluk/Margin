@@ -53,6 +53,12 @@ public struct LiveReply: Codable, Equatable {
   public init(state: String, turns: [Turn]) { self.state = state; self.turns = turns }
 }
 
+/// Where a mark stands: "waiting" until the plugin has sent its newest message, then what the plugin says of it.
+public func liveState(_ m: LiveMark, _ r: LiveReply?) -> String {
+  guard let r, let last = m.messages.last else { return "waiting" }
+  return r.state == "working" || r.turns.contains { $0.to == last.id } ? r.state : "waiting"
+}
+
 public struct LiveInfo: Codable, Equatable {
   public var main, root, session: String
   public var beat: Date                // written every 2 s while the session listens

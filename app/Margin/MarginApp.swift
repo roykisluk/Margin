@@ -1,4 +1,5 @@
 import UIKit
+import PDFKit
 import PencilKit
 import MarginCore
 
@@ -65,7 +66,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   /// through a fresh folder in which another device has saved a question, a highlight and ink on page 1 and a paper of
   /// its own, "From the iPad" (a picked folder is never used under `-demo`). `-spanning` highlights from page 1 into page 2.
   /// `-ink` saves a stroke on pages 1 and 2; `-clearink` then erases page 1's on its canvas. `-document` (with `-stub`)
-  /// opens the stub relay's document in edit mode instead.
+  /// opens the stub relay's document in edit mode instead; `-live` a live deck in a temporary folder, with buttons that act
+  /// as the plugin (`LiveStandIn`).
   func demo() -> Bool {
     let args = CommandLine.arguments, fm = FileManager.default
     if args.contains("-gone"), let f = reader.recents.list.first?.ownFile {
@@ -106,9 +108,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       nav.pushViewController(reader, animated: false)
       return true
     }
+    if args.contains("-live") {
+      standIn = LiveStandIn(reader)
+      reader.openLive(LiveStandIn.id)
+      nav.pushViewController(reader, animated: false)
+    }
     let url = fm.temporaryDirectory.appendingPathComponent("Demo.pdf")
     try? ReaderController.demoData(password: args.contains("-locked") ? "margin" : nil).write(to: url)
-    read(url, inPlace: false)
+    if !args.contains("-live") { read(url, inPlace: false) }
     if args.contains("-zoom") {   // a pinch, which XCUITest's pinch did not make
       DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.reader.pdfView.scaleFactor *= 2 }
     }
@@ -159,6 +166,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     return true
   }
+
+  /// `-live`: kept here, since its buttons and its heartbeat need it.
+  var standIn: LiveStandIn?
 
   /// One straight stroke, 190 points long, 500 points down the page.
   static func demoInk() -> Data {
@@ -232,6 +242,50 @@ final class StubAnswers: URLProtocol {
     if Self.looks == 2 { Self.edited.toggle() }
     let state = Self.looks < 2 ? "working" : "done"
     return Data("{\"id\":\"x\",\"state\":\"\(state)\",\"note\":\"\(Self.edited ? "Edited the page." : "Undone.")\",\"commit\":\"c1\"}".utf8)
+  }
+}
+#endif
+
+#if DEBUG
+/// For the UI tests (`-live`): the plugin's side of a live deck made from the demo PDF, in a temporary folder. It beats every
+/// second until `quiet`; `build` puts a page in front, as an edit might.
+@MainActor final class LiveStandIn {
+  static let id = documentID("/repo/talk/main.typ")
+  let folder: LiveFolder
+  private var beating: Timer?
+  private var added = 0
+
+  init(_ reader: ReaderController) {
+    ReaderController.canBeLive = true
+    LiveDeck.root = FileManager.default.temporaryDirectory.appendingPathComponent("Live")
+    try? FileManager.default.removeItem(at: LiveDeck.root)
+    folder = LiveFolder(LiveDeck.root.appendingPathComponent(Self.id))
+    try! FileManager.default.createDirectory(at: folder.url.appendingPathComponent("replies"), withIntermediateDirectories: true)
+    try! ReaderController.demoData().write(to: folder.pdf)
+    beat()
+    beating = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.beat() } }
+    let acts: [(String, () -> Void)] = [("build", { [weak self] in self?.build() }), ("quiet", { [weak self] in self?.beating?.invalidate() })]
+    for (i, (name, act)) in acts.enumerated() {
+      let b = UIButton(type: .system, primaryAction: UIAction(title: name) { _ in act() })
+      b.frame = CGRect(x: 0, y: 300 + 24 * i, width: 120, height: 20)
+      b.alpha = 0.02
+      b.accessibilityIdentifier = name
+      reader.loadViewIfNeeded()
+      reader.view.addSubview(b)
+    }
+  }
+
+  private func beat() {
+    let now = Date().formatted(.iso8601)
+    try! Data(#"{"main":"/repo/talk/main.typ","root":"/repo","session":"s","beat":"\#(now)"}"#.utf8)
+      .write(to: folder.url.appendingPathComponent("live.json"), options: .atomic)
+  }
+
+  private func build() {
+    let doc = PDFDocument(url: folder.pdf)!, page = PDFDocument(data: ReaderController.demoData(edited: true))!.page(at: 0)!
+    added += 1
+    doc.insert(page, at: 0)
+    try! doc.dataRepresentation()!.write(to: folder.pdf, options: .atomic)
   }
 }
 #endif

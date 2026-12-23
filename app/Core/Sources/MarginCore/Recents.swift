@@ -6,7 +6,7 @@ import Foundation
 /// shown; `scale` 0 means fit to width. `name`, `folder` and `pinned` are the library's own: the file is never renamed
 /// or moved. `repository` is the relay's name for the repository Claude may read for this paper's questions. `document` is
 /// the relay's name for the document this is the built PDF of, which Claude edits as the pen asks (`Edits.swift`); its `id`
-/// is a `documentID`. `pinned`, `repository`, `document` and `changedAt` are optional only so that data saved before them still reads. `changedAt` is
+/// is a `documentID`. `live` is the folder of a deck a Claude Code session on this Mac rebuilds (`Live.swift`), and stays on it. `pinned`, `repository`, `document` and `changedAt` are optional only so that data saved before them still reads. `changedAt` is
 /// when the name, folder, pin or place last changed: between two devices the later one wins.
 public struct Recent: Codable, Equatable {
   public var id: String
@@ -15,6 +15,7 @@ public struct Recent: Codable, Equatable {
   public var pinned: Bool?
   public var repository: String?
   public var document: String?
+  public var live: String?
   public var bookmark: Data?
   public var ownFile: String?
   public var page: Int
@@ -52,7 +53,7 @@ public final class Recents {
     var r = r
     if let old = list.first(where: { $0.id == r.id }) {
       r.page = old.page; r.y = old.y; r.scale = old.scale; r.name = old.name; r.folder = old.folder; r.pinned = old.pinned
-      r.repository = old.repository; r.document = r.document ?? old.document
+      r.repository = old.repository; r.document = r.document ?? old.document; r.live = r.live ?? old.live
       r.changedAt = old.changedAt
     } else { r.changedAt = Date() }   // later than a removal on another device, so opening it again brings it back
     list = [r] + list.filter { $0.id != r.id }
@@ -90,7 +91,7 @@ public final class Recents {
   struct Library: Codable { var papers: [Recent]; var removed: [String: Date] }
 
   /// Reads `library.json` in `mirror`, merges, and writes the result here and there. The file leaves out `bookmark`
-  /// and `ownFile`: they find the PDF on this device only. A mirror folder that is not there is not made.
+  /// and `ownFile`: they find the PDF on this device only, and live decks, which are there only. A mirror folder that is not there is not made.
   public func sync() {
     guard let m = mirror else { return }
     var dir: ObjCBool = false
@@ -102,7 +103,7 @@ public final class Recents {
     }
     (list, removed) = Self.merge(list, removed, theirs.papers, theirs.removed)
     save()
-    let out = Library(papers: list.map { var r = $0; r.bookmark = nil; r.ownFile = nil; return r }, removed: removed)
+    let out = Library(papers: list.filter { $0.live == nil }.map { var r = $0; r.bookmark = nil; r.ownFile = nil; return r }, removed: removed)
     guard let data = try? JSONEncoder().encode(out) else { return }
     NSFileCoordinator().coordinate(writingItemAt: file, options: .forReplacing, error: &err) { u in
       try? data.write(to: u, options: .atomic)

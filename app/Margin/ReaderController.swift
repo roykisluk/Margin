@@ -338,6 +338,55 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       || sv.map { $0.isTracking || $0.isDecelerating || $0.isZooming } ?? false
   }
 
+  /// What belongs to the pages of a document that was built again moves along with them, in the saved files: its ink (less
+  /// the strokes `gone` says were acted on), highlights and questions. Returns the pages that have ink now.
+  @discardableResult func movePages(id: String, map to: (Int) -> Int, gone: (Int, PKStroke) -> Bool = { _, _ in false }) -> Set<Int> {
+    let saved = annotations.load(id)
+    var ink: [Int: PKDrawing] = [:]
+    for (p, i) in saved.ink.sorted(by: { $0.key < $1.key }) {
+      guard var d = try? PKDrawing(data: i.data) else { continue }
+      d.strokes.removeAll { gone(p, $0) }
+      if !d.strokes.isEmpty { ink[to(p)] = ink[to(p)].map { $0.appending(d) } ?? d }
+    }
+    for p in Set(saved.ink.keys).union(ink.keys) {
+      let d = ink[p]?.dataRepresentation() ?? Data()
+      if d != (saved.ink[p]?.data ?? Data()) { try? annotations.saveInk(PageInk(page: p, data: d), id) }
+    }
+    for var h in saved.highlights where to(h.page) != h.page {
+      h.page = to(h.page); h.updatedAt = Date()
+      try? annotations.save(h, id)
+    }
+    for var q in store.load(id) where to(q.page) != q.page {
+      q.page = to(q.page); q.updatedAt = Date()
+      try? store.save(q, id)
+    }
+    return Set(ink.keys)
+  }
+
+  // MARK: live slides
+
+  /// Set while a deck that a Claude Code session on this Mac rebuilds is shown (`LiveDeck`).
+  var live: LiveDeck? {
+    didSet {
+      guard live !== oldValue else { return }
+      oldValue?.close()
+      editBar.isHidden = true
+      toolChanged()
+    }
+  }
+  /// On the Mac only, where the session is; the UI tests' `-live` turns it on in the simulator.
+  static var canBeLive = mac
+
+  func openLive(_ id: String) {
+    let folder = LiveFolder(LiveDeck.root.appendingPathComponent(id))
+    let name = recents.list.first { $0.id == id }?.name ?? folder.info().map { documentName($0.main) } ?? "Slides"
+    guard FileManager.default.fileExists(atPath: folder.pdf.path) else { return say("\(name) has not been built yet.") }
+    load(folder.pdf, name: name, bookmark: nil, ownFile: nil, scoped: false, live: id)
+  }
+
+  /// Something is being typed at a mark: a new build waits, and letters are letters.
+  var typing: Bool { false }
+
   /// A new build of the shown document takes its place, at the same place; `page`: where each old page is now. The open
   /// question and an answer being written move along.
   func replace(_ doc: PDFDocument, page: (Int) -> Int) {
@@ -358,6 +407,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     marks.ink = a.ink.mapValues(\.data)
     restore(r)
     editor = r.document.flatMap { findEditor($0) }
+    if live?.id != r.live { live = r.live.map { LiveDeck($0, folder: LiveFolder(LiveDeck.root.appendingPathComponent($0)), reader: self) } }
   }
 
   /// Back to the library: keep the place, and show nothing of this PDF the next time the reader is pushed.
@@ -373,6 +423,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     guard isMovingFromParent else { return }
     setColumn(false, animated: false)
     if editor != nil { editor = nil; tool = .ask }   // the pen was edit mode's choice
+    live = nil
     current = nil
     marks.questions = []
     marks.highlights = []
@@ -476,6 +527,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     let quiet = reopening
     reopening = false
     if let d = r.document { return openDocument(d, name: r.name) }
+    if let l = r.live { return openLive(l) }
     if let f = r.ownFile, FileManager.default.fileExists(atPath: Self.documents.appendingPathComponent(f).path) {
       load(Self.documents.appendingPathComponent(f), name: r.name, bookmark: nil, ownFile: f, scoped: false, from: r, quiet: quiet)
     } else if let b = r.bookmark, case var stale = false, let url = try? URL(resolvingBookmarkData: b, bookmarkDataIsStale: &stale) {
@@ -519,7 +571,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// Copies every paper of the library that has no copy there yet: at launch, and when a folder is picked.
   func mirrorAll() {
     guard store.shared != nil else { return }
-    for r in recents.list where r.document == nil && mirrored(r.id) == nil {   // a document comes from the relay on every device
+    // a document comes from the relay on every device, and a live deck stays on this Mac
+    for r in recents.list where r.document == nil && r.live == nil && mirrored(r.id) == nil {
       var url: URL?
       if let f = r.ownFile { url = Self.documents.appendingPathComponent(f) }
       else if let b = r.bookmark, case var stale = false { url = try? URL(resolvingBookmarkData: b, bookmarkDataIsStale: &stale) }
@@ -541,9 +594,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   var adjust: ((inout Recent) -> Void)?
 
   /// Reads through `NSFileCoordinator`, off the main thread: a file still in iCloud downloads first.
-  /// `document`: it is that document's build, so its key is the document's, not the PDF's own.
+  /// `document`: it is that document's build, so its key is the document's, not the PDF's own. `live`: a live deck's, by its folder.
   func load(_ url: URL, name: String, bookmark: Data?, ownFile: String?, scoped ok: Bool, from: Recent? = nil, quiet: Bool = false,
-            document: String? = nil) {
+            document: String? = nil, live folder: String? = nil) {
     let adjust = self.adjust
     self.adjust = nil
     let downloading = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?
@@ -564,7 +617,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
           return say("Could not open \(name).")
         }
         unlock(doc, name: name) { [self] in
-          let id = document.map(documentID) ?? id ?? pdfID(doc.documentRef!, data: data)
+          let id = folder ?? document.map(documentID) ?? id ?? pdfID(doc.documentRef!, data: data)
           if let old = recents.list.first(where: { $0.id == id })?.ownFile, old != ownFile {   // one copy is enough
             try? FileManager.default.removeItem(at: Self.documents.appendingPathComponent(old))
           }
@@ -572,17 +625,22 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
           scoped = ok ? url : nil
           var new = Recent(id: id, name: name, bookmark: bookmark, ownFile: ownFile)
           new.document = document
+          new.live = folder
           var r = recents.opened(new)
           if let adjust {
             recents.update(id, adjust)
             r = recents.list.first { $0.id == id } ?? r
           }
-          if document == nil { mirror(id, data) }
+          if document == nil, folder == nil { mirror(id, data) }
           show(doc, title: r.name)
           fill(r)
           if let editor {
             tool = .pen
             editor.opened()
+          }
+          if let live {
+            tool = .ask
+            live.opened(data)
           }
         }
       }

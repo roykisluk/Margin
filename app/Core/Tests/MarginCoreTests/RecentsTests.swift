@@ -119,4 +119,18 @@ final class RecentsTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: r.mirror!.path))
     XCTAssertEqual(r.list.map(\.id), ["p"])
   }
+
+  /// A live deck's folder is on this Mac only, so the other device does not hear of it.
+  func testLiveDeckStaysHere() throws {
+    let dir = tempDir(), mine = Recents(UserDefaults(suiteName: UUID().uuidString)!), other = Recents(UserDefaults(suiteName: UUID().uuidString)!)
+    mine.mirror = dir; other.mirror = dir
+    var r = Recent(id: "doc-1", name: "talk", bookmark: nil, ownFile: nil)
+    r.live = "doc-1"
+    mine.opened(r)
+    mine.opened(Recent(id: "p", name: "Paper", bookmark: nil, ownFile: nil))
+    mine.sync(); other.sync(); mine.sync()
+    XCTAssertEqual(other.list.map(\.id), ["p"])
+    XCTAssertEqual(Set(mine.list.map(\.id)), ["p", "doc-1"])
+    XCTAssertEqual(mine.list.first { $0.id == "doc-1" }?.live, "doc-1")
+  }
 }

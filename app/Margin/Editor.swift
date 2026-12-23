@@ -218,26 +218,8 @@ import MarginCore
     let map = pageMap(before, after)
     func to(_ p: Int) -> Int { p < map.count ? map[p] : min(p, after.count - 1) }
     try data.write(to: file, options: .atomic)
-    let saved = reader.annotations.load(id)
-    var ink: [Int: PKDrawing] = [:]
-    for (p, i) in saved.ink.sorted(by: { $0.key < $1.key }) {
-      guard var d = try? PKDrawing(data: i.data) else { continue }
-      if let round, round.page == p { d.strokes.removeAll { round.strokes.contains(Self.key($0)) } }
-      if !d.strokes.isEmpty { ink[to(p)] = ink[to(p)].map { $0.appending(d) } ?? d }
-    }
-    for p in Set(saved.ink.keys).union(ink.keys) {
-      let d = ink[p]?.dataRepresentation() ?? Data()
-      if d != (saved.ink[p]?.data ?? Data()) { try? reader.annotations.saveInk(PageInk(page: p, data: d), id) }
-    }
-    for var h in saved.highlights where to(h.page) != h.page {
-      h.page = to(h.page); h.updatedAt = Date()
-      try? reader.annotations.save(h, id)
-    }
-    for var q in reader.store.load(id) where to(q.page) != q.page {
-      q.page = to(q.page); q.updatedAt = Date()
-      try? reader.store.save(q, id)
-    }
-    if let round, let p = round.page, ink[to(p)] == nil { pending.erased(p) }
+    let inked = reader.movePages(id: id, map: to) { p, s in round?.page == p && round?.strokes.contains(Self.key(s)) == true }
+    if let p = round?.page, !inked.contains(to(p)) { pending.erased(p) }
     pending.move(to)
     again = Set(again.map(to))
     for i in rounds.indices { rounds[i].page = rounds[i].page.map(to) }
