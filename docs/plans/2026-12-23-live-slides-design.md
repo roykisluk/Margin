@@ -1,6 +1,6 @@
 # Margin: live slides (mark a deck, Claude edits it in your open session)
 
-Status: draft, 2026-12-23. The approach is approved; this document waits for approval. Builds on edit mode (lesson log, 2026-12-21).
+Status: approved 2026-12-23; step 1 passed that day. Plan: `2026-12-23-live-slides-plan.md`. Builds on edit mode (lesson log, 2026-12-21).
 
 ## Why
 
@@ -51,7 +51,7 @@ there reaches Claude. The Mac app has no sandbox, so it can read it. `live.json`
 session's name, a heartbeat and the last build error. `deck.pdf`: the newest good build. `marks/<id>.json`, written only by
 Margin; `marks/<id>.png`; `replies/<id>.json`, written only by the plugin. One writer per file; every write is atomic.
 
-**Plugin** (`plugin/` in this repository). `/slides <main.typ>` starts live mode, `/slides stop` ends it. It
+**Plugin** (`plugin/` in this repository). `/live <main.typ>` starts live mode, `/live stop` ends it. It
 - has Claude find how the deck is built (a comment at its top, the repository's notes) and start the watch with a second
   tool, `margin_start(main, root, fonts, inputs)`. Plain Typst only; a wrong guess shows as a build error at once;
 - runs `typst watch` with those, writing outside the repository;
@@ -95,16 +95,16 @@ pictures. Shapes are drawn by Margin (not PencilKit), so each is one object that
 ## Calls made here (correct any)
 
 - Claude does not commit per mark. The session follows its repository's own rules, and commits when the person says or at
-  `/slides stop`.
+  `/live stop`.
 - Undo is a button in a done bubble: it asks the session to take that change back, since later edits may sit on top of it.
 - A mark that only asks something never changes the source.
 - One session per deck. Edits go one at a time, as two at once in one file would collide.
 
 ## Order of work
 
-1. **Throwaway test of the plugin**, before anything else: a prompt reaches an idle and a busy session, Claude reads the
+1. **Throwaway test of the plugin** (passed; results in the plan): a prompt reaches an idle and a busy session, Claude reads the
    picture and calls the reply tool, edits are not held up by permission questions, `typst watch` lives as long as the
-   session. If this fails, stop and go back to the person: approach B is the fallback.
+   session.
 2. The plugin, tested with mark files made by hand.
 3. Margin: open a live deck and follow its builds.
 4. Shapes, note box, bubbles, lit changes.
