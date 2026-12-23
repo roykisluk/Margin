@@ -11,6 +11,23 @@ It is a page on claude.ai, and you run your own copy of it on your own account. 
 skill and page that tutor you through building an economic model), and both come from the same author as
 Ceteris (a dashboard for an empirical research project).
 
+## Live slides (the Mac app)
+
+Mark a Typst deck while you read it, and the Claude Code session open in its repository changes it as you go. You need the Mac
+app, `typst`, and Claude Code 2.1.357 or later with the plugin in `plugin/`:
+
+1. In the deck's repository, start `claude --plugin-dir <path to this repository>/plugin` (or set `CLAUDE_CODE_PLUGIN_DIRS` to
+   that folder once, for every session).
+2. Type `/live talk/main.typ`. Claude finds how the deck is built and starts rebuilding it on every change.
+3. In Margin's library, open Edit a Document: the deck is first in the list.
+4. Press a letter, drag, type, Enter: `a` arrow, `l` line, `d` draw, `c` circle, `b` box. Shift-Enter is a new line, Esc cancels,
+   and Enter on an empty note sends the shape alone. With no shape picked, select text and choose Ask Claude.
+5. A bubble at the mark turns while Claude works, then shows a tick, an answer or a warning. Click it to read, reply, undo the
+   change, send it again or clear it. The page stays where it is, and what changed lights up for two seconds.
+6. `/live stop` ends it and asks Claude to commit. After Escape in the session, marks wait until you write something there.
+
+The marked pages' text and pictures go to Claude with each mark.
+
 ## Why it needs Claude
 
 The page is a claude.ai artifact and runs only there. Asking the model, saving papers and notes, and storing the

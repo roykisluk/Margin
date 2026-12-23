@@ -527,3 +527,30 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   `PaperTests.testCropWithRoom`, also on a turned page. `Editor.pictures` sends the whole shown page, so it was right already.
   With `main` merged in, everything passed again: `swift test` (47, one skipped), the simulator and Mac Catalyst builds,
   Carrel's build, and all 53 UI tests.
+- 2026-12-23. Live slides (plan `docs/plans/2026-12-23-live-slides-plan.md`): on the Mac, a Typst deck is marked with one-key
+  shapes and typed notes, and the Claude Code session open in its repository changes it. The two sides share a folder,
+  `~/Library/Application Support/Margin/Live/<documentID of the main file's path>/` (formats: `Live.swift` in MarginCore; the
+  other half: `plugin/`, tests `claude plugin test plugin`). Decisions: (1) typst writes `build.pdf` and the plugin renames a
+  finished copy to `deck.pdf`, so Margin never reads half a build. (2) Dates carry milliseconds, as JavaScript writes them;
+  Foundation's `.iso8601` strategy refuses those, so `LiveFolder` has its own. (3) A mark fails only when the turn it entered ends without an answer;
+  one the session refused (after Escape a Stop stands until the person writes) stays waiting and is tried again. (4) Note and
+  bubble are one card over the reader's view, not in the PDF view (its recognizers would take the touches) and not a popover
+  (a build replaces the views it hangs on). (5) Every mark moves with its page, done ones too, for their dots.
+- 2026-12-23. One real round on a copy of a real deck (153 pages, several files): six marks, seven messages with an Undo, all
+  right, none lost, one with a new slide put in before the page in view. From Enter to the new PDF 3.5 to 7.8 s, median 6.1 s: the prompt reaches
+  Claude after 0.2 to 1.8 s, Claude has changed the source 3 to 5.5 s after that, Typst takes 0.1 to 0.5 s, and Margin looks every 0.3 s and reads 153 pages
+  in 0.1 s. A question took 14 s to answer. Finding the source is a small part of Claude's few seconds, so a source-line lookup is not worth building.
+- 2026-12-23. Symptom: the plugin's `/live` prompt never arrived. Root cause: a `command.run` hook may not call
+  `$.prompt.submit` (its own turn would wait on it; the refusal shows only where the promise is caught). Fix: submit from
+  `$.clock.after(100)`.
+- 2026-12-23. XCUITest in the iPad simulator: `typeKey` with a letter reaches the app's key commands, and so does "\n" (with Shift
+  too), but its `.return`, `.enter` and `.escape` keys reach nothing. `LiveTests` uses "\n" and a hidden button that runs the
+  Esc command of whatever has the keys. Not checked by a tool: the real Esc key on the Mac.
+- 2026-12-23. Checking the Mac app with real events without touching the real library: copy the Debug Catalyst build, give the
+  copy another `CFBundleIdentifier`, sign it ad hoc (`codesign -f --deep -s -`), and seed its `recents` with `defaults write`.
+  Never run `-demo` on the Mac, in a copy either: the chats folder is found by its path, so it would be emptied for real. A Debug
+  build has hidden test buttons on the left edge (x under 120): start a drag right of them. Symptom found this way: on the
+  Mac the bubble cut off the last line of an answer. Root cause: a text view's own height was taken before it had its width.
+  Fix: `LiveCard` sets the height itself.
+- 2026-12-23. The clean-check prints what it finds and exits 1: chain the commit to it with `&&`. A made-up home path in a test
+  counts as one.
