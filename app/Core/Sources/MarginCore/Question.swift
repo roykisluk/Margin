@@ -21,6 +21,11 @@ public struct Turn: Codable, Equatable {
 public struct MarkRect: Codable, Equatable {
   public var x, y, w, h: Double
   public init(x: Double, y: Double, w: Double, h: Double) { self.x = x; self.y = y; self.w = w; self.h = h }
+
+  /// The same place in fractions of the page as shown, with room to write (`room`: a share of its width) on both sides.
+  public func shown(room: Double) -> MarkRect {
+    MarkRect(x: (x + room) / (1 + 2 * room), y: y, w: w / (1 + 2 * room), h: h)
+  }
 }
 
 public struct Question: Codable, Identifiable, Equatable {

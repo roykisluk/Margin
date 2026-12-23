@@ -39,4 +39,18 @@ final class PaperTests: XCTestCase {
     // in the crop box: x (20-10)/100 = 0.1 to 0.3, y from the top 0.2 to 0.4
     XCTAssertTrue(isRed(centre(crop(page, MarkRect(x: 0.1, y: 0.2, w: 0.2, h: 0.2)))))
   }
+
+  /// With room to write beside the page (30% of its width on both sides), a box still gives its own part of the page.
+  func testCropWithRoom() {
+    for (turn, box, wide) in [(0, MarkRect(x: 0.1, y: 0.2, w: 0.1, h: 0.2), CGRect(x: -60, y: 0, width: 320, height: 100)),
+                              (90, MarkRect(x: 0.6, y: 0.1, w: 0.2, h: 0.1), CGRect(x: 0, y: -30, width: 200, height: 160))] {
+      let doc = PDFDocument(data: pdfWithSquare(size: CGSize(width: 200, height: 100), red: CGRect(x: 20, y: 60, width: 20, height: 20)))!
+      let page = doc.page(at: 0)!
+      page.rotation = turn
+      page.setBounds(wide, for: .mediaBox)
+      page.setBounds(wide, for: .cropBox)
+      XCTAssertTrue(isRed(centre(crop(page, box.shown(room: 0.3)))), "turned \(turn)")
+      XCTAssertFalse(isRed(centre(crop(page, box))), "turned \(turn)")
+    }
+  }
 }

@@ -1354,7 +1354,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     marks.questions = store.load(pdf)   // its mark shows at once
     chat = r.saved
     showChat()
-    let png = crop(page, q.rect), title = self.title ?? "", repository = recents.list.first { $0.id == pdf }?.repository
+    let png = crop(page, q.rect.shown(room: marks.room)), title = self.title ?? "", repository = recents.list.first { $0.id == pdf }?.repository
     r.task = Task {
       var failure: String?
       let paper = await Task.detached { PDFDocument(url: url).map { Paper(title: title, document: $0) } }.value
