@@ -521,3 +521,9 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
 - 2026-12-23. The Xcode MCP server's `RunCodeSnippet` fails with `Editor.swift` as its context ("missing return in instance
   method expected to return 'T'"): its instrumentation breaks `insist`'s endless loop, which compiles normally. Give it
   another file of the target (`PageMarks.swift` worked).
+- 2026-12-23. Symptom: with Room to Write Beside Pages on, a question about a box sent Claude a picture of the wrong part of
+  the page (noted on 12-21). Root cause: a question's box is in fractions of the page itself, while `crop` measures the page
+  as shown, which the room widens. Fix: `MarkRect.shown(room:)` converts the box in `start`; saved boxes are unchanged. Test:
+  `PaperTests.testCropWithRoom`, also on a turned page. `Editor.pictures` sends the whole shown page, so it was right already.
+  With `main` merged in, everything passed again: `swift test` (47, one skipped), the simulator and Mac Catalyst builds,
+  Carrel's build, and all 53 UI tests.
