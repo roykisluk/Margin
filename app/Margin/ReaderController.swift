@@ -1631,7 +1631,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }()
 
   /// For the UI tests, a live deck: the shape a drag draws; each mark as "page shape state x y dot|shape", x and y its bubble's
-  /// middle in the view; each message as "mark|text"; and how many strokes the last mark has.
+  /// middle in the view; each message as "mark|text"; how many changed parts are lit; and how many strokes the last mark has.
   lazy var liveProbes: [Probe] = [
     ("liveTool", { [weak self] in self?.liveShape?.rawValue ?? "none" }),
     ("liveMarks", { [weak self] in
@@ -1645,6 +1645,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     ("liveMessages", { [weak self] in
       (self?.live?.folder.marks() ?? []).flatMap { m in m.messages.map { "\(m.id)|" + $0.text.replacingOccurrences(of: "\n", with: "⏎") } }.joined(separator: "\n")
     }),
+    ("liveLit", { [weak self] in "\(self?.marks.lit.count ?? 0)" }),
     ("liveStrokes", { [weak self] in "\(self?.live?.marks.last?.strokes.count ?? 0)" }),
   ].enumerated().map { i, e in
     let l = Probe(frame: CGRect(x: 0, y: 420 + 20 * i, width: 200, height: 20))

@@ -1,4 +1,6 @@
 import Foundation
+import CoreGraphics
+import PDFKit
 
 /// Live slides: the files Margin and the Claude Code plugin (`plugin/`) share while a Typst deck is marked on the Mac. One
 /// folder per deck, named by `documentID` of the main file's path: `live.json`, `deck.pdf` and `replies/<id>.json` are
@@ -186,4 +188,54 @@ public func livePageMap(_ old: [(label: String, text: String)], _ new: [(label: 
 public func liveClicks(_ labels: [String]) -> [Int] {
   var seen: [String: Int] = [:]
   return labels.map { seen[$0, default: 0] += 1; return seen[$0]! }
+}
+
+/// The page as shown, small: enough to see what changed on it.
+public func pageImage(_ page: PDFPage, width: Int = 768) -> CGImage? {
+  let box = page.bounds(for: .cropBox), turned = page.rotation % 180 != 0
+  let w = turned ? box.height : box.width, h = turned ? box.width : box.height
+  guard w > 0, h > 0, let c = picture(width, max(1, Int((CGFloat(width) * h / w).rounded()))) else { return nil }
+  c.scaleBy(x: CGFloat(c.width) / w, y: CGFloat(c.height) / h)
+  page.draw(with: .cropBox, to: c)
+  return c.makeImage()
+}
+
+/// The parts of a page that differ between two pictures of it, in fractions from the top left. The pictures are compared in a
+/// grid `cells` wide, and changed cells that touch, or nearly do, make one part. Pictures of different sizes: nothing.
+public func changedRects(_ a: CGImage, _ b: CGImage, cells: Int = 48) -> [MarkRect] {
+  guard a.width == b.width, a.height == b.height, a.width > 0 else { return [] }
+  let side = 8, rows = max(1, Int((Double(cells * a.height) / Double(a.width)).rounded()))   // 8 by 8 pixels to a cell
+  func pixels(_ i: CGImage) -> [UInt8]? {
+    guard let c = picture(cells * side, rows * side) else { return nil }
+    c.draw(i, in: CGRect(x: 0, y: 0, width: c.width, height: c.height))
+    return c.data.map { Array(UnsafeRawBufferPointer(start: $0, count: c.bytesPerRow * c.height)) }
+  }
+  guard let p = pixels(a), let q = pixels(b) else { return [] }
+  let line = p.count / (rows * side)
+  var changed = Set<[Int]>()
+  for y in 0..<rows * side {
+    for x in 0..<cells * side * 4 where abs(Int(p[y * line + x]) - Int(q[y * line + x])) > 24 { changed.insert([x / 4 / side, y / side]) }
+  }
+  var out: [MarkRect] = []
+  while let first = changed.popFirst() {
+    var part = [first], next = 0
+    while next < part.count {
+      let c = part[next]
+      next += 1
+      for dx in -2...2 { for dy in -2...2 { if let n = changed.remove([c[0] + dx, c[1] + dy]) { part.append(n) } } }
+    }
+    let xs = part.map { $0[0] }, ys = part.map { $0[1] }
+    out.append(MarkRect(x: Double(xs.min()!) / Double(cells), y: Double(ys.min()!) / Double(rows),
+                        w: Double(xs.max()! - xs.min()! + 1) / Double(cells), h: Double(ys.max()! - ys.min()! + 1) / Double(rows)))
+  }
+  return out
+}
+
+/// A white picture to draw in.
+private func picture(_ w: Int, _ h: Int) -> CGContext? {
+  let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+  c?.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+  c?.fill(CGRect(x: 0, y: 0, width: w, height: h))
+  return c
 }

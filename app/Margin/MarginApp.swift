@@ -248,13 +248,12 @@ final class StubAnswers: URLProtocol {
 
 #if DEBUG
 /// For the UI tests (`-live`): the plugin's side of a live deck made from the demo PDF, in a temporary folder. It beats every
-/// second until `quiet`; `build` puts a page in front, as an edit might; `answer`, `done` and `fail` answer the last mark;
+/// second until `quiet`; `build` puts a page in front, as an edit might; `editPage` changes page 1's text; `answer`, `done` and `fail` answer the last mark;
 /// `escape` is the Esc key.
 @MainActor final class LiveStandIn {
   static let id = documentID("/repo/talk/main.typ")
   let folder: LiveFolder
   private var beating: Timer?
-  private var added = 0
 
   init(_ reader: ReaderController) {
     ReaderController.canBeLive = true
@@ -265,7 +264,7 @@ final class StubAnswers: URLProtocol {
     try! ReaderController.demoData().write(to: folder.pdf)
     beat()
     beating = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.beat() } }
-    let acts: [(String, () -> Void)] = [("build", { [weak self] in self?.build() }), ("quiet", { [weak self] in self?.beating?.invalidate() }),
+    let acts: [(String, () -> Void)] = [("build", { [weak self] in self?.build() }), ("editPage", { [weak self] in self?.build(edit: true) }), ("quiet", { [weak self] in self?.beating?.invalidate() }),
                                        ("answer", { [weak self] in self?.reply("answer", "Yes, it is. The sentence names the wage, the price and the productivity, in that order, and the figure beside it shows the same three.") }),
                                        ("done", { [weak self] in self?.reply("done", "Cut.") }), ("fail", { [weak self] in self?.reply("failed", "Could not.") }),
                                        ("escape", Self.escape)]
@@ -301,9 +300,9 @@ final class StubAnswers: URLProtocol {
     try! JSONEncoder().encode(r).write(to: folder.url.appendingPathComponent("replies/\(m.id).json"), options: .atomic)
   }
 
-  private func build() {
+  private func build(edit: Bool = false) {
     let doc = PDFDocument(url: folder.pdf)!, page = PDFDocument(data: ReaderController.demoData(edited: true))!.page(at: 0)!
-    added += 1
+    if edit { doc.removePage(at: 0) }
     doc.insert(page, at: 0)
     try! doc.dataRepresentation()!.write(to: folder.pdf, options: .atomic)
   }

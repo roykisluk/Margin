@@ -231,4 +231,13 @@ final class LiveTests: XCTestCase {
     enter()
     wait("liveMarks", "BEGINSWITH", "0 text waiting")
   }
+
+  func testChangedPartsLightUp() {
+    launch()
+    XCTAssertEqual(app.staticTexts["liveLit"].label, "0")
+    app.buttons["editPage"].tap()
+    let lit = expectation(for: NSPredicate(format: "label != '0'"), evaluatedWith: app.staticTexts["liveLit"])
+    wait(for: [lit], timeout: 5)
+    wait("liveLit", "==", "0", 5)
+  }
 }

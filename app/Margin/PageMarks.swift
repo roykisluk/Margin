@@ -75,6 +75,8 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
 
   /// A live deck's marks (`LiveMarks`), over everything else on their pages.
   var live: [LiveShown] = [] { didSet { overlays.allObjects.forEach { $0.reload() } } }
+  /// The parts of a live deck's pages that the last build changed, lit for a moment.
+  var lit: [(page: Int, rect: MarkRect)] = [] { didSet { overlays.allObjects.forEach { $0.reload() } } }
   var onLiveTap: (String) -> Void = { _ in }
 
   var onChange = {}
@@ -163,6 +165,10 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
         m.isUserInteractionEnabled = marks.pen == nil   // in Pen and Eraser the Pencil writes over a question's box too
         canvas.addSubview(m)
       }
+      for l in marks.lit where l.page == i {
+        let v = Glow(l.rect)
+        canvas.insertSubview(v, belowSubview: ink)
+      }
       for s in marks.live where s.mark.page == i {
         if s.showsShape { canvas.addSubview(LiveShapeView(s)) }
         if s.state == "draft" { continue }
@@ -207,6 +213,7 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       let size = canvas.bounds.size, side = self.side, w = size.width - 2 * side   // the page itself, without the room
       func frame(_ r: MarkRect) -> CGRect { CGRect(x: side + r.x * w, y: r.y * size.height, width: r.w * w, height: r.h * size.height) }
       for case let v as Shade in canvas.subviews { v.frame = frame(v.rect) }
+      for case let v as Glow in canvas.subviews { v.frame = frame(v.rect); v.layer.cornerRadius = 4 * k }
       // Sharp ink: drawn at page points and then magnified with the page, it was blurred at any scale above 1. So
       // the canvas is as big as the page is on screen, shrunk back by the same factor, and zoomed in by it, which
       // keeps its drawing in page points (as PencilKit's own zooming does). Capped at 2, which covers fit width on
@@ -240,6 +247,19 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       let v = super.hitTest(p, with: e)
       return v === self || v === canvas ? nil : v
     }
+  }
+
+  /// A part of the page that a build changed.
+  final class Glow: UIView {
+    let rect: MarkRect
+    init(_ rect: MarkRect) {
+      self.rect = rect
+      super.init(frame: .zero)
+      backgroundColor = .systemYellow.withAlphaComponent(0.35)
+      layer.compositingFilter = "multiplyBlendMode"
+      isUserInteractionEnabled = false
+    }
+    required init?(coder: NSCoder) { fatalError() }
   }
 
   /// One line of a highlight, multiplied over the text as a highlighter pen would be.

@@ -45,7 +45,7 @@ import MarginCore
     render()
   }
 
-  func close() { timer?.invalidate(); timer = nil }
+  func close() { timer?.invalidate(); timer = nil; reader.marks.lit = [] }
 
   // MARK: looking at the folder
 
@@ -85,6 +85,7 @@ import MarginCore
   /// The new build in the old one's place; ink, highlights, marks and the place go along with their pages.
   private func put(_ n: Build) {
     guard reader.live === self, let old = shown, let doc = PDFDocument(data: n.data) else { return }
+    reader.marks.lit = []
     reader.marks.flush()
     let map = livePageMap(old.pages, n.pages)
     func to(_ p: Int) -> Int { p < map.count ? map[p] : min(p, n.pages.count - 1) }
@@ -97,6 +98,27 @@ import MarginCore
     shown = n
     reader.replace(doc, page: to)
     reader.liveMarks.refresh()
+    light(old, n, to)
+  }
+
+  /// What changed on the pages in view is lit for 2 seconds. The pictures are made from the files, off the main thread.
+  private func light(_ old: Build, _ new: Build, _ to: (Int) -> Int) {
+    let seen = Set(reader.pdfView.visiblePages.compactMap { reader.pdfView.document?.index(for: $0) })
+    let pairs = old.pages.indices.map { ($0, to($0)) }.filter { seen.contains($0.1) }
+    let a = old.data, b = new.data
+    Task {
+      let parts = await Task.detached { () -> [(page: Int, rect: MarkRect)] in
+        guard let a = PDFDocument(data: a), let b = PDFDocument(data: b) else { return [] }
+        return pairs.flatMap { i, j -> [(page: Int, rect: MarkRect)] in
+          guard let p = a.page(at: i).flatMap({ pageImage($0) }), let q = b.page(at: j).flatMap({ pageImage($0) }) else { return [] }
+          return changedRects(p, q).map { (j, $0) }
+        }
+      }.value
+      guard shown?.data == b, reader.live === self, !parts.isEmpty else { return }   // no newer build came in meanwhile
+      reader.marks.lit = parts
+      try? await Task.sleep(for: .seconds(2))
+      if shown?.data == b { reader.marks.lit = [] }
+    }
   }
 
   nonisolated static func pages(_ data: Data) -> [Page]? {
