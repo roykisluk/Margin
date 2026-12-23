@@ -45,7 +45,7 @@ final class RequestTests: XCTestCase {
 
   func testSettings() {
     let b = body(question(), "u1")
-    XCTAssertEqual(b["model"] as? String, "claude-opus-5-5")
+    XCTAssertEqual(b["model"] as? String, "claude-opus-5-6")
     XCTAssertEqual(b["stream"] as? Bool, true)
     XCTAssertEqual((b["output_config"] as? [String: String])?["effort"], "medium")
     XCTAssertEqual(b["fallbacks"] as? String, "default")

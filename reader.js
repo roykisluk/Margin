@@ -38,8 +38,8 @@ const MARKUP = `
   <label class="toggle" title="Short answers: a few sentences, only the key equation"><input type="checkbox" data-r="concise"> Concise</label>
   <label class="toggle edit" title="New boxes become change requests: saved for Claude Code to apply, not answered here"><input type="checkbox" data-r="editMode"> Edit mode</label>
   <select class="btn" data-r="modelSel" aria-label="Model used for answers" title="Model used for new answers">
-    <option value="opus" title="Most careful">Opus 5.5</option>
-    <option value="sonnet" title="Faster">Sonnet 5.5</option>
+    <option value="opus" title="Most careful">Opus 5.6</option>
+    <option value="sonnet" title="Faster">Sonnet 5.6</option>
   </select>
 </header>
 <aside class="side" data-r="side">
@@ -82,8 +82,8 @@ function mount(host, opts) {
   $("histDefault").onchange = (e) => LS.set("mq.hist", e.target.checked);
 
   const MODELS = {
-    opus: { id: "claude-opus-5-5", tier: "complex", label: "Opus 5.5" },
-    sonnet: { id: "claude-sonnet-5-5", tier: "default", label: "Sonnet 5.5" },
+    opus: { id: "claude-opus-5-6", tier: "complex", label: "Opus 5.6" },
+    sonnet: { id: "claude-sonnet-5-6", tier: "default", label: "Sonnet 5.6" },
   };
   S.model = MODELS[LS.get("mq.model", "opus")] ? LS.get("mq.model", "opus") : "opus";
   $("modelSel").value = S.model;
