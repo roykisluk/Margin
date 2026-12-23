@@ -248,7 +248,8 @@ final class StubAnswers: URLProtocol {
 
 #if DEBUG
 /// For the UI tests (`-live`): the plugin's side of a live deck made from the demo PDF, in a temporary folder. It beats every
-/// second until `quiet`; `build` puts a page in front, as an edit might.
+/// second until `quiet`; `build` puts a page in front, as an edit might; `answer`, `done` and `fail` answer the last mark;
+/// `escape` is the Esc key.
 @MainActor final class LiveStandIn {
   static let id = documentID("/repo/talk/main.typ")
   let folder: LiveFolder
@@ -264,7 +265,10 @@ final class StubAnswers: URLProtocol {
     try! ReaderController.demoData().write(to: folder.pdf)
     beat()
     beating = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.beat() } }
-    let acts: [(String, () -> Void)] = [("build", { [weak self] in self?.build() }), ("quiet", { [weak self] in self?.beating?.invalidate() })]
+    let acts: [(String, () -> Void)] = [("build", { [weak self] in self?.build() }), ("quiet", { [weak self] in self?.beating?.invalidate() }),
+                                       ("answer", { [weak self] in self?.reply("answer", "Yes, it is.") }),
+                                       ("done", { [weak self] in self?.reply("done", "Cut.") }), ("fail", { [weak self] in self?.reply("failed", "Could not.") }),
+                                       ("escape", Self.escape)]
     for (i, (name, act)) in acts.enumerated() {
       let b = UIButton(type: .system, primaryAction: UIAction(title: name) { _ in act() })
       b.frame = CGRect(x: 0, y: 300 + 24 * i, width: 120, height: 20)
@@ -279,6 +283,22 @@ final class StubAnswers: URLProtocol {
     let now = Date().formatted(.iso8601)
     try! Data(#"{"main":"/repo/talk/main.typ","root":"/repo","session":"s","beat":"\#(now)"}"#.utf8)
       .write(to: folder.url.appendingPathComponent("live.json"), options: .atomic)
+  }
+
+  /// XCUITest cannot press Esc on an iPad: this runs the first Esc command that the responder chain offers, as UIKit does.
+  private static func escape() {
+    var r = UIResponder.first
+    while let now = r {
+      if let c = now.keyCommands?.first(where: { $0.input == UIKeyCommand.inputEscape }) { _ = now.perform(c.action, with: c); return }
+      r = now.next
+    }
+  }
+
+  /// Claude's answer to the last mark's newest message.
+  private func reply(_ state: String, _ text: String) {
+    guard let m = folder.marks().last, let to = m.messages.last?.id else { return }
+    let r = LiveReply(state: state, turns: (folder.replies()[m.id]?.turns ?? []) + [.init(to: to, text: text)])
+    try! JSONEncoder().encode(r).write(to: folder.url.appendingPathComponent("replies/\(m.id).json"), options: .atomic)
   }
 
   private func build() {

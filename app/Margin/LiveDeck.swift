@@ -13,7 +13,6 @@ import MarginCore
   private(set) var marks: [LiveMark]
   private(set) var replies: [String: LiveReply]
   private(set) var info: LiveInfo?
-  var onChange: () -> Void = {}
   private var unsaved: [(mark: LiveMark, picture: Data?, marked: Data?)] = []
   private var problem: String?          // why the last mark could not be saved
 
@@ -54,8 +53,11 @@ import MarginCore
   private func look() {
     for u in unsaved { save(u.mark, u.picture, u.marked) }
     let r = folder.replies(), i = folder.info()
-    if r != replies { replies = r; onChange() }
+    if r != replies { replies = r; reader.liveMarks.refresh() }
     if let i { info = i }                // a damaged one is read again at the next look
+    if let i, i.beat.timeIntervalSince1970 < 1 {   // live mode was ended: what is done needs no dot any more
+      for var m in marks where m.cleared != true && state(m) == "done" { m.cleared = true; save(m) }
+    }
     readBuild()
     if let n = next, !reader.busy, !reader.typing { next = nil; put(n) }
     render()
@@ -94,7 +96,7 @@ import MarginCore
     }
     shown = n
     reader.replace(doc, page: to)
-    onChange()
+    reader.liveMarks.refresh()
   }
 
   nonisolated static func pages(_ data: Data) -> [Page]? {
@@ -116,7 +118,7 @@ import MarginCore
       unsaved.append((m, p, q))
       problem = error.localizedDescription
     }
-    onChange()
+    reader.liveMarks.refresh()
   }
 
   func state(_ m: LiveMark) -> String { liveState(m, replies[m.id]) }

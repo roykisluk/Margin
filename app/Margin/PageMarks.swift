@@ -73,6 +73,10 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
   /// view moves them over by the room on the left. Ink may lie in the room (x below 0 or past the page's width).
   var room: CGFloat = 0 { didSet { overlays.allObjects.forEach { $0.loadInk(); $0.setNeedsLayout() } } }
 
+  /// A live deck's marks (`LiveMarks`), over everything else on their pages.
+  var live: [LiveShown] = [] { didSet { overlays.allObjects.forEach { $0.reload() } } }
+  var onLiveTap: (String) -> Void = { _ in }
+
   var onChange = {}
 
   func refresh() {
@@ -94,6 +98,7 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
   /// What a tap at `p` (in `view`'s points) is on: the topmost question's box, its number's tab included and with a few
   /// points of slack, else a highlight's line.
   func hit(at p: CGPoint, in view: UIView) -> UIView? {
+    if let b = shownBubbles.last(where: { $0.convert($0.bounds, to: view).insetBy(dx: -4, dy: -4).contains(p) }) { return b }
     let box = shown.last { m in
       m.convert(m.bounds.union(m.number.frame), to: view).insetBy(dx: -4, dy: -4).contains(p)
     }
@@ -103,6 +108,7 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
   /// The marks on screen now (pages PDFKit has not laid out have none).
   var shown: [Mark] { overlays.allObjects.flatMap { $0.canvas.subviews.compactMap { $0 as? Mark } } }
   var shownShades: [Shade] { overlays.allObjects.flatMap { $0.canvas.subviews.compactMap { $0 as? Shade } } }
+  var shownBubbles: [LiveBubble] { overlays.allObjects.flatMap { $0.canvas.subviews.compactMap { $0 as? LiveBubble } } }
   var shownInk: [(page: Int, canvas: PKCanvasView)] {
     overlays.allObjects.compactMap { o in o.index.map { ($0, o.ink) } }.sorted { $0.page < $1.page }
   }
@@ -156,6 +162,13 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
         m.onTap = { [weak marks, weak page] in if let page { marks?.onOpen(q.id, page) } }
         m.isUserInteractionEnabled = marks.pen == nil   // in Pen and Eraser the Pencil writes over a question's box too
         canvas.addSubview(m)
+      }
+      for s in marks.live where s.mark.page == i {
+        if s.showsShape { canvas.addSubview(LiveShapeView(s)) }
+        if s.state == "draft" { continue }
+        let b = LiveBubble(s)
+        b.onTap = { [weak marks] in marks?.onLiveTap(s.mark.id) }
+        canvas.addSubview(b)
       }
       setNeedsLayout()
     }
@@ -218,6 +231,9 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
         m.number.transform = CGAffineTransform(scaleX: k, y: k)
         m.number.center = CGPoint(x: (m.number.bounds.width / 2 - 2) * k, y: -12 * k)
       }
+      func at(_ p: LivePoint) -> CGPoint { CGPoint(x: side + p.x * w, y: p.y * size.height) }
+      for case let v as LiveShapeView in canvas.subviews { v.frame = canvas.bounds; v.layOut(at, k) }
+      for case let b as LiveBubble in canvas.subviews { b.layOut(at, k, in: size.width) }
     }
 
     override func hitTest(_ p: CGPoint, with e: UIEvent?) -> UIView? {

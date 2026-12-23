@@ -39,7 +39,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   static let pencilTypes: [UITouch.TouchType] = fingerPencil ? [.pencil, .direct] : [.pencil]
   lazy var boxItem = UIBarButtonItem(title: "Box", image: UIImage(systemName: "square.dashed"), primaryAction: UIAction { [weak self] _ in
     guard let self else { return }
-    if tool == .ask { boxMode.toggle() } else { tool = .ask; boxMode = true }
+    if live != nil { liveShape = liveShape == .box ? nil : .box } else if tool == .ask { boxMode.toggle() } else { tool = .ask; boxMode = true }
   })
 
   // MARK: tools
@@ -49,7 +49,17 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   var history = ToolHistory()
   var tool: Tool {
     get { history.current }
-    set { history.pick(newValue); toolChanged() }
+    set {
+      history.pick(newValue)
+      if liveShape != nil { liveShape = nil } else { toolChanged() }
+    }
+  }
+  /// The shape a drag draws on a live deck; nil: a drag selects text, or does what the tool says.
+  var liveShape: LiveShape? {
+    didSet {
+      if liveShape != nil { history.pick(.ask) }
+      toolChanged()
+    }
   }
   static let colors = ["yellow", "green", "pink", "blue"]
   var color = "yellow" { didSet { toolChanged() } }
@@ -60,11 +70,12 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   ]))
 
   func toolChanged() {
-    pencilPan.isEnabled = tool == .ask
+    pencilPan.isEnabled = tool == .ask && live == nil
+    liveMarks.pan.isEnabled = live != nil && liveShape != nil
     highlightPan.isEnabled = tool == .highlight
     inkPan.isEnabled = tool == .pen || tool == .eraser
     laserPan.isEnabled = tool == .laser
-    boxMode = tool == .ask && Self.mac   // also sets the scroll pan's touches for the tool
+    boxMode = tool == .ask && Self.mac && live == nil   // also sets the scroll pan's touches for the tool
     switch tool {
     case .pen: marks.pen = PKInkingTool(.pen, color: Self.uiColor(color, ink: true), width: inkWide ? 6 : 2.5)
     case .eraser: marks.pen = PKEraserTool(.vector)
@@ -76,9 +87,41 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
                                                     .pen: ("Pen", "pencil.tip"), .eraser: ("Eraser", "eraser"),
                                                     .laser: ("Laser", "light.max")]
 
+  static let shapes: [(key: String, shape: LiveShape, icon: String)] = [
+    ("a", .arrow, "arrow.up.right"), ("l", .line, "line.diagonal"), ("d", .draw, "scribble"), ("c", .circle, "circle"), ("b", .box, "square.dashed"),
+  ]
+
+  // MARK: a live deck's keys
+
+  /// One letter picks a shape, Esc puts it away: on a live deck only, and only while no text has the keys.
+  override var canBecomeFirstResponder: Bool { live != nil }
+  override var keyCommands: [UIKeyCommand]? {
+    guard live != nil, liveMarks.card?.input.isFirstResponder != true, presentedViewController == nil, !textHasKeys else { return super.keyCommands }
+    let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapeLive))
+    return [esc] + (typing ? [] : Self.shapes.map { UIKeyCommand(input: $0.key, modifierFlags: [], action: #selector(pickShape)) })
+  }
+
+  /// The search field, or the chat. The PDF's own view counts as text too, but nothing is typed there.
+  private var textHasKeys: Bool {
+    guard let v = UIResponder.first as? UIView, v is UITextInput else { return false }
+    return !v.isDescendant(of: pdfView)
+  }
+
+  @objc private func pickShape(_ k: UIKeyCommand) { liveShape = Self.shapes.first { $0.key == k.input }?.shape }
+
+  @objc private func escapeLive() {
+    if liveMarks.draft != nil { liveMarks.cancel() } else if !liveMarks.closeBubble() { liveShape = nil }
+  }
+
   func toolsMenu() -> [UIMenuElement] {
     let names = Self.toolNames
-    let tools = Tool.allCases.map { t in
+    // on a live deck the shapes take the place of the box and the pen
+    let shapes = live == nil ? [] : Self.shapes.map { key, s, icon in
+      UIAction(title: "\(s.rawValue.capitalized) (\(key.uppercased()))", image: UIImage(systemName: icon), state: s == liveShape ? .on : .off) { [weak self] _ in
+        self?.liveShape = s
+      }
+    }
+    let tools = shapes + Tool.allCases.filter { live == nil || ($0 != .ask && $0 != .pen) }.map { t in
       UIAction(title: names[t]!.0, image: UIImage(systemName: names[t]!.1), state: t == tool ? .on : .off) { [weak self] _ in self?.tool = t }
     }
     let colors = Self.colors.map { c in
@@ -155,8 +198,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       assert(scrollPan != nil, "PDFKit's scroll view moved: two fingers would not scroll in Box mode")
       fingerPan.isEnabled = boxMode
       // on the Mac a mouse drag annotates in the other tools, so there too it must not also scroll
-      scrollPan?.minimumNumberOfTouches = boxMode || (Self.mac && tool != .ask) || Self.fingerPencil ? 2 : 1
-      boxItem.isSelected = boxMode
+      scrollPan?.minimumNumberOfTouches = boxMode || liveShape != nil || (Self.mac && tool != .ask) || Self.fingerPencil ? 2 : 1
+      boxItem.isSelected = boxMode || liveShape == .box
     }
   }
 
@@ -177,6 +220,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       guard let self else { return }
       marks.scale = pdfView.scaleFactor
       guide.update()
+      liveMarks.place()
     }
     marks.onOpen = { [weak self] id, _ in
       guard let self, let pdf = current?.id, let q = store.load(pdf).first(where: { $0.id == id }) else { return }
@@ -194,6 +238,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       guard let self, let pdf = current?.id else { return }
       try? annotations.saveInk(PageInk(page: page, data: data), pdf)
     }
+    marks.onLiveTap = { [weak self] id in self?.liveMarks.tapped(id) }
     panel.onMessage = { [weak self] in self?.handle($0) }
     setUpColumn()
 
@@ -223,6 +268,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     laserPan.isEnabled = false
     laserPan.addTarget(self, action: #selector(pointLaser))
     pdfView.addGestureRecognizer(laserPan)
+    liveMarks.pan.allowedTouchTypes = fingerPan.allowedTouchTypes
+    liveMarks.pan.maximumNumberOfTouches = 1
+    liveMarks.pan.wins = true
+    liveMarks.pan.isEnabled = false
+    pdfView.addGestureRecognizer(liveMarks.pan)
     view.addSubview(laser)
     boxView.layer.borderColor = UIColor.systemBlue.cgColor
     boxView.layer.borderWidth = 2
@@ -334,7 +384,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// The person is writing (or has just stopped), scrolling or zooming.
   var busy: Bool {
     let sv = scrollPan?.view as? UIScrollView
-    return marks.writing || Date().timeIntervalSince(marks.lastWrite) < 1.5
+    return marks.writing || liveMarks.drawing || Date().timeIntervalSince(marks.lastWrite) < 1.5
       || sv.map { $0.isTracking || $0.isDecelerating || $0.isZooming } ?? false
   }
 
@@ -371,11 +421,13 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       guard live !== oldValue else { return }
       oldValue?.close()
       editBar.isHidden = true
-      toolChanged()
+      liveShape = nil
+      liveMarks.reset()
     }
   }
   /// On the Mac only, where the session is; the UI tests' `-live` turns it on in the simulator.
   static var canBeLive = mac
+  lazy var liveMarks = LiveMarks(self)
 
   func openLive(_ id: String) {
     let folder = LiveFolder(LiveDeck.root.appendingPathComponent(id))
@@ -385,7 +437,12 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }
 
   /// Something is being typed at a mark: a new build waits, and letters are letters.
-  var typing: Bool { false }
+  var typing: Bool { liveMarks.typing }
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    if live != nil { becomeFirstResponder() }
+  }
 
   /// A new build of the shown document takes its place, at the same place; `page`: where each old page is now. The open
   /// question and an answer being written move along.
@@ -453,7 +510,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       let v = columnPan.velocity(in: view)
       return v.x > abs(v.y)
     }
-    return (!boxMode || g === click) && (pdfView.currentSelection?.string ?? "").isEmpty
+    return (!(boxMode || liveShape != nil) || g === click) && (pdfView.currentSelection?.string ?? "").isEmpty
   }
 
   /// The page's and the column's own scrolling wait until a drag is known not to move the column.
@@ -469,7 +526,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   @objc func tapPage(_ g: UITapGestureRecognizer) {
     let p = g.location(in: pdfView), hit = marks.hit(at: p, in: pdfView)
-    if let m = hit as? PageMarks.Mark {
+    if let b = hit as? LiveBubble {
+      b.onTap()
+    } else if let m = hit as? PageMarks.Mark {
       m.onTap()
     } else if let v = hit as? PageMarks.Shade {
       if tool == .eraser { changeHighlights(remove: [v.highlight], name: "Erase Highlight") } else { v.onTap() }
@@ -477,6 +536,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }
 
   @objc func toggleBars() {
+    if liveMarks.closeBubble() { return }
     if columnOpen { return setColumn(false) }
     guard let nav = navigationController else { return }
     let hide = !nav.isNavigationBarHidden
@@ -641,6 +701,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
           if let live {
             tool = .ask
             live.opened(data)
+            becomeFirstResponder()
           }
         }
       }
@@ -713,6 +774,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     scrolling = (pdfView.subviews.first { $0 is UIScrollView } as? UIScrollView)?.observe(\.contentOffset) { [weak self] sv, _ in
       self?.keepAxes(sv)
       self?.guide.update()
+      self?.liveMarks.place()
       DispatchQueue.main.async { self?.placeChanged() }
     }
   }
@@ -810,6 +872,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     _ = laserProbe
     _ = highlightsProbe
     _ = inkProbe
+    _ = liveProbes
     placeLabel.text = place().map { String(format: "%d %.0f %.2f", $0.page, $0.y, $0.scale) }
     #endif
   }
@@ -862,6 +925,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   @objc func askSelection() {
     guard let sel = pdfView.currentSelection, let page = sel.pages.first else { return }
+    if live != nil { return liveMarks.ask(sel) }
     ask(page, pdfView.convert(sel.bounds(for: page), from: page), text: sel.string ?? "")
   }
 
@@ -1214,7 +1278,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
   }
 
-  @objc func closeColumn() { if columnOpen { setColumn(false) } }
+  @objc func closeColumn() { if liveMarks.closeBubble() { return }; if columnOpen { setColumn(false) } }
 
   /// The column follows the finger: in from the right edge, or out to the right. Let go past halfway, or with a flick,
   /// and it finishes the move; otherwise it goes back.
@@ -1564,6 +1628,32 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     view.addSubview(l)
     return l
   }()
+
+  /// For the UI tests, a live deck: the shape a drag draws; each mark as "page shape state x y dot|shape", x and y its bubble's
+  /// middle in the view; each message as "mark|text"; and how many strokes the last mark has.
+  lazy var liveProbes: [Probe] = [
+    ("liveTool", { [weak self] in self?.liveShape?.rawValue ?? "none" }),
+    ("liveMarks", { [weak self] in
+      guard let self else { return "" }
+      return marks.live.map { s in
+        let b = self.marks.shownBubbles.first { $0.shown.mark.id == s.mark.id }
+        let c = b.map { $0.superview!.convert($0.center, to: self.view) } ?? .zero
+        return String(format: "%d %@ %@ %.0f %.0f %@", s.mark.page, s.mark.shape.rawValue, s.state, c.x, c.y, s.showsShape ? "shape" : "dot")
+      }.joined(separator: "\n")
+    }),
+    ("liveMessages", { [weak self] in
+      (self?.live?.folder.marks() ?? []).flatMap { m in m.messages.map { "\(m.id)|" + $0.text.replacingOccurrences(of: "\n", with: "⏎") } }.joined(separator: "\n")
+    }),
+    ("liveStrokes", { [weak self] in "\(self?.live?.marks.last?.strokes.count ?? 0)" }),
+  ].enumerated().map { i, e in
+    let l = Probe(frame: CGRect(x: 0, y: 420 + 20 * i, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = e.0
+    l.accessibilityIdentifier = e.0
+    l.read = e.1
+    view.addSubview(l)
+    return l
+  }
 
   /// For the UI tests: each page shown with ink, as "page strokes".
   lazy var inkProbe: Probe = {

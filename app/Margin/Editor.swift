@@ -126,26 +126,34 @@ import MarginCore
   /// The page as shown (with the room beside it: a note may be written there), and the same with the marks. JPEG, at most
   /// 1800 pixels: a slide with a photo is several MB as a PNG, more than a request may carry.
   static func pictures(_ page: PDFPage, _ drawing: PKDrawing, room: CGFloat) -> (Data, Data)? {
+    pictures(page, encode: { $0.jpegData(compressionQuality: 0.85) }) { size, k in
+      let W = size.width / k, H = size.height / k
+      var ink = UIImage()
+      UITraitCollection(userInterfaceStyle: .light).performAsCurrent {   // in dark mode PencilKit turns dark ink light
+        ink = drawing.image(from: CGRect(x: -W * room / (1 + 2 * room), y: 0, width: W, height: H), scale: k)
+      }
+      ink.draw(in: CGRect(origin: .zero, size: size))
+    }
+  }
+
+  /// The page as shown, and the same with `marks` drawn on it: they get the picture's size and its pixels per page point.
+  static func pictures(_ page: PDFPage, encode: (UIImage) -> Data?, marks: (CGSize, CGFloat) -> Void) -> (Data, Data)? {
     guard let sheet = UIImage(data: crop(page, MarkRect(x: 0, y: 0, w: 1, h: 1))) else { return nil }
     let box = page.bounds(for: .cropBox), turned = page.rotation % 180 != 0
     let W = turned ? box.height : box.width, H = turned ? box.width : box.height
     let k = min(1800 / max(W, H), sheet.size.width / W)
     let size = CGSize(width: (W * k).rounded(), height: (H * k).rounded())
-    var ink = UIImage()
-    UITraitCollection(userInterfaceStyle: .light).performAsCurrent {   // in dark mode PencilKit turns dark ink light
-      ink = drawing.image(from: CGRect(x: -W * room / (1 + 2 * room), y: 0, width: W, height: H), scale: k)
-    }
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     format.opaque = true
-    func jpeg(_ marks: Bool) -> Data {
-      UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.85) { _ in
-        let all = CGRect(origin: .zero, size: size)
-        sheet.draw(in: all)
-        if marks { ink.draw(in: all) }
-      }
+    func picture(_ with: Bool) -> Data? {
+      encode(UIGraphicsImageRenderer(size: size, format: format).image { _ in
+        sheet.draw(in: CGRect(origin: .zero, size: size))
+        if with { marks(size, k) }
+      })
     }
-    return (jpeg(false), jpeg(true))
+    guard let clean = picture(false), let marked = picture(true) else { return nil }
+    return (clean, marked)
   }
 
   // MARK: rounds

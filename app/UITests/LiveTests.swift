@@ -56,4 +56,178 @@ final class LiveTests: XCTestCase {
     live.tap()
     wait("place", "BEGINSWITH", "0 ")
   }
+
+  // MARK: shapes, notes and bubbles
+
+  func key(_ k: String, _ m: XCUIElement.KeyModifierFlags = []) { app.typeKey(k, modifierFlags: m) }
+  func enter() { key("\n") }        // XCUITest's own Return, Enter and Esc keys do not reach an iPad app
+  func escape() { app.buttons["escape"].tap() }   // runs the Esc command of whatever has the keys
+
+  func drag(_ a: CGVector = CGVector(dx: 0.3, dy: 0.35), _ b: CGVector = CGVector(dx: 0.6, dy: 0.45)) {
+    app.coordinate(withNormalizedOffset: a).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: b))
+  }
+
+  var note: XCUIElement { app.textViews["liveNote"] }
+
+  /// "page shape state x y dot|shape" for each mark; x and y are its bubble's middle.
+  func marks() -> [[String]] {
+    app.staticTexts["liveMarks"].label.split(separator: "\n").map { $0.split(separator: " ").map(String.init) }
+  }
+
+  /// What the person wrote, as the mark files have it: one line per message, "mark|message".
+  func messages() -> [String] { app.staticTexts["liveMessages"].label.split(separator: "\n").map(String.init) }
+
+  func tapBubble() {
+    let m = marks()[0]
+    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: Double(m[3])!, dy: Double(m[4])!)).tap()
+  }
+
+  func testKeysPickShapes() {
+    launch()
+    wait("liveTool", "==", "none")
+    for (k, shape) in [("a", "arrow"), ("l", "line"), ("d", "draw"), ("c", "circle"), ("b", "box")] {
+      key(k)
+      wait("liveTool", "==", shape)
+    }
+    escape()
+    wait("liveTool", "==", "none")
+  }
+
+  func testKeysDoNothingInAPaper() {
+    app.launchArguments = ["-demo"]
+    app.launch()
+    wait("tool", "BEGINSWITH", "ask")
+    key("b")
+    key("a")
+    sleep(1)
+    XCTAssertEqual(app.staticTexts["liveTool"].label, "none")
+  }
+
+  func testLettersInANote() {
+    launch()
+    key("b")
+    drag()
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    note.typeText("a bad call")
+    XCTAssertEqual(app.staticTexts["liveTool"].label, "box")
+    enter()
+    wait("liveMessages", "ENDSWITH", "|a bad call")
+    XCTAssertEqual(marks().map { Array($0[0...2]) }, [["0", "box", "waiting"]])
+  }
+
+  func testEnterAndEscape() {
+    launch()
+    key("b")
+    drag()
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    note.typeText("one")
+    key("\n", .shift)
+    note.typeText("two")
+    enter()
+    wait("liveMessages", "ENDSWITH", "|one⏎two")
+    XCTAssertTrue(note.waitForNonExistence(timeout: 5))
+    drag(CGVector(dx: 0.3, dy: 0.6), CGVector(dx: 0.6, dy: 0.7))
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    note.typeText("no")
+    escape()
+    XCTAssertTrue(note.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(marks().count, 1)
+    XCTAssertEqual(app.staticTexts["liveTool"].label, "box")   // the first Esc ends the note only
+    drag(CGVector(dx: 0.3, dy: 0.6), CGVector(dx: 0.6, dy: 0.7))
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    enter()   // an empty note is sent as it is
+    XCTAssertTrue(note.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(messages().count, 2)
+  }
+
+  func testDrawTakesSeveralStrokes() {
+    launch()
+    key("d")
+    drag()
+    drag(CGVector(dx: 0.3, dy: 0.5), CGVector(dx: 0.6, dy: 0.5))
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    enter()
+    wait("liveMarks", "BEGINSWITH", "0 draw waiting")
+    XCTAssertEqual(marks().count, 1)
+    XCTAssertEqual(app.staticTexts["liveStrokes"].label, "2")
+  }
+
+  func testBuildWhileTyping() {
+    launch()
+    key("b")
+    drag()
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    note.typeText("keep ")
+    app.buttons["build"].tap()
+    sleep(2)
+    XCTAssertTrue(app.staticTexts["place"].label.hasPrefix("0 "))   // the new build waits
+    note.typeText("this")
+    enter()
+    wait("place", "BEGINSWITH", "1 ")
+    wait("liveMarks", "BEGINSWITH", "1 box waiting")
+    XCTAssertEqual(messages().map { $0.split(separator: "|")[1] }, ["keep this"])
+  }
+
+  func testBubble() {
+    launch()
+    key("b")
+    drag()
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    note.typeText("is this clear?")
+    enter()
+    wait("liveMarks", "BEGINSWITH", "0 box waiting")
+    app.buttons["answer"].tap()
+    wait("liveMarks", "BEGINSWITH", "0 box answer")
+    XCTAssertEqual(marks()[0][5], "shape")
+    tapBubble()
+    let thread = app.textViews["liveThread"]
+    XCTAssertTrue(thread.waitForExistence(timeout: 5))
+    XCTAssertTrue((thread.value as? String ?? "").contains("Yes, it is."))
+    let field = app.textViews["liveReply"]
+    field.tap()
+    field.typeText("then cut it")
+    XCTAssertEqual(app.staticTexts["liveTool"].label, "box")
+    enter()
+    wait("liveMessages", "ENDSWITH", "|then cut it")
+    XCTAssertEqual(messages().count, 2)
+    app.buttons["done"].tap()
+    wait("liveMarks", "BEGINSWITH", "0 box done")
+    escape()   // the bubble closes, and the shape goes
+    wait("liveMarks", "ENDSWITH", "dot")
+    tapBubble()
+    wait("liveMarks", "ENDSWITH", "shape")
+    app.buttons["Undo Change"].tap()
+    wait("liveMessages", "ENDSWITH", "|Undo this change.")
+  }
+
+  func testFailedMarkIsSentAgain() {
+    launch()
+    key("a")
+    drag()
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    enter()
+    wait("liveMarks", "BEGINSWITH", "0 arrow waiting")
+    app.buttons["fail"].tap()
+    wait("liveMarks", "BEGINSWITH", "0 arrow failed")
+    tapBubble()
+    app.buttons["Send Again"].tap()
+    wait("liveMarks", "BEGINSWITH", "0 arrow waiting")
+    XCTAssertEqual(messages().count, 2)
+    tapBubble()
+    app.buttons["Clear"].tap()
+    wait("liveMarks", "==", "")
+  }
+
+  /// With no shape picked a drag scrolls and a held finger selects, as in a paper; Ask Claude then makes a mark.
+  func testAskOnASelection() {
+    launch()
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.16)).press(forDuration: 1)
+    let ask = app.menuItems["Ask Claude"].firstMatch.exists ? app.menuItems["Ask Claude"].firstMatch : app.buttons["Ask Claude"].firstMatch
+    XCTAssertTrue(ask.waitForExistence(timeout: 5))
+    ask.tap()
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    note.typeText("what is this?")
+    enter()
+    wait("liveMarks", "BEGINSWITH", "0 text waiting")
+  }
 }
