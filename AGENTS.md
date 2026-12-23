@@ -538,8 +538,8 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   (a build replaces the views it hangs on). (5) Every mark moves with its page, done ones too, for their dots.
 - 2026-12-23. One real round on a copy of a real deck (153 pages, several files): six marks, seven messages with an Undo, all
   right, none lost, one with a new slide put in before the page in view. From Enter to the new PDF 3.5 to 7.8 s, median 6.1 s: the prompt reaches
-  Claude after 0.2 to 1.8 s, Claude has changed the source 3 to 5.5 s after that, Typst takes 0.1 to 0.5 s, and Margin looks every 0.3 s and reads 153 pages
-  in 0.1 s. A question took 14 s to answer. Finding the source is a small part of Claude's few seconds, so a source-line lookup is not worth building.
+  Claude after 0.3 to 1.8 s, Claude has changed the source 3 to 6 s after that, Typst takes 0.1 to 0.5 s, and Margin looks every
+  0.3 s and reads 153 pages in 0.1 s. A question took 15 s to answer. Finding the source is a small part of Claude's few seconds, so a source-line lookup is not worth building.
 - 2026-12-23. Symptom: the plugin's `/live` prompt never arrived. Root cause: a `command.run` hook may not call
   `$.prompt.submit` (its own turn would wait on it; the refusal shows only where the promise is caught). Fix: submit from
   `$.clock.after(100)`.
@@ -552,5 +552,14 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   build has hidden test buttons on the left edge (x under 120): start a drag right of them. Symptom found this way: on the
   Mac the bubble cut off the last line of an answer. Root cause: a text view's own height was taken before it had its width.
   Fix: `LiveCard` sets the height itself.
+- 2026-12-23. Fixes after the review of live slides. (1) A build made while the deck was closed left marks, ink and place on the old
+  page numbers: Margin keeps the pages it last showed in `shown.json` and moves everything over on opening (`catchUp`). (2) An
+  answer could be filed under a message still on its way to Claude (`sending` beside `newest` in the plugin). (3) A reply typed
+  and not sent comes back when its bubble opens again; a written note is sent on leaving the deck. (4) `livePageMap` compared the
+  words of every pair of pages again and again; a footer with the slide number makes every later page a changed one, which took
+  seconds on 150 pages. It also let "pair every page" beat matching text, so one slide in and another out left all pages in
+  their old places. (5) Follow-ups carry the whole mark, since after `/clear` or a compaction the session has lost it. (6) On a
+  Hebrew keyboard the shape letters type Hebrew: then the key's place counts (`liveShape(typed:key:)`), read in `pressesBegan`,
+  since a `UIKeyCommand` knows only the letter. Checked on the Mac with the Hebrew layout on.
 - 2026-12-23. The clean-check prints what it finds and exits 1: chain the commit to it with `&&`. A made-up home path in a test
   counts as one.

@@ -151,7 +151,8 @@ test('a new mark is sent once, and each later message once', async ($: any, on: 
   w.mark('m1', [['a', 'move'], ['b', 'and make it red']])
   await w.clock.advance(1000)
   expect(w.prompts).toHaveLength(2)
-  expect(w.texts()[1]).toContain('and make it red')
+  // the whole mark again: after /clear or a compaction the session no longer has it
+  for (const part of ['and make it red', 'The person: move', 'wage = p A', 'arrow from 10%, 20%']) expect(w.texts()[1]).toContain(part)
 })
 
 test('marks that wait together go in one prompt, in the order they were made', async ($: any, on: any) => {
@@ -208,6 +209,24 @@ test('margin_reply answers the newest message sent', async ($: any, on: any) => 
   expect(w.json('replies/m1.json')).toEqual({ state: 'answer', turns: [{ to: 'a', text: 'Moved.' }, { to: 'b', text: 'Because.' }] })
   expect((await reply($, 'nope', 'done', 'x')).text).toContain('nope')
   expect((await reply($, 'm1', 'maybe', 'x')).text).toContain('state')
+})
+
+test('an answer goes to the message Claude has, not to one still on its way', async ($: any, on: any) => {
+  const w = world($, on)
+  await boot($)
+  await w.start()
+  w.mark('m1', [['a', 'is this right?']])
+  await w.clock.advance(500)
+  let enter = () => {}
+  w.hold = new Promise<void>(r => { enter = r })
+  w.mark('m1', [['a', 'is this right?'], ['b', 'also cut the table']])
+  await w.clock.advance(500)
+  await reply($, 'm1', 'answer', 'Yes.')
+  expect(w.json('replies/m1.json').turns).toEqual([{ to: 'a', text: 'Yes.' }])
+  enter()
+  await w.clock.settle()
+  await ended($, 'aborted')   // Escape: the second message was not done, and says so
+  expect(w.json('replies/m1.json')).toEqual({ state: 'failed', turns: [{ to: 'a', text: 'Yes.' }, { to: 'b', text: 'Claude ended its turn without answering this mark.' }] })
 })
 
 test('a turn that ends without an answer fails the mark', async ($: any, on: any) => {

@@ -93,13 +93,26 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   // MARK: a live deck's keys
 
-  /// One letter picks a shape, Esc puts it away: on a live deck only, and only while no text has the keys.
+  /// One letter picks a shape, Esc puts it away: on a live deck only, and only while no text has the keys. The letters are
+  /// read as presses, not as key commands, which know what was typed and not which key it was.
   override var canBecomeFirstResponder: Bool { live != nil }
+  private var keysAreOurs: Bool {
+    live != nil && liveMarks.card?.input.isFirstResponder != true && presentedViewController == nil && !textHasKeys
+  }
+
   override var keyCommands: [UIKeyCommand]? {
-    guard live != nil, liveMarks.card?.input.isFirstResponder != true, presentedViewController == nil, !textHasKeys else { return super.keyCommands }
+    guard keysAreOurs else { return super.keyCommands }
     let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapeLive))
     esc.wantsPriorityOverSystemBehavior = true   // or it may mean Back
-    return [esc] + (typing ? [] : Self.shapes.map { UIKeyCommand(input: $0.key, modifierFlags: [], action: #selector(pickShape)) })
+    return [esc]
+  }
+
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    guard keysAreOurs, !typing, let k = presses.first?.key, k.modifierFlags.isDisjoint(with: [.command, .control, .alternate]),
+          let shape = MarginCore.liveShape(typed: k.charactersIgnoringModifiers, key: k.keyCode.rawValue) else {
+      return super.pressesBegan(presses, with: event)
+    }
+    liveShape = shape
   }
 
   /// The search field, or the chat. The PDF's own view counts as text too, but nothing is typed there.
@@ -107,8 +120,6 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     guard let v = UIResponder.first as? UIView, v is UITextInput else { return false }
     return !v.isDescendant(of: pdfView)
   }
-
-  @objc private func pickShape(_ k: UIKeyCommand) { liveShape = Self.shapes.first { $0.key == k.input }?.shape }
 
   @objc private func escapeLive() {
     if liveMarks.draft != nil { liveMarks.cancel() } else if !liveMarks.closeBubble() { liveShape = nil }
@@ -473,7 +484,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     super.viewWillDisappear(animated)
     savePlace()
     marks.flush()
-    if isMovingFromParent { editor?.leave() }
+    if isMovingFromParent { editor?.leave(); liveMarks.leave() }
   }
 
   override func viewDidDisappear(_ animated: Bool) {
@@ -664,12 +675,13 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       .ubiquitousItemDownloadingStatus.map { $0 != .current } ?? false
     if downloading { say("Downloading \(name)…") }
     DispatchQueue.global(qos: .userInitiated).async {
-      var doc: PDFDocument?, data: Data?, err: NSError?, id: String?
+      var doc: PDFDocument?, data: Data?, err: NSError?, id: String?, pages: [LiveDeck.Page] = []
       NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &err) { u in
         doc = PDFDocument(url: u)
         data = try? Data(contentsOf: u, options: .mappedIfSafe)
         // A PDF without its own ID is hashed: here, not on the main thread. A locked one waits for its password.
         if let doc, let data, !doc.isLocked { id = pdfID(doc.documentRef!, data: data) }
+        if folder != nil, let data { pages = LiveDeck.pages(data) ?? [] }
       }
       DispatchQueue.main.async { [self] in
         guard let doc, let data else {
@@ -692,6 +704,12 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
             recents.update(id, adjust)
             r = recents.list.first { $0.id == id } ?? r
           }
+          if folder != nil, !pages.isEmpty {   // built again while it was closed: its marks and place follow
+            if live?.id == id { liveMarks.leave(); savePlace(); marks.flush(); live = nil }
+            let to = LiveDeck.catchUp(id, pages, self)
+            recents.update(id) { $0.page = to($0.page) }
+            r = recents.list.first { $0.id == id } ?? r
+          }
           if document == nil, folder == nil { mirror(id, data) }
           show(doc, title: r.name)
           fill(r)
@@ -701,7 +719,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
           }
           if let live {
             tool = .ask
-            live.opened(data)
+            live.opened(data, pages)
             becomeFirstResponder()
           }
         }
@@ -744,6 +762,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }
 
   func show(_ doc: PDFDocument, title: String) {
+    liveMarks.leave()
     savePlace()
     marks.flush()   // to the PDF it was drawn on: `current` still names it
     showPages(false)   // a strip left open from the last PDF would move this one as it opens

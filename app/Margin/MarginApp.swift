@@ -249,7 +249,7 @@ final class StubAnswers: URLProtocol {
 #if DEBUG
 /// For the UI tests (`-live`): the plugin's side of a live deck made from the demo PDF, in a temporary folder. It beats every
 /// second until `quiet`; `build` puts a page in front, as an edit might; `editPage` changes page 1's text; `answer`, `done` and `fail` answer the last mark;
-/// `escape` is the Esc key.
+/// `escape` is the Esc key; `stop` ends live mode; `buildLater` builds in 2 s, with the deck closed by then.
 @MainActor final class LiveStandIn {
   static let id = documentID("/repo/talk/main.typ")
   let folder: LiveFolder
@@ -267,7 +267,8 @@ final class StubAnswers: URLProtocol {
     let acts: [(String, () -> Void)] = [("build", { [weak self] in self?.build() }), ("editPage", { [weak self] in self?.build(edit: true) }), ("quiet", { [weak self] in self?.beating?.invalidate() }),
                                        ("answer", { [weak self] in self?.reply("answer", "Yes, it is. The sentence names the wage, the price and the productivity, in that order, and the figure beside it shows the same three.") }),
                                        ("done", { [weak self] in self?.reply("done", "Cut.") }), ("fail", { [weak self] in self?.reply("failed", "Could not.") }),
-                                       ("escape", Self.escape)]
+                                       ("escape", Self.escape), ("stop", { [weak self] in self?.stop() }),
+                                       ("buildLater", { [weak self] in DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.build() } })]
     for (i, (name, act)) in acts.enumerated() {
       let b = UIButton(type: .system, primaryAction: UIAction(title: name) { _ in act() })
       b.frame = CGRect(x: 0, y: 300 + 24 * i, width: 120, height: 20)
@@ -278,8 +279,10 @@ final class StubAnswers: URLProtocol {
     }
   }
 
-  private func beat() {
-    let now = Date().formatted(.iso8601)
+  private func stop() { beating?.invalidate(); beat(Date(timeIntervalSince1970: 0)) }
+
+  private func beat(_ at: Date = Date()) {
+    let now = at.formatted(.iso8601)
     try! Data(#"{"main":"/repo/talk/main.typ","root":"/repo","session":"s","beat":"\#(now)"}"#.utf8)
       .write(to: folder.url.appendingPathComponent("live.json"), options: .atomic)
   }

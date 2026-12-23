@@ -240,4 +240,88 @@ final class LiveTests: XCTestCase {
     wait(for: [lit], timeout: 5)
     wait("liveLit", "==", "0", 5)
   }
+
+  func library() { app.navigationBars.buttons["Library"].tap() }
+  func reopen() {
+    let row = app.staticTexts.containing(NSPredicate(format: "label ENDSWITH 'live slides'")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    row.tap()
+    XCTAssertTrue(app.buttons["build"].waitForExistence(timeout: 5))
+  }
+
+  /// A page put in front while the deck was closed: the mark and the place are on their page when it opens again.
+  func testBuildWhileAway() {
+    launch()
+    key("b")
+    drag()
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    enter()
+    wait("liveMarks", "BEGINSWITH", "0 box waiting")
+    app.buttons["buildLater"].tap()
+    library()
+    sleep(4)
+    reopen()
+    wait("liveMarks", "BEGINSWITH", "1 box waiting")
+    wait("place", "BEGINSWITH", "1 ")
+  }
+
+  /// Nothing typed is lost: a reply waits in its bubble, and a note is sent on leaving, as when another shape is drawn.
+  func testTypedTextIsKept() {
+    launch()
+    key("b")
+    drag()
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    enter()
+    wait("liveMarks", "BEGINSWITH", "0 box waiting")
+    app.buttons["done"].tap()
+    wait("liveMarks", "BEGINSWITH", "0 box done")
+    tapBubble()
+    let field = app.textViews["liveReply"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText("half a rep")
+    app.buttons["stop"].tap()   // live mode ends: this one is being answered, so it stays
+    sleep(1)
+    XCTAssertEqual(field.value as? String, "half a rep")
+    escape()
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    wait("liveMarks", "==", "")   // done, and closed now
+    drag(CGVector(dx: 0.3, dy: 0.6), CGVector(dx: 0.6, dy: 0.7))
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    note.typeText("almost")
+    library()
+    reopen()
+    wait("liveMessages", "ENDSWITH", "|almost")
+  }
+
+  func testUnsentReplyComesBack() {
+    launch()
+    key("b")
+    drag()
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    enter()
+    wait("liveMarks", "BEGINSWITH", "0 box waiting")
+    tapBubble()
+    let field = app.textViews["liveReply"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText("half")
+    escape()
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    tapBubble()
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertEqual(field.value as? String, "half")
+  }
+
+  func testLettersInFind() {
+    launch()
+    app.navigationBars.buttons["Find"].tap()
+    let field = app.searchFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText("abc")
+    key("d")
+    XCTAssertEqual(field.value as? String, "abcd")
+    XCTAssertEqual(app.staticTexts["liveTool"].label, "none")
+  }
 }

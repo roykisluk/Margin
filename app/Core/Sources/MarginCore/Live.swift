@@ -8,6 +8,14 @@ import PDFKit
 /// skipped until the next look.
 public enum LiveShape: String, Codable { case arrow, line, draw, circle, box, text }   // text: Ask Claude on a selection
 
+/// The shape a key picks: a l d c b. `key` is the key's place on the keyboard (its USB number, A is 4), which counts when a
+/// keyboard that is not Latin is on, as after a Hebrew note.
+public func liveShape(typed: String, key: Int) -> LiveShape? {
+  let shapes: [Character: LiveShape] = ["a": .arrow, "l": .line, "d": .draw, "c": .circle, "b": .box]
+  if let c = typed.lowercased().first, c.isASCII { return shapes[c] }
+  return (4...29).contains(key) ? shapes[Character(UnicodeScalar(UInt8(97 + key - 4)))] : nil
+}
+
 /// Fractions of the page as shown, from its top left.
 public struct LivePoint: Codable, Equatable {
   public var x, y: Double
@@ -93,6 +101,17 @@ public struct LiveFolder {
   /// By the mark's id.
   public func replies() -> [String: LiveReply] { readAll("replies") }
 
+  /// The pages of the build that the marks are placed on, as Margin last showed it (`shown.json`, Margin's own): a deck can be
+  /// built many times while it is closed.
+  public func shownPages() -> [(label: String, text: String)]? {
+    let p: [[String]]? = Self.read(url.appendingPathComponent("shown.json"))
+    return p?.map { ($0.first ?? "", $0.last ?? "") }
+  }
+
+  public func saveShown(_ pages: [(label: String, text: String)]) throws {
+    try JSONEncoder().encode(pages.map { [$0.label, $0.text] }).write(to: url.appendingPathComponent("shown.json"), options: .atomic)
+  }
+
   /// The pictures first: the plugin sends a mark as soon as it sees it. `nil` leaves the pictures there as they are.
   public func save(_ m: LiveMark, picture: Data?, marked: Data?) throws {
     let dir = url.appendingPathComponent("marks"), fm = FileManager.default
@@ -151,11 +170,16 @@ public func livePageMap(_ old: [(label: String, text: String)], _ new: [(label: 
   }
   func words(_ s: String) -> Set<Substring> { Set(s.lowercased()[...].split { !$0.isLetter && !$0.isNumber }) }
   let oldClicks = liveClicks(old.map(\.label)), newClicks = liveClicks(new.map(\.label))
-  /// Any pair beats none (as in `pageMap`), then the words count, then the label and click.
+  // each page's words once: a footer with the slide's number makes every page after a new slide a changed one
+  let oldWords = Dictionary(uniqueKeysWithValues: gone.map { ($0, words(old[$0].text)) })
+  let newWords = Dictionary(uniqueKeysWithValues: added.map { ($0, words(new[$0].text)) })
+  /// The words count most, so a slide put in and another taken out do not leave every page in its old place; pages with
+  /// nothing in common still pair (as in `pageMap`), and then the label and click settle it.
   func score(_ i: Int, _ j: Int) -> Double {
-    let a = words(old[i].text), b = words(new[j].text), all = a.union(b).count
-    let same = old[i].label == new[j].label && oldClicks[i] == newClicks[j]
-    return 1000 + (all == 0 ? 0 : Double(a.intersection(b).count) / Double(all)) + (same ? 1e-6 : 0)
+    let a = oldWords[i]!, b = newWords[j]!
+    let shared = a.count < b.count ? a.reduce(0) { $0 + (b.contains($1) ? 1 : 0) } : b.reduce(0) { $0 + (a.contains($1) ? 1 : 0) }
+    let all = a.count + b.count - shared, same = old[i].label == new[j].label && oldClicks[i] == newClicks[j]
+    return 0.05 + (all == 0 ? 0 : Double(shared) / Double(all)) + (same ? 1e-6 : 0)
   }
   var map: [Int] = [], j = 0   // j: the next new page not passed yet
   while map.count < old.count {

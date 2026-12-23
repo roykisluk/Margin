@@ -18,8 +18,9 @@ import MarginCore
 
   typealias Page = (label: String, text: String)
   private struct Build { let data: Data, pages: [Page] }
+  private struct Step { let build: Build, map: [Int], from: Data }   // `map`: from the pages of the build in `from`
   private var shown: Build?
-  private var next: Build?              // read, and waiting for a quiet moment
+  private var next: Step?               // read, and waiting for a quiet moment
   private var stamp: Date?              // of the last deck.pdf dealt with
   private var reading = false
   private var timer: Timer?
@@ -34,12 +35,9 @@ import MarginCore
   static func hears(_ i: LiveInfo?) -> Bool { i.map { Date().timeIntervalSince($0.beat) < 6 } ?? false }
   var listening: Bool { Self.hears(info) }
 
-  /// The deck was opened (not merely rebuilt); `data` is the build on screen.
-  func opened(_ data: Data) {
-    Task {
-      let pages = await Task.detached { Self.pages(data) ?? [] }.value
-      shown = Build(data: data, pages: pages)
-    }
+  /// The deck was opened (not merely rebuilt); `data` is the build on screen, and `pages` its pages.
+  func opened(_ data: Data, _ pages: [Page]) {
+    shown = Build(data: data, pages: pages)
     timer?.invalidate()
     timer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
     render()
@@ -56,7 +54,7 @@ import MarginCore
     if r != replies { replies = r; reader.liveMarks.refresh() }
     if let i { info = i }                // a damaged one is read again at the next look
     if let i, i.beat.timeIntervalSince1970 < 1 {   // live mode was ended: what is done needs no dot any more
-      for var m in marks where m.cleared != true && state(m) == "done" { m.cleared = true; save(m) }
+      for var m in marks where m.cleared != true && m.id != reader.liveMarks.openID && state(m) == "done" { m.cleared = true; save(m) }
     }
     readBuild()
     if let n = next, !reader.busy, !reader.typing { next = nil; put(n) }
@@ -66,15 +64,19 @@ import MarginCore
   private func readBuild() {
     guard let shown, !reading, let now = modified(), now != stamp else { return }
     reading = true
-    let url = folder.pdf, last = (next ?? shown).data
+    let url = folder.pdf, last = next?.build.data ?? shown.data
     Task {
-      let build = await Task.detached { () -> (same: Bool, build: Build?) in
+      let read = await Task.detached { () -> (same: Bool, step: Step?) in
         guard let data = try? Data(contentsOf: url) else { return (false, nil) }
-        return data == last ? (true, nil) : (false, Self.pages(data).map { Build(data: data, pages: $0) })
+        return data == last ? (true, nil) : (false, Self.pages(data).map {
+          Step(build: Build(data: data, pages: $0), map: livePageMap(shown.pages, $0), from: shown.data)
+        })
       }.value
       reading = false
-      if let b = build.build { next = b }
-      if build.same || build.build != nil { stamp = now }   // one that does not open is left for the next look
+      // another build was put in meanwhile, or this one does not open: left for the next look
+      guard read.same || read.step?.from == self.shown?.data else { return }
+      if let s = read.step { next = s }
+      stamp = now
     }
   }
 
@@ -83,18 +85,15 @@ import MarginCore
   }
 
   /// The new build in the old one's place; ink, highlights, marks and the place go along with their pages.
-  private func put(_ n: Build) {
+  private func put(_ s: Step) {
+    let n = s.build
     guard reader.live === self, let old = shown, let doc = PDFDocument(data: n.data) else { return }
     reader.marks.lit = []
     reader.marks.flush()
-    let map = livePageMap(old.pages, n.pages)
-    func to(_ p: Int) -> Int { p < map.count ? map[p] : min(p, n.pages.count - 1) }
-    let clicks = liveClicks(n.pages.map(\.label))
+    func to(_ p: Int) -> Int { p < s.map.count ? s.map[p] : min(p, n.pages.count - 1) }
     reader.movePages(id: id, map: to)
-    for (i, var m) in marks.enumerated() {
-      m.page = to(m.page); m.label = n.pages[m.page].label; m.click = clicks[m.page]
-      if m != marks[i] { save(m) }
-    }
+    Self.moved(marks, to, n.pages).forEach { save($0) }
+    try? folder.saveShown(n.pages)
     shown = n
     reader.replace(doc, page: to)
     reader.liveMarks.refresh()
@@ -118,6 +117,29 @@ import MarginCore
       reader.marks.lit = parts
       try? await Task.sleep(for: .seconds(2))
       if shown?.data == b { reader.marks.lit = [] }
+    }
+  }
+
+  /// The deck was built while it was closed: what belongs to its pages is moved from the build it was last seen in, before
+  /// anything of it is read. Returns where each of those pages is now.
+  static func catchUp(_ id: String, _ pages: [Page], _ reader: ReaderController) -> (Int) -> Int {
+    let folder = LiveFolder(root.appendingPathComponent(id)), old = folder.shownPages() ?? pages
+    try? folder.saveShown(pages)
+    guard !old.elementsEqual(pages, by: ==) else { return { $0 } }
+    let map = livePageMap(old, pages)
+    func to(_ p: Int) -> Int { p < map.count ? map[p] : min(p, pages.count - 1) }
+    reader.movePages(id: id, map: to)
+    for m in moved(folder.marks(), to, pages) { try? folder.save(m, picture: nil, marked: nil) }
+    return to
+  }
+
+  /// The marks whose page, or its label or click, is another one now.
+  private static func moved(_ marks: [LiveMark], _ to: (Int) -> Int, _ pages: [Page]) -> [LiveMark] {
+    let clicks = liveClicks(pages.map(\.label))
+    return marks.compactMap { old in
+      var m = old
+      m.page = to(m.page); m.label = pages[m.page].label; m.click = clicks[m.page]
+      return m == old ? nil : m
     }
   }
 

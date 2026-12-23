@@ -12,9 +12,9 @@ type Reply = { state: 'working' | 'done' | 'answer' | 'failed'; turns: { to: str
 type Live = {
   dir: string; main: string; root: string; session: string
   seen: Set<string>            // the messages that need no sending: sent, or there before this session began
-  told: Set<string>            // the marks this session has been shown whole
   read: Map<string, string>    // a mark file's name to its size and time when it was last read well
-  newest: Map<string, string>  // a mark sent, to the last message sent for it
+  newest: Map<string, string>  // a mark Claude has had, to the last message of it that reached Claude
+  sending: Map<string, string> // the same for a prompt that has not entered a turn yet
   open: Set<string>            // the ones Claude has now and has not answered
   answered: number             // when it last answered one: its edit may still be building
   looking: boolean
@@ -81,8 +81,6 @@ function describe(l: Live, m: Mark, thread: Reply['turns']) {
     const answer = thread.find(t => t.to === x.id)?.text
     return (x.text.trim() ? `The person: ${x.text}` : 'The person wrote no note: the shape says it.') + (answer ? `\nYou: ${answer}` : '')
   }
-  const news = m.messages.filter(x => !l.seen.has(x.id))
-  if (l.told.has(m.id)) return `Mark ${m.id}, slide ${m.label}: more from the person.\n${news.map(say).join('\n')}`
   return [
     `Mark ${m.id}, on slide ${m.label}, page ${m.click} of that slide (page ${m.page + 1} of the PDF)`,
     `Shape: ${m.words}`,
@@ -110,15 +108,16 @@ async function look($: EngineInterface, l: Live) {
       const r = await load<Reply>($, `${l.dir}/replies/${mark.id}.json`)
       parts.push(describe(l, mark, r?.turns ?? []))
     }
-    const before = new Map(l.newest)
-    for (const { mark } of fresh) l.newest.set(mark.id, mark.messages.at(-1)!.id)   // Claude may answer before the call returns
+    l.sending = new Map(fresh.map(({ mark }) => [mark.id, mark.messages.at(-1)!.id]))   // Claude may answer before the call returns
     const sent = await $.prompt.submit({ text: `Marks I made in Margin on the live deck ${l.main}:\n\n${parts.join('\n\n')}\n\n` + RULES, asUser: true, wait: false })
       .catch(e => ({ drop: words(e) }))
-    if (sent.drop !== undefined) { l.newest = before; return }   // not taken now: the next look tries again
+    const last = l.sending
+    l.sending = new Map()
+    if (sent.drop !== undefined) return   // not taken now: the next look tries again
+    for (const [mark, to] of last) l.newest.set(mark, to)
     for (const f of fresh) {
       f.done()
       for (const x of f.mark.messages) l.seen.add(x.id)
-      l.told.add(f.mark.id)
       const path = `${l.dir}/replies/${f.mark.id}.json`, r = await load<Reply>($, path)
       if (r?.turns.some(t => t.to === l.newest.get(f.mark.id))) continue   // answered already
       l.open.add(f.mark.id)
@@ -142,7 +141,8 @@ function askSoon($: EngineInterface, text: string) {
 }
 
 async function answer($: EngineInterface, l: Live, mark: string, state: Reply['state'], text: string) {
-  const to = l.newest.get(mark)!, path = `${l.dir}/replies/${mark}.json`
+  // while Claude has the mark open, the answer is to what it has, not to a message still on its way
+  const to = (l.open.has(mark) ? undefined : l.sending.get(mark)) ?? l.newest.get(mark)!, path = `${l.dir}/replies/${mark}.json`
   l.open.delete(mark)
   const r = await load<Reply>($, path)
   await save($, path, { state, turns: [...(r?.turns ?? []).filter(t => t.to !== to), { to, text }] })
@@ -220,7 +220,7 @@ async function start($: EngineInterface, input: { main: string; root: string; fo
   // what is waiting in a folder this session did not listen to is not sent by itself
   const again = last?.dir === dir ? last : undefined
   const l: Live = {
-    dir, main, root, session, seen: new Set(), told: new Set(), read: new Map(), newest: new Map(), open: new Set(), answered: 0,
+    dir, main, root, session, seen: new Set(), read: new Map(), newest: new Map(), sending: new Map(), open: new Set(), answered: 0,
     ...again, looking: false, watch: undefined, built: false, error: undefined, toldError: undefined,
   }
   await $.process.run(['mkdir', '-p', '-m', '700', dir])
@@ -288,7 +288,7 @@ the root, the fonts folders and the inputs of its own build command. Then call $
   on('tool.run', { tool: 'mcp__margin-live__margin_reply' }, async ($, e) => {
     const { mark, state, text } = e as any
     if (!live) return { deny: 'No deck is live.' }
-    if (!live.newest.has(mark)) return { deny: `No mark ${mark} was sent to this session.` }
+    if (!live.newest.has(mark) && !live.sending.has(mark)) return { deny: `No mark ${mark} was sent to this session.` }
     if (!['done', 'answer', 'failed'].includes(state)) return { deny: 'state is done, answer or failed.' }
     await answer($, live, mark, state, String(text))
     live.answered = await $.clock.now()

@@ -81,6 +81,15 @@ final class LiveTests: XCTestCase {
                    "drawing from 10%, 10% to 50%, 40% (from the left, from the top)")
   }
 
+  func testKeys() {
+    XCTAssertEqual(["a", "l", "d", "c", "b", "B", "x"].map { liveShape(typed: $0, key: 0) }, [.arrow, .line, .draw, .circle, .box, .box, nil])
+    // Hebrew: what the same keys type, with the keys' numbers (A is 4)
+    XCTAssertEqual([("ש", 4), ("ך", 15), ("ג", 7), ("ב", 6), ("נ", 5), ("ס", 27)].map { liveShape(typed: $0.0, key: $0.1) },
+                   [.arrow, .line, .draw, .circle, .box, nil])
+    XCTAssertNil(liveShape(typed: "q", key: 4))   // a French keyboard: the letter counts, not the place
+    XCTAssertNil(liveShape(typed: "", key: 80))   // an arrow key
+  }
+
   func testState() {
     var m = mark("x")
     let last = m.messages[0].id
@@ -107,5 +116,28 @@ final class LiveTests: XCTestCase {
                        (["a", "b c", "d"], ["a", "x", "b c e", "d"])] {
       XCTAssertEqual(livePageMap(old.map { ("", $0) }, new.map { ("", $0) }), pageMap(old, new))
     }
+  }
+
+  /// Margin's own note of the build its marks are placed on, for one that changed while the deck was closed.
+  func testShownPages() throws {
+    XCTAssertNil(folder.shownPages())
+    try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
+    try folder.saveShown([("1", "a"), ("2", "ב \"b\"")])
+    let p = try XCTUnwrap(folder.shownPages())
+    XCTAssertEqual(p.map(\.label), ["1", "2"])
+    XCTAssertEqual(p.map(\.text), ["a", "ב \"b\""])
+  }
+
+  /// Slide numbers in a footer change every later page when a slide is put in: that must not take seconds.
+  func testPageMapOfALongDeck() {
+    func deck(_ skip: Int?) -> [(label: String, text: String)] {
+      (0..<160).map { n in
+        let k = skip.map { n < $0 ? n : n == $0 ? 999 : n - 1 } ?? n
+        return ("\(n + 1)", (0..<80).map { "w\(k * 37 + $0 * 11)" }.joined(separator: " ") + " \(n + 1) / 160")
+      }
+    }
+    let start = Date()
+    XCTAssertEqual(livePageMap(deck(nil), deck(20)), (0..<160).map { $0 < 20 ? $0 : min($0 + 1, 159) })
+    XCTAssertLessThan(Date().timeIntervalSince(start), 1)
   }
 }

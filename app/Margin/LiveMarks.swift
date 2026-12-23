@@ -24,6 +24,7 @@ struct LiveShown: Equatable {
   private var points: [CGPoint] = []         // of the drag under way, in the PDF view
   private var noteSoon: DispatchWorkItem?
   private var doneAt: [String: Date] = [:]
+  private var unsent: [String: String] = [:]   // replies typed and not sent, by mark: back when its bubble opens again
 
   init(_ reader: ReaderController) {
     self.reader = reader
@@ -37,8 +38,9 @@ struct LiveShown: Equatable {
   var typing: Bool { draft != nil || card?.input.isFirstResponder == true }
   var drawing: Bool { pan.state == .began || pan.state == .changed }
 
-  /// Another PDF, or none: nothing half made stays.
+  /// Another PDF, or none. A reply not sent yet waits for its bubble.
   func reset() {
+    keepReply()
     draft = nil; openID = nil; doneAt = [:]
     noteSoon?.cancel()
     preview.path = nil
@@ -193,6 +195,9 @@ struct LiveShown: Equatable {
     refresh()
   }
 
+  /// Another PDF, or back to the library: a note that says something is sent, as when another shape is drawn.
+  func leave() { if draft != nil, card?.text.isEmpty == false { send() } }
+
   /// Esc: no mark.
   func cancel() {
     guard draft != nil else { return }
@@ -227,6 +232,7 @@ struct LiveShown: Equatable {
       m.cleared = true
       deck.save(m)
     }
+    c.input.text = unsent.removeValue(forKey: id) ?? ""
     put(c)
     refresh()
   }
@@ -237,9 +243,12 @@ struct LiveShown: Equatable {
     deck.save(m)
   }
 
+  private func keepReply() { if let id = openID, let c = card, !c.text.isEmpty { unsent[id] = c.input.text } }
+
   /// True if one was open.
   @discardableResult func closeBubble() -> Bool {
     guard openID != nil else { return false }
+    keepReply()
     openID = nil
     closeCard()
     refresh()
