@@ -1,6 +1,6 @@
 import Foundation
 
-public let claudeModel = "claude-opus-5-5"
+public let claudeModel = "claude-opus-5-6"
 
 /// The rules of buildFirstTurn in reader.js, word for word, without the margin-note and plot parts, with
 /// "unless the reader asks for more" added to the concise rule. Keep in step with Carrel's reader by hand.

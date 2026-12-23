@@ -7,7 +7,7 @@
   const post = (m) => window.webkit.messageHandlers.margin.postMessage(m);
   const DEFAULT_Q = "Explain this in plain words";   // what an empty first question asks, as in reader.js
   const IN_FULL = "Answer in full this time: the whole argument, step by step.";
-  const MODELS = { "claude-opus-5-5": "Opus 5.5" };
+  const MODELS = { "claude-opus-5-6": "Opus 5.6", "claude-opus-5-5": "Opus 5.5" };
   const chat = document.getElementById("chat"), head = document.querySelector("header");
   // Carrel's app bundles this panel with its own copy of tree.js: until that copy has the dock, the old ask boxes stay.
   const dock = MarginTree.dock ? document.getElementById("dock") : null;
