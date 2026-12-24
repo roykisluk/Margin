@@ -79,6 +79,7 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
           done([UIAction(title: "Chats Folder…", subtitle: now) { [weak self] _ in self?.pick(folder: true) }])
         },
       ])),
+      CheatSheet.button(),
     ]
   }
 

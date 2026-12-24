@@ -4,7 +4,25 @@ import PencilKit
 import MarginCore
 
 @main
-final class AppDelegate: UIResponder, UIApplicationDelegate {}
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+  /// ⌘? and the Help menu show the cheat sheet, in place of the system's item, which has no help to show.
+  override func buildMenu(with builder: UIMenuBuilder) {
+    super.buildMenu(with: builder)
+    guard builder.system == .main else { return }
+    builder.replaceChildren(ofMenu: .help) { _ in
+      [UIKeyCommand(title: CheatSheet.name, action: #selector(cheatSheet), input: "?", modifierFlags: .command)]
+    }
+  }
+
+  /// The "?" button and the Help menu: shows the cheat sheet, or closes it. Here, since a scene's delegate is not asked for a
+  /// menu's actions.
+  @objc func cheatSheet() {
+    guard let nav = UIApplication.shared.connectedScenes.lazy.compactMap({ $0.delegate as? SceneDelegate }).first?.nav else { return }
+    if let open = nav.presentedViewController {
+      if open is CheatSheet { open.dismiss(animated: true) }
+    } else if let top = nav.topViewController { top.present(CheatSheet(over: top), animated: true) }
+  }
+}
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?

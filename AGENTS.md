@@ -28,6 +28,15 @@ steps (`README.md`), and `tools/pack.py`, which rebuilds the packed files the pa
   between the two projects.
 - Carrel's app compiles `app/Margin/*.swift` and `MarginCore` from this repository. After changing them, build Carrel
   too: the command is in Carrel's `AGENTS.md`.
+- Tests must not get in the person's way. While they are at the Mac: no copy of the Mac app, no window and no permission
+  request; simulator runs only while they open no Device Hub window (`pgrep -f 'DeviceHub.app/Contents/MacOS'` finds
+  nothing). Away is 10 minutes without a touch: `ioreg -c IOHIDSystem -d 4 | awk
+  '/HIDIdleTime/{print int($NF/60000000000); exit}'` prints the minutes (computer-use's own clicks reset it). Then run what
+  waits in one go.
+- Xcode's MCP server allows folders, and a new one brings a permission request: copy the sources to
+  `~/.local/state/xcode-builds/<project>/` (allowed once for everything in it) and build there.
+- A Mac window for a test comes from a copy with the bundle ID `app.margin.livetest` (Carrel's: `app.margin.carreltest`), never
+  from the installed app: macOS sends those two to the second desktop.
 - `capabilities.json` is the declaration a copy is published with. Changing a storage rule changes who can read
   people's notes: say so in the commit message.
 
@@ -572,3 +581,21 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
 - 2026-12-24. Symptom: `PanelTests.testAskFollowUpAndBranch` failed twice in a row ("keyboard" not there) after its simulator had been
   shut down and booted again, on the code that passed the day before too. Root cause: the simulator took the Mac's keyboard for a
   hardware one and showed only the small bar; the box had the cursor all along. Fix: the tests wait for `hasKeyboardFocus`.
+- 2026-12-24. Symptom (person): "pen's marks disappear immediately". On the Mac, in an edit document, a stroke was drawn and gone a
+  moment later, and it was not saved. Root cause: `inkPan`, which on the Mac keeps PDFKit's text selection from taking the mouse, makes
+  other recognizers wait (`BoxPan.wins`); PencilKit's drawing recognizer sits on a view *inside* the canvas (`PKTiledCanvasView`), not
+  on the canvas, so it waited too, and was cancelled when the pan began. Fix: `shouldBeRequiredToFail` leaves out everything inside a
+  `PKCanvasView`. Test: `ToolSwitchTests.testStrokesStay` (`-fingerPencil` now takes the Mac's way). A race: computer-use's drag
+  comes all at once and mostly kept its stroke; the bug showed only when a test copy held those events back and passed them on over
+  a second (a local `NSEvent` monitor).
+- 2026-12-24. The letters (`picks` in MarginCore) work in every PDF, so the reader takes the keys when it appears and after a drag on the
+  page. A shape in a paper is one `PKStroke`. Symptom: a stroke written before a shape could not be undone. Root cause:
+  PencilKit drops its undo steps when a canvas's drawing is replaced. Fix: Margin keeps the steps (`PageMarks.step`: the page's
+  ink before); PencilKit's go to an undo manager that takes none. PencilKit's pen of width 2.5 makes points 3.16 wide.
+- 2026-12-24. The cheat sheet (`CheatSheet`): "?" in both bars and the Help menu. A bar button with a nil target opened it on the iPad but
+  not on the Mac: it calls the app delegate itself. ⌘? is the system's: it opens the Help menu, where the sheet is. ⌘C, ⌘F and ⌘G did nothing
+  until something in the PDF was selected; the reader answers them now. `CheatSheetTests` presses every key the sheet lists. XCUITest's
+  first ⌘ keys to an app it launched again never arrive, so those are pressed until they work.
+- 2026-12-24. Xcode's MCP server: regenerating a project puts its run destination back to the default, so select it again *after*
+  `xcodegen`, and check that a "Mac" run was one (the results name the device). UI tests on the Mac ask for "automation mode", which only
+  the person can allow; computer-use on a copy needs one permission and works in the background.

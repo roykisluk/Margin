@@ -134,6 +134,12 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     if p == .tool(.ask) { boxMode = true }   // on an iPad a finger draws the box too, as after the Box button
   }
 
+  /// ⌘C, ⌘F and ⌘G (the Edit menu's): the PDF view answers them only while something in it has the keys.
+  override func copy(_ sender: Any?) { pdfView.copy(sender) }
+  override func find(_ sender: Any?) { pdfView.findInteraction.presentFindNavigator(showingReplace: false) }
+  override func findNext(_ sender: Any?) { pdfView.findInteraction.findNext() }
+  override func findPrevious(_ sender: Any?) { pdfView.findInteraction.findPrevious() }
+
   /// The search field, or the chat. The PDF's own view counts as text too, but nothing is typed there.
   private var textHasKeys: Bool {
     guard let v = UIResponder.first as? UIView, v is UITextInput else { return false }
@@ -355,6 +361,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       }),
       UIBarButtonItem(title: "Pages", image: UIImage(systemName: "square.grid.3x1.below.line.grid.1x2"),
                       primaryAction: UIAction { [weak self] _ in self?.showPages(self?.thumbs.isHidden == true) }),
+      CheatSheet.button(),
     ]
     navigationItem.rightBarButtonItems = barItems
   }
@@ -967,7 +974,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }
 
   override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-    if action == #selector(askSelection) || action == #selector(highlightSelection) {
+    if [#selector(askSelection), #selector(highlightSelection), #selector(copy(_:))].contains(action) {
       return !(pdfView.currentSelection?.string ?? "").isEmpty
     }
     return super.canPerformAction(action, withSender: sender)

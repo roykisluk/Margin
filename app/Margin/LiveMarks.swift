@@ -413,11 +413,16 @@ final class LiveText: UITextView, UITextViewDelegate {
 
   override var text: String! { didSet { hint.isHidden = !text.isEmpty } }
 
+  /// What each key does, as the cheat sheet says it.
+  static let keys: [(input: String, flags: UIKeyModifierFlags, act: Selector, what: String)] = [
+    ("\r", [], #selector(enter), "Send the note"),
+    ("\r", .shift, #selector(newLine), "New line"),
+    (UIKeyCommand.inputEscape, [], #selector(escape), "Drop the note, close the bubble, or put the shape away"),
+  ]
+
   override var keyCommands: [UIKeyCommand]? {
     guard markedTextRange == nil else { return super.keyCommands }   // Enter picks a word of the input method first
-    let all = [UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(enter)),
-               UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(newLine)),
-               UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escape))]
+    let all = Self.keys.map { UIKeyCommand(input: $0.input, modifierFlags: $0.flags, action: $0.act) }
     all.forEach { $0.wantsPriorityOverSystemBehavior = true }
     return all
   }
