@@ -306,7 +306,7 @@ final class StubAnswers: URLProtocol {
   }
 
   /// XCUITest cannot press Esc on an iPad: this runs the first Esc command that the responder chain offers, as UIKit does.
-  private static func escape() {
+  static func escape() {
     var r = UIResponder.first
     while let now = r {
       if let c = now.keyCommands?.first(where: { $0.input == UIKeyCommand.inputEscape }) { _ = now.perform(c.action, with: c); return }

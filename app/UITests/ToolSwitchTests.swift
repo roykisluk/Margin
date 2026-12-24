@@ -22,7 +22,7 @@ final class ToolSwitchTests: XCTestCase {
 
   func pick(_ name: String) {
     app.buttons["Tools"].tap()
-    let item = app.buttons[name].firstMatch
+    let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name + " (")).firstMatch   // "Pen (D)"
     XCTAssertTrue(item.waitForExistence(timeout: 3))
     item.tap()
     sleep(1)
@@ -44,6 +44,55 @@ final class ToolSwitchTests: XCTestCase {
     app.staticTexts["Demo"].firstMatch.tap()
     let e = expectation(for: NSPredicate(format: "label == '0 2'"), evaluatedWith: app.staticTexts["ink"])
     wait(for: [e], timeout: 10)
+  }
+
+  // MARK: the letters
+
+  func letter(_ k: String) { app.typeKey(k, modifierFlags: []); usleep(500_000) }
+  var shape: String { app.staticTexts["liveTool"].label }
+
+  /// In a paper each letter picks its tool or shape; Esc goes back to where a PDF starts.
+  func testLettersInAPaper() {
+    for (k, t) in [("h", "highlight"), ("d", "pen"), ("e", "eraser"), ("k", "laser"), ("b", "ask")] {
+      letter(k)
+      XCTAssertEqual(tool(), t, k)
+      XCTAssertEqual(shape, "none", k)
+    }
+    XCTAssertTrue(app.navigationBars.buttons["Box"].isSelected)   // B: a finger draws the box too
+    for (k, s) in [("a", "arrow"), ("l", "line"), ("c", "circle")] {
+      letter(k)
+      XCTAssertEqual(shape, s, k)
+    }
+    app.buttons["esc"].tap()
+    XCTAssertEqual([shape, tool()], ["none", "ask"])
+    XCTAssertFalse(app.navigationBars.buttons["Box"].isSelected)
+  }
+
+  /// A shape is pen ink: it is counted and saved as a stroke, Undo takes back one step at a time, the pen's strokes among
+  /// them, and the Eraser takes a shape whole.
+  func testShapesAreInk() {
+    letter("d"); drag(0.2, 0.55, 0.5, 0.55)
+    letter("a"); drag(0.2, 0.6, 0.5, 0.65)
+    letter("l"); drag(0.2, 0.7, 0.5, 0.7)
+    letter("c"); drag(0.6, 0.6, 0.8, 0.7)
+    XCTAssertEqual(strokes(), 4)
+    let a = XCTAttachment(screenshot: app.screenshot()); a.name = "shapes"; a.lifetime = .keepAlways; add(a)
+    letter("e"); drag(0.35, 0.67, 0.35, 0.73)   // across the line only
+    XCTAssertEqual(strokes(), 3)
+    for left in [4, 3, 2, 1, 0] {
+      app.navigationBars.buttons["Undo"].tap()
+      sleep(1)
+      XCTAssertEqual(strokes(), left)
+    }
+  }
+
+  /// Typed in the search field, letters are letters.
+  func testLettersInTheSearchField() {
+    app.navigationBars.buttons["Find"].tap()
+    XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5))
+    app.typeText("beach")
+    XCTAssertEqual([shape, tool()], ["none", "ask"])
+    XCTAssertEqual(app.searchFields.firstMatch.value as? String, "beach")
   }
 
   /// Each tool does its own thing after a switch from each of the others, and nothing of the tool before.

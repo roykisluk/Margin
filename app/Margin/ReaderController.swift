@@ -39,7 +39,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   static let pencilTypes: [UITouch.TouchType] = fingerPencil ? [.pencil, .direct] : [.pencil]
   lazy var boxItem = UIBarButtonItem(title: "Box", image: UIImage(systemName: "square.dashed"), primaryAction: UIAction { [weak self] _ in
     guard let self else { return }
-    if live != nil { liveShape = liveShape == .box ? nil : .box } else if tool == .ask { boxMode.toggle() } else { tool = .ask; boxMode = true }
+    if live != nil { liveShape = liveShape == .box ? nil : .box } else if picked == .tool(.ask) { boxMode.toggle() } else { tool = .ask; boxMode = true }
   })
 
   // MARK: tools
@@ -54,7 +54,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       if liveShape != nil { liveShape = nil } else { toolChanged() }
     }
   }
-  /// The shape a drag draws on a live deck; nil: a drag selects text, or does what the tool says.
+  /// The shape a drag draws: on a live deck a mark for Claude, elsewhere ink. nil: a drag does what the tool says.
   var liveShape: LiveShape? {
     didSet {
       if liveShape != nil { history.pick(.ask) }
@@ -64,20 +64,22 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   static let colors = ["yellow", "green", "pink", "blue"]
   var color = "yellow" { didSet { toolChanged() } }
   var inkWide = false { didSet { toolChanged() } }
+  var inkWidth: CGFloat { inkWide ? 6 : 2.5 }
   /// Built each time it opens, so its checkmarks are current (a menu replaced while it closed lost its next pick).
   lazy var toolsItem = UIBarButtonItem(title: "Tools", image: UIImage(systemName: "pencil.tip.crop.circle"), menu: UIMenu(children: [
     UIDeferredMenuElement.uncached { [weak self] done in done(self?.toolsMenu() ?? []) },
   ]))
 
   func toolChanged() {
-    pencilPan.isEnabled = tool == .ask && live == nil
-    liveMarks.pan.isEnabled = live != nil && liveShape != nil
+    pencilPan.isEnabled = picked == .tool(.ask) && live == nil
+    liveMarks.pan.isEnabled = liveShape != nil
+    liveMarks.pan.allowedTouchTypes = (live != nil ? fingerPan : highlightPan).allowedTouchTypes   // in a paper a finger scrolls
     highlightPan.isEnabled = tool == .highlight
     inkPan.isEnabled = tool == .pen || tool == .eraser
     laserPan.isEnabled = tool == .laser
-    boxMode = tool == .ask && Self.mac && live == nil   // also sets the scroll pan's touches for the tool
+    boxMode = picked == .tool(.ask) && Self.mac && live == nil   // also sets the scroll pan's touches for the tool
     switch tool {
-    case .pen: marks.pen = PKInkingTool(.pen, color: Self.uiColor(color, ink: true), width: inkWide ? 6 : 2.5)
+    case .pen: marks.pen = PKInkingTool(.pen, color: Self.uiColor(color, ink: true), width: inkWidth)
     case .eraser: marks.pen = PKEraserTool(.vector)
     default: marks.pen = nil
     }
@@ -87,32 +89,49 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
                                                     .pen: ("Pen", "pencil.tip"), .eraser: ("Eraser", "eraser"),
                                                     .laser: ("Laser", "light.max")]
 
-  static let shapes: [(key: String, shape: LiveShape, icon: String)] = [
-    ("a", .arrow, "arrow.up.right"), ("l", .line, "line.diagonal"), ("d", .draw, "scribble"), ("c", .circle, "circle"), ("b", .box, "square.dashed"),
-  ]
-
-  // MARK: a live deck's keys
-
-  /// One letter picks a shape, Esc puts it away: on a live deck only, and only while no text has the keys. The letters are
-  /// read as presses, not as key commands, which know what was typed and not which key it was.
-  override var canBecomeFirstResponder: Bool { live != nil }
-  private var keysAreOurs: Bool {
-    live != nil && liveMarks.card?.input.isFirstResponder != true && presentedViewController == nil && !textHasKeys
+  static let shapeIcons: [LiveShape: String] = [.arrow: "arrow.up.right", .line: "line.diagonal", .draw: "scribble",
+                                                .circle: "circle", .box: "square.dashed"]
+  static func look(_ p: Pick) -> (name: String, icon: String) {
+    switch p {
+    case .tool(let t): toolNames[t]!
+    case .shape(let s): (s.rawValue.capitalized, shapeIcons[s]!)
+    }
   }
 
+  /// The tool or the shape in use.
+  var picked: Pick {
+    get { liveShape.map(Pick.shape) ?? .tool(tool) }
+    set { switch newValue { case .tool(let t): tool = t; case .shape(let s): liveShape = s } }
+  }
+
+  // MARK: the letters
+
+  /// One letter picks a tool or a shape (`picks`), Esc goes back to where a PDF starts: only while no text has the keys. The
+  /// letters are read as presses, not as key commands, which know what was typed and not which key it was.
+  override var canBecomeFirstResponder: Bool { true }
+  private var keysAreOurs: Bool {
+    pdfView.document != nil && liveMarks.card?.input.isFirstResponder != true && presentedViewController == nil && !textHasKeys
+  }
+
+  /// The letters are the reader's again: after a drag on the page, and when the chat closes.
+  func takeKeys() { if !typing, presentedViewController == nil, !isFirstResponder { becomeFirstResponder() } }
+  @objc private func keysAfterDrag(_ g: UIGestureRecognizer) { if g.state == .began { takeKeys() } }
+
   override var keyCommands: [UIKeyCommand]? {
-    guard keysAreOurs else { return super.keyCommands }
-    let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapeLive))
+    let start = picked == .tool(.ask) && boxMode == Self.mac   // nothing to put away: Esc stays the system's
+    guard keysAreOurs, live != nil || !start else { return super.keyCommands }
+    let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapeKey))
     esc.wantsPriorityOverSystemBehavior = true   // or it may mean Back
     return [esc]
   }
 
   override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
     guard keysAreOurs, !typing, let k = presses.first?.key, k.modifierFlags.isDisjoint(with: [.command, .control, .alternate]),
-          let shape = MarginCore.liveShape(typed: k.charactersIgnoringModifiers, key: k.keyCode.rawValue) else {
+          let p = pick(typed: k.charactersIgnoringModifiers, key: k.keyCode.rawValue, live: live != nil) else {
       return super.pressesBegan(presses, with: event)
     }
-    liveShape = shape
+    picked = p
+    if p == .tool(.ask) { boxMode = true }   // on an iPad a finger draws the box too, as after the Box button
   }
 
   /// The search field, or the chat. The PDF's own view counts as text too, but nothing is typed there.
@@ -121,20 +140,16 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     return !v.isDescendant(of: pdfView)
   }
 
-  @objc private func escapeLive() {
-    if liveMarks.draft != nil { liveMarks.cancel() } else if !liveMarks.closeBubble() { liveShape = nil }
+  @objc private func escapeKey() {
+    if liveMarks.draft != nil { liveMarks.cancel() } else if !liveMarks.closeBubble() { tool = .ask }
   }
 
   func toolsMenu() -> [UIMenuElement] {
-    let names = Self.toolNames
-    // on a live deck the shapes take the place of the box and the pen
-    let shapes = live == nil ? [] : Self.shapes.map { key, s, icon in
-      UIAction(title: "\(s.rawValue.capitalized) (\(key.uppercased()))", image: UIImage(systemName: icon), state: s == liveShape ? .on : .off) { [weak self] _ in
-        self?.liveShape = s
+    let tools = picks(live: live != nil).map { key, p in
+      let (name, icon) = Self.look(p)
+      return UIAction(title: "\(name) (\(key.uppercased()))", image: UIImage(systemName: icon), state: p == picked ? .on : .off) { [weak self] _ in
+        self?.picked = p
       }
-    }
-    let tools = shapes + Tool.allCases.filter { live == nil || ($0 != .ask && $0 != .pen) }.map { t in
-      UIAction(title: names[t]!.0, image: UIImage(systemName: names[t]!.1), state: t == tool ? .on : .off) { [weak self] _ in self?.tool = t }
     }
     let colors = Self.colors.map { c in
       UIAction(title: c.capitalized, image: UIImage(systemName: "circle.fill")?.withTintColor(Self.uiColor(c), renderingMode: .alwaysOriginal),
@@ -210,7 +225,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       assert(scrollPan != nil, "PDFKit's scroll view moved: two fingers would not scroll in Box mode")
       fingerPan.isEnabled = boxMode
       // on the Mac a mouse drag annotates in the other tools, so there too it must not also scroll
-      scrollPan?.minimumNumberOfTouches = boxMode || liveShape != nil || (Self.mac && tool != .ask) || Self.fingerPencil ? 2 : 1
+      scrollPan?.minimumNumberOfTouches = boxMode || (live != nil && liveShape != nil) || (Self.mac && picked != .tool(.ask)) || Self.fingerPencil ? 2 : 1
       boxItem.isSelected = boxMode || liveShape == .box
     }
   }
@@ -280,11 +295,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     laserPan.isEnabled = false
     laserPan.addTarget(self, action: #selector(pointLaser))
     pdfView.addGestureRecognizer(laserPan)
-    liveMarks.pan.allowedTouchTypes = fingerPan.allowedTouchTypes
     liveMarks.pan.maximumNumberOfTouches = 1
     liveMarks.pan.wins = true
     liveMarks.pan.isEnabled = false
     pdfView.addGestureRecognizer(liveMarks.pan)
+    for g in [pencilPan, fingerPan, highlightPan, inkPan, laserPan] { g.addTarget(self, action: #selector(keysAfterDrag)) }
     view.addSubview(laser)
     boxView.layer.borderColor = UIColor.systemBlue.cgColor
     boxView.layer.borderWidth = 2
@@ -466,7 +481,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
-    if live != nil { becomeFirstResponder() }
+    becomeFirstResponder()   // the letters pick tools
   }
 
   /// A new build of the shown document takes its place, at the same place; `page`: where each old page is now. The open
@@ -536,7 +551,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       let v = columnPan.velocity(in: view)
       return v.x > abs(v.y)
     }
-    return (!(boxMode || liveShape != nil) || g === click) && (pdfView.currentSelection?.string ?? "").isEmpty
+    return (!(boxMode || (live != nil && liveShape != nil)) || g === click) && (pdfView.currentSelection?.string ?? "").isEmpty
   }
 
   /// The page's and the column's own scrolling wait until a drag is known not to move the column.
@@ -989,7 +1004,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }
 
   /// Every change to highlights goes through here, so each can be undone (and redone) as one step, with the ink's
-  /// strokes in the same list (the canvases find the reader's `undoManager` up the responder chain).
+  /// strokes in the same list.
   func changeHighlights(add: [Highlight] = [], remove: [Highlight] = [], name: String) {
     guard let pdf = current?.id, !(add.isEmpty && remove.isEmpty) else { return }
     let before = Dictionary(marks.highlights.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -1013,8 +1028,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     undo.setActionName(name)
   }
 
-  /// One list of steps for this PDF's annotations: highlights, recolours, deletions and the ink (each page's canvas
-  /// registers its strokes here: `PageMarks.Overlay.undoManager`). The bar's Undo button (Redo on a long press) uses it,
+  /// One list of steps for this PDF's annotations: highlights, recolours, deletions and the ink (`PageMarks.step`). The bar's Undo button (Redo on a long press) uses it,
   /// and so does the system's own Undo wherever it reaches the reader. Emptied when another PDF is shown.
   let undo = UndoManager()
   override var undoManager: UndoManager? { undo }
@@ -1053,6 +1067,23 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     default: pdfView.clearSelection()
     }
   }
+
+  /// An arrow, a line or a circle in a paper: one stroke of the pen, in its colour and width, so that saving, Undo, the
+  /// Eraser and the other device treat it as writing. `a` and `b` are in the PDF view's points.
+  func drawShape(_ s: LiveShape, from a: CGPoint, to b: CGPoint) {
+    guard let doc = pdfView.document, let page = pdfView.page(for: a, nearest: true) else { return }
+    let f = shownFrame(page), k = pdfView.scaleFactor   // ink is in the page's own points
+    let ends = [a, b].map { liveMarks.fraction($0, page) }.map { CGPoint(x: $0.x * f.width / k, y: $0.y * f.height / k) }
+    let points = penPath(s, from: ends[0], to: ends[1], head: inkHead).enumerated().map { i, p in
+      PKStrokePoint(location: p, timeOffset: Double(i) * 0.01, size: CGSize(width: shapeWidth, height: shapeWidth), opacity: 1, force: 1,
+                    azimuth: 0, altitude: .pi / 2)
+    }
+    marks.add(PKStroke(ink: PKInk(.pen, color: Self.uiColor(color, ink: true)), path: PKStrokePath(controlPoints: points, creationDate: Date())),
+              page: doc.index(for: page))
+  }
+  var inkHead: CGFloat { inkWide ? 22 : 14 }
+  /// PencilKit's pen of width 2.5 makes points 3.16 wide (measured): a shape's line is as thick as the pen's.
+  var shapeWidth: CGFloat { inkWidth * 1.27 }
 
   @objc func pointLaser(_ g: BoxPan) {
     if g.state == .began { laser.move(to: pdfView.convert(g.start, to: view)) }
@@ -1210,7 +1241,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       marks.questions = store.load(id)
       let a = annotations.load(id)
       marks.highlights = a.highlights
-      marks.ink = a.ink.mapValues(\.data)
+      let ink = a.ink.mapValues(\.data)
+      if ink != marks.ink { undo.removeAllActions(); undoChanged() }   // the other device wrote: a step back would take that away
+      marks.ink = ink
     }
   }
 
@@ -1302,6 +1335,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     columnOpen = open
     sizeColumn(view.bounds.size)
     if !open, chat != nil { chat = nil; marks.openID = nil }
+    if !open { takeKeys() }
     if open { sidebar.reload() }
     column.isHidden = false
     if !open { keepingPlace { pdfRight.constant = 0 } }
@@ -1406,6 +1440,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// Back to the list: the chat slides off to the right.
   func closeChat() {
     guard chat != nil else { return }
+    takeKeys()
     chat = nil
     marks.openID = nil
     sidebar.reload()
@@ -1636,12 +1671,13 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }()
 
   /// For the UI tests, which cannot squeeze or double-tap a Pencil: nearly invisible buttons that do what each would do
-  /// with that action chosen in Settings, at the middle of the view.
-  lazy var pencilProbes: [UIButton] = [("squeeze", UIPencilPreferredAction.showContextualPalette),
-                                       ("eraserTap", .switchEraser), ("previousTap", .switchPrevious)].enumerated().map { i, e in
+  /// with that action chosen in Settings, at the middle of the view; and one that is the Esc key.
+  lazy var pencilProbes: [UIButton] = [("squeeze", UIPencilPreferredAction.showContextualPalette), ("eraserTap", .switchEraser),
+                                       ("previousTap", .switchPrevious), ("esc", nil)].enumerated().map { i, e in
     let b = UIButton(type: .system, primaryAction: UIAction(title: e.0) { [weak self] _ in
       guard let self else { return }
-      pencil(e.1, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
+      guard let action = e.1 else { return LiveStandIn.escape() }
+      pencil(action, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
     })
     b.frame = CGRect(x: 0, y: 160 + 24 * i, width: 120, height: 20)
     b.alpha = 0.02

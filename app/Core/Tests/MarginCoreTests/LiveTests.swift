@@ -81,15 +81,6 @@ final class LiveTests: XCTestCase {
                    "drawing from 10%, 10% to 50%, 40% (from the left, from the top)")
   }
 
-  func testKeys() {
-    XCTAssertEqual(["a", "l", "d", "c", "b", "B", "x"].map { liveShape(typed: $0, key: 0) }, [.arrow, .line, .draw, .circle, .box, .box, nil])
-    // Hebrew: what the same keys type, with the keys' numbers (A is 4)
-    XCTAssertEqual([("ש", 4), ("ך", 15), ("ג", 7), ("ב", 6), ("נ", 5), ("ס", 27)].map { liveShape(typed: $0.0, key: $0.1) },
-                   [.arrow, .line, .draw, .circle, .box, nil])
-    XCTAssertNil(liveShape(typed: "q", key: 4))   // a French keyboard: the letter counts, not the place
-    XCTAssertNil(liveShape(typed: "", key: 80))   // an arrow key
-  }
-
   func testState() {
     var m = mark("x")
     let last = m.messages[0].id

@@ -73,6 +73,7 @@ struct LiveShown: Equatable {
 
   @objc private func dragged(_ g: ReaderController.BoxPan) {
     guard let shape = reader.liveShape else { return }
+    let live = reader.live != nil
     let p = g.location(in: reader.pdfView)
     switch g.state {
     case .began:
@@ -83,12 +84,14 @@ struct LiveShown: Equatable {
       reader.becomeFirstResponder()
       reader.pdfView.clearSelection()
       points = [g.start, p]
+      preview.strokeColor = (live ? LiveShapeView.color : ReaderController.uiColor(reader.color, ink: true)).cgColor
+      preview.lineWidth = live ? 2 : reader.shapeWidth * reader.pdfView.scaleFactor
     case .changed: if shape == .draw { points.append(p) } else { points = [g.start, p] }
     case .ended: finish(shape)
     default: noteLater()
     }
     let drawing = g.state == .began || g.state == .changed
-    preview.path = drawing ? LiveShapeView.path(shape, [points], head: 14).cgPath : nil
+    preview.path = drawing ? LiveShapeView.path(shape, [points], head: live ? 14 : reader.inkHead * reader.pdfView.scaleFactor).cgPath : nil
   }
 
   private func finish(_ shape: LiveShape) {
@@ -96,6 +99,7 @@ struct LiveShown: Equatable {
     guard hypot(xs.max()! - xs.min()!, ys.max()! - ys.min()!) >= 8, let doc = reader.pdfView.document,
           let page = draft.flatMap({ doc.page(at: $0.page) }) ?? reader.pdfView.page(for: points[0], nearest: true)
     else { return noteLater() }   // a slip
+    guard reader.live != nil else { return reader.drawShape(shape, from: points[0], to: points.last!) }
     let stroke = points.map { fraction($0, page) }
     if draft != nil { draft!.strokes.append(stroke) } else { draft = make(shape, [stroke], page, doc) }
     refresh()
@@ -133,7 +137,7 @@ struct LiveShown: Equatable {
   }
 
   /// A point of the PDF view in fractions of the page as shown, kept on the page (or the room beside it).
-  private func fraction(_ p: CGPoint, _ page: PDFPage) -> LivePoint {
+  func fraction(_ p: CGPoint, _ page: PDFPage) -> LivePoint {
     let f = reader.shownFrame(page), room = reader.marks.room
     return LivePoint(x: min(1 + room, max(-room, (p.x - f.minX) / f.width)), y: min(1, max(0, (p.y - f.minY) / f.height)))
   }

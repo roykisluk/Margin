@@ -1,4 +1,5 @@
 import XCTest
+import CoreGraphics
 @testable import MarginCore
 
 final class ToolTests: XCTestCase {
@@ -20,5 +21,38 @@ final class ToolTests: XCTestCase {
     var h = ToolHistory()
     h.pick(.pen); h.pick(.pen)
     h.back(); XCTAssertEqual(h.current, .ask)
+  }
+
+  func testLettersPick() {
+    func got(_ keys: [String], live: Bool) -> [Pick?] { keys.map { pick(typed: $0, key: 0, live: live) } }
+    XCTAssertEqual(got(["b", "h", "d", "a", "l", "c", "e", "k", "D", "x"], live: false),
+                   [.tool(.ask), .tool(.highlight), .tool(.pen), .shape(.arrow), .shape(.line), .shape(.circle), .tool(.eraser),
+                    .tool(.laser), .tool(.pen), nil])
+    XCTAssertEqual(got(["a", "l", "d", "c", "b", "h", "e", "k", "B", "x"], live: true),
+                   [.shape(.arrow), .shape(.line), .shape(.draw), .shape(.circle), .shape(.box), .tool(.highlight), .tool(.eraser),
+                    .tool(.laser), .shape(.box), nil])
+    for live in [true, false] { XCTAssertEqual(Set(picks(live: live).map(\.key)).count, 8) }   // no letter twice
+  }
+
+  /// Hebrew: what the same keys type, with the keys' numbers (A is 4).
+  func testKeysPlaceCountsInHebrew() {
+    XCTAssertEqual([("ש", 4), ("ך", 15), ("ג", 7), ("ב", 6), ("נ", 5), ("ל", 14), ("ס", 27)].map { pick(typed: $0.0, key: $0.1, live: true) },
+                   [.shape(.arrow), .shape(.line), .shape(.draw), .shape(.circle), .shape(.box), .tool(.laser), nil])
+    XCTAssertNil(pick(typed: "q", key: 4, live: false))   // a French keyboard: the letter counts, not the place
+    XCTAssertNil(pick(typed: "", key: 80, live: false))   // an arrow key
+  }
+
+  func testPenPath() {
+    let a = CGPoint(x: 10, y: 20), b = CGPoint(x: 110, y: 20)
+    let line = penPath(.line, from: a, to: b, head: 14)
+    XCTAssertEqual([line.first, line.last], [a, b])
+    let arrow = penPath(.arrow, from: a, to: b, head: 14)
+    XCTAssertEqual(arrow.first, a)
+    XCTAssertEqual(arrow.filter { $0 == b }.count, 6)   // the tip, reached and come back to
+    let sides = arrow.filter { $0 != a && $0 != b }
+    XCTAssertTrue(sides.allSatisfy { $0.x < b.x && abs(hypot($0.x - b.x, $0.y - b.y) - 14) < 0.001 })
+    XCTAssertTrue(sides.contains { $0.y < 20 } && sides.contains { $0.y > 20 })
+    let circle = penPath(.circle, from: CGPoint(x: 0, y: 0), to: CGPoint(x: 40, y: 20), head: 14)
+    XCTAssertEqual([circle.map(\.x).min()!, circle.map(\.x).max()!, circle.map(\.y).min()!, circle.map(\.y).max()!], [0, 40, 0, 20])
   }
 }

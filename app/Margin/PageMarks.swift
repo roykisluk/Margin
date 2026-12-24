@@ -18,7 +18,7 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
   /// canvas; a stroke drawn here updates it quietly and reaches `onInk` 1 s after the last change, or at `flush()`.
   var ink: [Int: Data] = [:] { didSet { if !quiet { overlays.allObjects.forEach { $0.loadInk() } } } }
   var onInk: (Int, Data) -> Void = { _, _ in }
-  /// The reader's list of steps, where each canvas registers its strokes (so one Undo covers ink and highlights).
+  /// The reader's list of steps: one Undo covers ink and highlights.
   weak var undo: UndoManager?
   /// The Pen's or the Eraser's tool; nil: the canvases take no touches (Ask, Highlight).
   var pen: PKTool? { didSet { overlays.allObjects.forEach { $0.setPen() } } }
@@ -42,6 +42,28 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
     let w = DispatchWorkItem { [weak self] in self?.flush() }
     saveSoon = w
     DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
+  }
+
+  /// A stroke the app makes (`ReaderController.drawShape`) on a page: ink like the pen's.
+  func add(_ s: PKStroke, page: Int) {
+    var d = ink[page].flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
+    d.strokes.append(s)
+    lastWrite = Date()
+    put(d.dataRepresentation(), on: page)
+  }
+
+  /// A page's ink replaced, as one step in Undo (which comes back here, and so gives Redo).
+  private func put(_ data: Data, on page: Int) {
+    step(page, from: ink[page] ?? Data())
+    inkChanged(page, data)
+    overlays.allObjects.filter { $0.index == page }.forEach { $0.loadInk() }
+  }
+
+  /// Undo gives a page the ink it had. The steps are kept here and not by PencilKit, which drops its own when a drawing is
+  /// replaced: a stroke written before a shape could not be undone any more.
+  func step(_ page: Int, from before: Data) {
+    undo?.registerUndo(withTarget: self) { $0.put(before, on: page) }
+    undo?.setActionName("Writing")
   }
 
   /// Saves what is waiting now: before another PDF is shown, on leaving the reader and going to the background.
@@ -134,7 +156,11 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
     /// The room on the left, in page points: the widened width holds the page and the room on both sides.
     var side: CGFloat { let r = marks?.room ?? 0; return shownWidth * r / (1 + 2 * r) }
     var index: Int? { page.flatMap { $0.document?.index(for: $0) } }
-    override var undoManager: UndoManager? { marks?.undo ?? super.undoManager }
+    /// PencilKit's own steps go nowhere (see `step`).
+    private let none: UndoManager = { let u = UndoManager(); u.disableUndoRegistration(); return u }()
+    override var undoManager: UndoManager? { none }
+    /// The page's ink when the pen or the eraser last came down, until its first change is a step in Undo.
+    private var before: Data?
 
     func reload() {
       if canvas.superview == nil {
@@ -193,12 +219,16 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       if let t = marks?.pen { ink.tool = t }
     }
 
-    func canvasViewDidBeginUsingTool(_ c: PKCanvasView) { marks?.writing = true }
+    func canvasViewDidBeginUsingTool(_ c: PKCanvasView) {
+      marks?.writing = true
+      before = index.map { marks?.ink[$0] ?? Data() }
+    }
     func canvasViewDidEndUsingTool(_ c: PKCanvasView) { marks?.writing = false; marks?.lastWrite = Date() }
 
     func canvasViewDrawingDidChange(_ c: PKCanvasView) {
       guard !loading, let i = index else { return }
       let d = shift == 0 ? c.drawing : c.drawing.transformed(using: CGAffineTransform(translationX: -shift, y: 0))
+      if let b = before { marks?.step(i, from: b); before = nil }
       marks?.inkChanged(i, d.strokes.isEmpty ? Data() : d.dataRepresentation())
     }
 

@@ -8,14 +8,6 @@ import PDFKit
 /// skipped until the next look.
 public enum LiveShape: String, Codable { case arrow, line, draw, circle, box, text }   // text: Ask Claude on a selection
 
-/// The shape a key picks: a l d c b. `key` is the key's place on the keyboard (its USB number, A is 4), which counts when a
-/// keyboard that is not Latin is on, as after a Hebrew note.
-public func liveShape(typed: String, key: Int) -> LiveShape? {
-  let shapes: [Character: LiveShape] = ["a": .arrow, "l": .line, "d": .draw, "c": .circle, "b": .box]
-  if let c = typed.lowercased().first, c.isASCII { return shapes[c] }
-  return (4...29).contains(key) ? shapes[Character(UnicodeScalar(UInt8(97 + key - 4)))] : nil
-}
-
 /// Fractions of the page as shown, from its top left.
 public struct LivePoint: Codable, Equatable {
   public var x, y: Double

@@ -14,7 +14,7 @@ final class AnnotationTests: XCTestCase {
 
   func pick(_ name: String) {
     app.buttons["Tools"].tap()
-    let item = app.buttons[name].firstMatch
+    let item = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", name, name + " (")).firstMatch   // "Pen (D)"
     XCTAssertTrue(item.waitForExistence(timeout: 3))
     item.tap()
     sleep(1)
@@ -148,7 +148,7 @@ final class HighlightTests: XCTestCase {
   func testFingerDragWithHighlightToolScrolls() {
     launch([])
     app.buttons["Tools"].tap()
-    app.buttons["Highlight"].firstMatch.tap()
+    app.buttons["Highlight (H)"].firstMatch.tap()
     sleep(1)
     let place = app.staticTexts["place"].label
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7))
@@ -217,7 +217,7 @@ final class InkTests: XCTestCase {
   func testFingerScrollsInPenTool() {
     launch([])
     app.buttons["Tools"].tap()
-    app.buttons["Pen"].firstMatch.tap()
+    app.buttons["Pen (D)"].firstMatch.tap()
     sleep(1)
     let place = app.staticTexts["place"].label
     drag()

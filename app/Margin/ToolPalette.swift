@@ -54,7 +54,7 @@ final class ToolPalette: UIViewController, UIPopoverPresentationControllerDelega
     }
     stack.addArrangedSubview(row(Tool.allCases.map { t in
       let (name, icon) = ReaderController.toolNames[t]!
-      return button(name, UIImage(systemName: icon), on: t == r.tool) { [weak self] in
+      return button(name, UIImage(systemName: icon), on: r.picked == .tool(t)) { [weak self] in
         r.tool = t
         self?.dismiss(animated: true)
       }

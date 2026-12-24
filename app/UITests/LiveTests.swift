@@ -91,16 +91,13 @@ final class LiveTests: XCTestCase {
     }
     escape()
     wait("liveTool", "==", "none")
-  }
-
-  func testKeysDoNothingInAPaper() {
-    app.launchArguments = ["-demo"]
-    app.launch()
+    for (k, tool) in [("h", "highlight"), ("e", "eraser"), ("k", "laser")] {
+      key(k)
+      wait("tool", "BEGINSWITH", tool)
+      wait("liveTool", "==", "none")
+    }
+    escape()
     wait("tool", "BEGINSWITH", "ask")
-    key("b")
-    key("a")
-    sleep(1)
-    XCTAssertEqual(app.staticTexts["liveTool"].label, "none")
   }
 
   func testLettersInANote() {
