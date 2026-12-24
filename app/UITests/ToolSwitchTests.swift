@@ -34,6 +34,18 @@ final class ToolSwitchTests: XCTestCase {
     sleep(2)
   }
 
+  /// Strokes stay on the page after the pen lifts, and are saved: they are there again when the PDF is opened again.
+  func testStrokesStay() {
+    pick("Pen")
+    drag(0.2, 0.55, 0.5, 0.55)
+    drag(0.2, 0.6, 0.5, 0.62)
+    XCTAssertEqual(strokes(), 2)
+    app.navigationBars.buttons["Library"].tap()
+    app.staticTexts["Demo"].firstMatch.tap()
+    let e = expectation(for: NSPredicate(format: "label == '0 2'"), evaluatedWith: app.staticTexts["ink"])
+    wait(for: [e], timeout: 10)
+  }
+
   /// Each tool does its own thing after a switch from each of the others, and nothing of the tool before.
   func testEachToolWorksAfterSwitching() {
     pick("Highlight")

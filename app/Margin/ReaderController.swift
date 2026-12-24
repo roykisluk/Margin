@@ -21,7 +21,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   let fingerPan = BoxPan()
   let highlightPan = BoxPan()   // the Highlight tool: the Pencil, or the Mac's mouse, drags over text
   /// Pen and Eraser: alongside the page's canvas. The Eraser's drag also removes the highlights it passes over; on the Mac
-  /// it keeps PDFKit's text selection from taking the mouse (the canvas, a scroll view, is not made to wait).
+  /// it keeps PDFKit's text selection from taking the mouse (the canvas's own drawing is not made to wait: `BoxPan`).
   let inkPan = BoxPan()
   let laserPan = BoxPan()
   lazy var laser = Laser()
@@ -269,7 +269,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     highlightPan.addTarget(self, action: #selector(dragHighlight))
     pdfView.addGestureRecognizer(highlightPan)
     inkPan.allowedTouchTypes = highlightPan.allowedTouchTypes
-    inkPan.wins = Self.mac
+    inkPan.wins = Self.mac || Self.fingerPencil   // so the UI tests draw the way the Mac's mouse does
     inkPan.isEnabled = false
     inkPan.delegate = self   // with the canvas's own drawing, not instead of it
     inkPan.addTarget(self, action: #selector(eraseHighlights))
@@ -1110,7 +1110,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     var wins = false
     override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
       // not the line guide's own drag, which waits for every recognizer of the PDF view (both would wait for good)
-      wins && !(other is LineGuide.Drag) && other.view.map { $0.isDescendant(of: view!) && !($0 is UIScrollView) } == true
+      guard wins, !(other is LineGuide.Drag), let v = other.view, v.isDescendant(of: view!), !(v is UIScrollView) else { return false }
+      // nor the ink canvas's own drawing: PencilKit keeps its recognizer on a view inside the canvas. Made to wait, it drew
+      // the stroke and took it away again as soon as this pan began, so on the Mac the Pen left nothing
+      return !sequence(first: v, next: \.superview).contains { $0 is PKCanvasView }
     }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
       if numberOfTouches == 0, let t = touches.first { start = t.location(in: view) }
