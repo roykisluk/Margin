@@ -563,3 +563,9 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   since a `UIKeyCommand` knows only the letter. Checked on the Mac with the Hebrew layout on.
 - 2026-12-23. The clean-check prints what it finds and exits 1: chain the commit to it with `&&`. A made-up home path in a test
   counts as one.
+- 2026-12-24. Live slides, three gaps closed. (1) `/live stop` with marks at Claude ends live mode only when the turn that has them
+  ends, so the last change is still built and shown; new marks are not taken meanwhile, and a second `/live stop` ends it at
+  once. In the terminal the command, typed during a turn, runs only after it anyway. (2) A live deck with no build yet shows its
+  error from `live.json` and opens by itself at its first build. (3) A mark that cannot be saved is kept for the whole app
+  (`LiveDeck.unsaved`), tried again twice a second also with its deck closed; quitting Margin while the disk still refuses it
+  loses it. Test trap: a stand-in folder left locked by a failed test makes the next launch's cleanup fail, so it is unlocked first.

@@ -13,8 +13,6 @@ import MarginCore
   private(set) var marks: [LiveMark]
   private(set) var replies: [String: LiveReply]
   private(set) var info: LiveInfo?
-  private var unsaved: [(mark: LiveMark, picture: Data?, marked: Data?)] = []
-  private var problem: String?          // why the last mark could not be saved
 
   typealias Page = (label: String, text: String)
   private struct Build { let data: Data, pages: [Page] }
@@ -27,7 +25,7 @@ import MarginCore
 
   init(_ id: String, folder: LiveFolder, reader: ReaderController) {
     self.id = id; self.folder = folder; self.reader = reader
-    marks = folder.marks()
+    marks = Self.marks(folder)
     replies = folder.replies()
     info = folder.info()
   }
@@ -49,7 +47,6 @@ import MarginCore
 
   // ponytail: every reply is read at each look; a deck has tens of marks. Watch the folder if it ever has thousands.
   private func look() {
-    for u in unsaved { save(u.mark, u.picture, u.marked) }
     let r = folder.replies(), i = folder.info()
     if r != replies { replies = r; reader.liveMarks.refresh() }
     if let i { info = i }                // a damaged one is read again at the next look
@@ -129,7 +126,7 @@ import MarginCore
     let map = livePageMap(old, pages)
     func to(_ p: Int) -> Int { p < map.count ? map[p] : min(p, pages.count - 1) }
     reader.movePages(id: id, map: to)
-    for m in moved(folder.marks(), to, pages) { try? folder.save(m, picture: nil, marked: nil) }
+    for m in moved(marks(folder), to, pages) { keep(m, folder) }
     return to
   }
 
@@ -155,14 +152,38 @@ import MarginCore
 
   func save(_ m: LiveMark, _ picture: Data? = nil, _ marked: Data? = nil) {
     if let i = marks.firstIndex(where: { $0.id == m.id }) { marks[i] = m } else { marks.append(m) }
-    let waiting = unsaved.first { $0.mark.id == m.id }   // its pictures were not saved either
-    unsaved.removeAll { $0.mark.id == m.id }
+    Self.keep(m, folder, picture, marked)
+    reader.liveMarks.refresh()
+  }
+
+  /// Marks that could not be saved, of every deck, by id: kept while the app runs and tried again twice a second, also with
+  /// their deck closed.
+  private struct Unsaved { let mark: LiveMark, folder: LiveFolder, picture: Data?, marked: Data? }
+  private static var unsaved: [String: Unsaved] = [:]
+  private static var problem = ""      // why the last one could not be saved
+  private static var again: Timer?
+
+  private static func keep(_ m: LiveMark, _ folder: LiveFolder, _ picture: Data? = nil, _ marked: Data? = nil) {
+    let waiting = unsaved.removeValue(forKey: m.id)   // its pictures were not saved either
     let p = picture ?? waiting?.picture, q = marked ?? waiting?.marked
     do { try folder.save(m, picture: p, marked: q) } catch {
-      unsaved.append((m, p, q))
+      unsaved[m.id] = Unsaved(mark: m, folder: folder, picture: p, marked: q)
       problem = error.localizedDescription
+      again = again ?? Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in MainActor.assumeIsolated { saveAgain() } }
     }
-    reader.liveMarks.refresh()
+  }
+
+  private static func saveAgain() {
+    for u in unsaved.values { keep(u.mark, u.folder) }
+    if unsaved.isEmpty { again?.invalidate(); again = nil }
+  }
+
+  private static func waiting(_ folder: LiveFolder) -> [LiveMark] { unsaved.values.filter { $0.folder.url == folder.url }.map(\.mark) }
+
+  /// The deck's marks: the saved ones, and those that could not be saved.
+  private static func marks(_ folder: LiveFolder) -> [LiveMark] {
+    let waiting = waiting(folder)
+    return folder.marks().filter { m in !waiting.contains { $0.id == m.id } } + waiting
   }
 
   func state(_ m: LiveMark) -> String { liveState(m, replies[m.id]) }
@@ -172,8 +193,8 @@ import MarginCore
   private func render() {
     guard reader.live === self else { return }
     let bar = reader.editBar
-    if !unsaved.isEmpty {
-      bar.show("A mark is not saved yet: \(problem ?? "") Trying again.", busy: true, button: nil, tap: {})
+    if !Self.waiting(folder).isEmpty {
+      bar.show("A mark is not saved yet: \(Self.problem) Trying again.", busy: true, button: nil, tap: {})
     } else if !listening {
       bar.show("Claude is not listening. Marks wait here.", busy: false, button: nil, tap: {})
     } else if let e = info?.error {

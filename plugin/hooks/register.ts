@@ -18,6 +18,7 @@ type Live = {
   open: Set<string>            // the ones Claude has now and has not answered
   answered: number             // when it last answered one: its edit may still be building
   looking: boolean
+  stopping: boolean            // /live stop was typed: no new marks, and the end comes with the last answer
   watch?: AsyncGenerator<{ text: string }, unknown>
   built: boolean               // a build has worked
   error?: string
@@ -123,7 +124,10 @@ async function look($: EngineInterface, l: Live) {
       l.open.add(f.mark.id)
       await save($, path, { state: 'working', turns: r?.turns ?? [] })
     }
-  } finally { l.looking = false }
+  } finally {
+    l.looking = false
+    await finish($, l)
+  }
 }
 
 const RULES = `For each mark: change the Typst source as it asks, then call ${REPLY} with its id. The deck rebuilds by itself. \
@@ -203,6 +207,14 @@ function stop($: EngineInterface) {
   return l
 }
 
+/** Ends live mode once /live stop was typed and Claude has no mark left: until then its changes are still built and shown. */
+async function finish($: EngineInterface, l: Live) {
+  if (live !== l || !l.stopping || l.open.size || l.sending.size) return
+  stop($)
+  await saveInfo($, l, 0)
+  askSoon($, `Live mode on ${l.main} has ended. Commit the deck's changes as this repository's rules say, if there are any.`)
+}
+
 async function start($: EngineInterface, input: { main: string; root: string; fonts?: string[]; inputs?: string[] }) {
   const cwd = await $.session.cwd(), full = (p: string) => (p.startsWith('/') ? p : `${cwd}/${p}`)
   const found = await $.process.run(['realpath', full(input.main)])
@@ -221,7 +233,7 @@ async function start($: EngineInterface, input: { main: string; root: string; fo
   const again = last?.dir === dir ? last : undefined
   const l: Live = {
     dir, main, root, session, seen: new Set(), read: new Map(), newest: new Map(), sending: new Map(), open: new Set(), answered: 0,
-    ...again, looking: false, watch: undefined, built: false, error: undefined, toldError: undefined,
+    ...again, looking: false, stopping: false, watch: undefined, built: false, error: undefined, toldError: undefined,
   }
   await $.process.run(['mkdir', '-p', '-m', '700', dir])
   if (!again) for (const { mark, done } of await changed($, l)) { mark.messages.forEach(x => l.seen.add(x.id)); done() }
@@ -262,7 +274,7 @@ export const register: Register = on => {
     try {
       await $.command.register({ name: 'live', description: 'Mark a Typst deck in Margin and have it changed here', argumentHint: '<main.typ> | stop' })
     } catch (err) { $.ui.toast(`Margin: the command /live was refused (${words(err)}). Ask Claude to call ${START} instead.`) }
-    $.clock.every(500, () => { if (live) void look($, live).catch(() => {}) })
+    $.clock.every(500, () => { if (live && !live.stopping) void look($, live).catch(() => {}) })
     $.clock.every(2000, () => { if (live) void saveInfo($, live).catch(() => {}) })
     return next(e)
   })
@@ -271,11 +283,15 @@ export const register: Register = on => {
     const arg = e.args.trim()
     if (!arg) return { text: 'Usage: /live <main.typ> to start, /live stop to end.' }
     if (arg === 'stop') {
-      const l = stop($)
+      const l = live
       if (!l) return { text: 'No deck is live.' }
-      await saveInfo($, l, 0)
-      askSoon($, `Live mode on ${l.main} has ended. Commit the deck's changes as this repository's rules say, if there are any.`)
-      return { text: 'Live mode ended.' }
+      if (l.stopping) {   // asked twice: now
+        l.sending.clear()
+        for (const mark of [...l.open]) await answer($, l, mark, 'failed', UNANSWERED)
+      }
+      l.stopping = true
+      await finish($, l)
+      return { text: live ? 'Live mode ends when Claude has answered the marks it has. /live stop again ends it now.' : 'Live mode ended.' }
     }
     const main = arg.startsWith('/') || arg.startsWith('~') ? arg : `${await $.session.cwd()}/${arg}`
     askSoon($, `Start live mode for the Typst deck ${main}. Find how it is built (a comment at its top, the repository's notes, a Makefile or a script): \
@@ -297,7 +313,10 @@ the root, the fonts folders and the inputs of its own build command. Then call $
 
   on('turn.complete', async ($, e, next) => {
     const l = live
-    if (l && e.agentId === undefined) for (const mark of [...l.open]) await answer($, l, mark, 'failed', UNANSWERED)
+    if (l && e.agentId === undefined) {
+      for (const mark of [...l.open]) await answer($, l, mark, 'failed', UNANSWERED)
+      await finish($, l)
+    }
     return next(e)
   })
 }

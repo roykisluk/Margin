@@ -8,7 +8,7 @@ Start Claude Code in the deck's repository with the plugin:
     claude --plugin-dir <path to this folder>
 
 - `/live talk/main.typ`: Claude finds how the deck is built and starts it. Open it in Margin: Edit a Document, first in the list.
-- `/live stop`: ends it, and asks Claude to commit the changes as the repository's rules say.
+- `/live stop`: ends it once Claude has answered the marks it has (typed twice: at once), and asks Claude to commit the changes as the repository's rules say.
 
 After Escape, marks wait until you write something in the session. One session per deck. Pictures and text of the marked pages go to
 Claude; the files both sides share are in `~/Library/Application Support/Margin/Live/`, readable by you only.

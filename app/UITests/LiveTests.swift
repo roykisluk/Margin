@@ -324,4 +324,52 @@ final class LiveTests: XCTestCase {
     XCTAssertEqual(field.value as? String, "abcd")
     XCTAssertEqual(app.staticTexts["liveTool"].label, "none")
   }
+
+  /// A deck that has never built says why, and opens by itself once it does.
+  func testNeverBuilt() {
+    launch(["-unbuilt"])
+    wait("note", "CONTAINS", "unclosed delimiter")
+    app.buttons["firstBuild"].tap()
+    wait("place", "BEGINSWITH", "0 ")
+    XCTAssertFalse(app.staticTexts["note"].isHittable)
+    key("b")
+    wait("liveTool", "==", "box")
+  }
+
+  /// A mark that could not be saved says so, is there when the deck is opened again, and is saved as soon as it can be.
+  func testUnsavedMarkIsKept() {
+    launch()
+    app.buttons["lock"].tap()
+    key("b")
+    drag()
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    note.typeText("keep me")
+    enter()
+    wait("edit", "BEGINSWITH", "A mark is not saved yet")
+    library()
+    reopen()
+    wait("liveMarks", "BEGINSWITH", "0 box waiting")
+    XCTAssertEqual(messages(), [])
+    app.buttons["unlock"].tap()
+    wait("liveMessages", "ENDSWITH", "|keep me")
+    let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.staticTexts["edit"])
+    wait(for: [gone], timeout: 5)
+  }
+
+  /// And with the deck closed, too.
+  func testUnsavedMarkIsSavedWhileAway() {
+    launch()
+    app.buttons["lock"].tap()
+    key("b")
+    drag()
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    note.typeText("keep me")
+    enter()
+    wait("edit", "BEGINSWITH", "A mark is not saved yet")
+    app.buttons["unlockLater"].tap()   // in 2 s, for 2 s
+    library()
+    sleep(6)
+    reopen()
+    wait("liveMessages", "ENDSWITH", "|keep me")
+  }
 }

@@ -10,7 +10,7 @@ function world($: any, on: any) {
   mock.env(on, { HOME: '/h/me' })
   const w = {
     files, clock, prompts: [] as any[], toasts: [] as string[], spawned: [] as any[], ran: [] as string[][],
-    refuse: false, hold: null as null | Promise<void>, refuseCommand: false, killed: 0,
+    refuse: false, drop: false, hold: null as null | Promise<void>, refuseCommand: false, killed: 0,
     say: (_: string) => {}, dir: '',
     put(path: string, value: unknown) {
       files.set(path, { text: typeof value === 'string' ? value : JSON.stringify(value), at: clock.now() + files.size })
@@ -70,6 +70,7 @@ function world($: any, on: any) {
     if (w.refuse) return { drop: 'a Stop stands' }
     w.prompts.push(e)
     if (w.hold) await w.hold
+    if (w.drop) { w.drop = false; return { drop: 'a Stop stands' } }
     return { text: e.text }
   })
   on('tool.register', (_: any, e: any) => ({ value: { tool: `mcp__margin-live__${e.name}` } }))
@@ -354,6 +355,59 @@ test('/live stop ends the watch and asks for the commit', async ($: any, on: any
   await w.clock.advance(5000)
   expect(w.prompts).toHaveLength(1)
   expect(w.json('live.json').beat).toBe('1970-01-01T00:00:00.000Z')
+})
+
+test('/live stop lets Claude finish the marks it has, and takes no new ones', async ($: any, on: any) => {
+  const w = world($, on)
+  await boot($)
+  await w.start()
+  w.mark('m1', [['a', 'move']])
+  await w.clock.advance(500)
+  const { text } = await $.command.run({ command: 'live', args: 'stop' })
+  expect(text).toContain('answered')
+  w.mark('m2', [['b', 'cut']])
+  await w.clock.advance(2000)
+  expect(w.killed).toBe(0)   // its change is still to be built
+  expect(w.prompts).toHaveLength(1)
+  await reply($, 'm1', 'done', 'Moved.')
+  expect(w.json('replies/m1.json').state).toBe('done')
+  await ended($)
+  await w.clock.advance(200)
+  expect(w.killed).toBe(1)
+  expect(w.json('live.json').beat).toBe('1970-01-01T00:00:00.000Z')
+  expect(w.texts().at(-1)).toContain('ommit')
+  expect(w.json('replies/m2.json')).toBeUndefined()
+})
+
+test('/live stop twice ends it at once, and a mark Claude had fails', async ($: any, on: any) => {
+  const w = world($, on)
+  await boot($)
+  await w.start()
+  w.mark('m1', [['a', 'move']])
+  await w.clock.advance(500)
+  await $.command.run({ command: 'live', args: 'stop' })
+  await $.command.run({ command: 'live', args: 'stop' })
+  await w.clock.advance(200)
+  expect(w.killed).toBe(1)
+  expect(w.json('replies/m1.json').state).toBe('failed')
+})
+
+test('/live stop with a mark the session refuses ends all the same', async ($: any, on: any) => {
+  const w = world($, on)
+  await boot($)
+  await w.start()
+  let answer = () => {}
+  w.hold = new Promise<void>(r => { answer = r })
+  w.mark('m1', [['a', 'move']])
+  await w.clock.advance(500)
+  await $.command.run({ command: 'live', args: 'stop' })
+  await w.clock.advance(200)
+  expect(w.killed).toBe(0)
+  w.drop = true
+  answer()
+  await w.clock.advance(200)
+  expect(w.killed).toBe(1)
+  expect(w.json('replies/m1.json')).toBeUndefined()   // still waiting: Send Again takes it to a later session
 })
 
 test('a refused command name leaves the tools, and says so', async ($: any, on: any) => {

@@ -24,7 +24,7 @@ app, `typst`, and Claude Code 2.1.357 or later with the plugin in `plugin/`:
    and Enter on an empty note sends the shape alone. With no shape picked, select text and choose Ask Claude.
 5. A bubble at the mark turns while Claude works, then shows a tick, an answer or a warning. Click it to read, reply, undo the
    change, send it again or clear it. The page stays where it is, and what changed lights up for two seconds.
-6. `/live stop` ends it and asks Claude to commit. After Escape in the session, marks wait until you write something there.
+6. `/live stop` ends it, once Claude has answered the marks it has, and asks Claude to commit. After Escape in the session, marks wait until you write something there.
 
 The marked pages' text and pictures go to Claude with each mark.
 

@@ -249,7 +249,8 @@ final class StubAnswers: URLProtocol {
 #if DEBUG
 /// For the UI tests (`-live`): the plugin's side of a live deck made from the demo PDF, in a temporary folder. It beats every
 /// second until `quiet`; `build` puts a page in front, as an edit might; `editPage` changes page 1's text; `answer`, `done` and `fail` answer the last mark;
-/// `escape` is the Esc key; `stop` ends live mode; `buildLater` builds in 2 s, with the deck closed by then.
+/// `escape` is the Esc key; `stop` ends live mode; `buildLater` builds in 2 s, with the deck closed by then;
+/// `lock` keeps marks from being saved. With `-unbuilt` the deck has an error and no PDF until `firstBuild`.
 @MainActor final class LiveStandIn {
   static let id = documentID("/repo/talk/main.typ")
   let folder: LiveFolder
@@ -258,17 +259,24 @@ final class StubAnswers: URLProtocol {
   init(_ reader: ReaderController) {
     ReaderController.canBeLive = true
     LiveDeck.root = FileManager.default.temporaryDirectory.appendingPathComponent("Live")
-    try? FileManager.default.removeItem(at: LiveDeck.root)
     folder = LiveFolder(LiveDeck.root.appendingPathComponent(Self.id))
+    lock(false)   // a test may have left it locked
+    try? FileManager.default.removeItem(at: LiveDeck.root)
     try! FileManager.default.createDirectory(at: folder.url.appendingPathComponent("replies"), withIntermediateDirectories: true)
-    try! ReaderController.demoData().write(to: folder.pdf)
+    if !CommandLine.arguments.contains("-unbuilt") { firstBuild() }
     beat()
     beating = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.beat() } }
     let acts: [(String, () -> Void)] = [("build", { [weak self] in self?.build() }), ("editPage", { [weak self] in self?.build(edit: true) }), ("quiet", { [weak self] in self?.beating?.invalidate() }),
                                        ("answer", { [weak self] in self?.reply("answer", "Yes, it is. The sentence names the wage, the price and the productivity, in that order, and the figure beside it shows the same three.") }),
                                        ("done", { [weak self] in self?.reply("done", "Cut.") }), ("fail", { [weak self] in self?.reply("failed", "Could not.") }),
                                        ("escape", Self.escape), ("stop", { [weak self] in self?.stop() }),
-                                       ("buildLater", { [weak self] in DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.build() } })]
+                                       ("buildLater", { [weak self] in DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.build() } }),
+                                       ("firstBuild", { [weak self] in self?.firstBuild(); self?.beat() }),
+                                       ("lock", { [weak self] in self?.lock(true) }), ("unlock", { [weak self] in self?.lock(false) }),
+                                       ("unlockLater", { [weak self] in
+                                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.lock(false) }
+                                         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self?.lock(true) }
+                                       })]
     for (i, (name, act)) in acts.enumerated() {
       let b = UIButton(type: .system, primaryAction: UIAction(title: name) { _ in act() })
       b.frame = CGRect(x: 0, y: 300 + 24 * i, width: 120, height: 20)
@@ -279,11 +287,21 @@ final class StubAnswers: URLProtocol {
     }
   }
 
+  private func firstBuild() { try! ReaderController.demoData().write(to: folder.pdf, options: .atomic) }
+
+  /// Marks cannot be saved while it is locked.
+  private func lock(_ on: Bool) {
+    let marks = folder.url.appendingPathComponent("marks")
+    try? FileManager.default.createDirectory(at: marks, withIntermediateDirectories: true)
+    try? FileManager.default.setAttributes([.posixPermissions: on ? 0o500 : 0o700], ofItemAtPath: marks.path)
+  }
+
   private func stop() { beating?.invalidate(); beat(Date(timeIntervalSince1970: 0)) }
 
   private func beat(_ at: Date = Date()) {
     let now = at.formatted(.iso8601)
-    try! Data(#"{"main":"/repo/talk/main.typ","root":"/repo","session":"s","beat":"\#(now)"}"#.utf8)
+    let error = FileManager.default.fileExists(atPath: folder.pdf.path) ? "" : #","error":"error: unclosed delimiter\n  main.typ:11:4""#
+    try! Data(#"{"main":"/repo/talk/main.typ","root":"/repo","session":"s","beat":"\#(now)"\#(error)}"#.utf8)
       .write(to: folder.url.appendingPathComponent("live.json"), options: .atomic)
   }
 

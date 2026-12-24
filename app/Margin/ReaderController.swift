@@ -444,9 +444,22 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   func openLive(_ id: String) {
     let folder = LiveFolder(LiveDeck.root.appendingPathComponent(id))
     let name = recents.list.first { $0.id == id }?.name ?? folder.info().map { documentName($0.main) } ?? "Slides"
-    guard FileManager.default.fileExists(atPath: folder.pdf.path) else { return say("\(name) has not been built yet.") }
-    load(folder.pdf, name: name, bookmark: nil, ownFile: nil, scoped: false, live: id)
+    guard !FileManager.default.fileExists(atPath: folder.pdf.path) else {
+      return load(folder.pdf, name: name, bookmark: nil, ownFile: nil, scoped: false, live: id)
+    }
+    unbuilt = id
+    Task {   // until its first build, or until the person goes back
+      while unbuilt == id, !FileManager.default.fileExists(atPath: folder.pdf.path) {
+        let info = folder.info()
+        say("\(name) has not been built yet." + (info?.error.map { "\n\nThe deck does not build:\n\($0.prefix(800))" }
+          ?? (LiveDeck.hears(info) ? "" : " No Claude Code session is building it: type /live there.")))
+        try? await Task.sleep(for: .milliseconds(500))
+      }
+      if unbuilt == id { unbuilt = nil; openLive(id) }
+    }
   }
+  /// A live deck that was opened before its first build, and is waited for.
+  private var unbuilt: String?
 
   /// Something is being typed at a mark: a new build waits, and letters are letters.
   var typing: Bool { liveMarks.typing }
@@ -493,6 +506,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     setColumn(false, animated: false)
     if editor != nil { editor = nil; tool = .ask }   // the pen was edit mode's choice
     live = nil
+    unbuilt = nil
     current = nil
     marks.questions = []
     marks.highlights = []
@@ -671,6 +685,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
             document: String? = nil, live folder: String? = nil) {
     let adjust = self.adjust
     self.adjust = nil
+    unbuilt = nil
     let downloading = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?
       .ubiquitousItemDownloadingStatus.map { $0 != .current } ?? false
     if downloading { say("Downloading \(name)…") }
