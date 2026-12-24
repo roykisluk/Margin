@@ -569,3 +569,6 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   error from `live.json` and opens by itself at its first build. (3) A mark that cannot be saved is kept for the whole app
   (`LiveDeck.unsaved`), tried again twice a second also with its deck closed; quitting Margin while the disk still refuses it
   loses it. Test trap: a stand-in folder left locked by a failed test makes the next launch's cleanup fail, so it is unlocked first.
+- 2026-12-24. Symptom: `PanelTests.testAskFollowUpAndBranch` failed twice in a row ("keyboard" not there) after its simulator had been
+  shut down and booted again, on the code that passed the day before too. Root cause: the simulator took the Mac's keyboard for a
+  hardware one and showed only the small bar; the box had the cursor all along. Fix: the tests wait for `hasKeyboardFocus`.

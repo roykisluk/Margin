@@ -26,10 +26,11 @@ final class PanelTests: XCTestCase {
   }
 
   /// The docked box takes a tap at its point: `box.tap()` brought up no keyboard there (twice in a row), while a tap
-  /// at the same point does, as a real tap in the simulator does.
+  /// at the same point does, as a real tap in the simulator does. The cursor is waited for, not the keyboard on the screen: a
+  /// simulator that takes the Mac's keyboard for its own shows none.
   func type(_ box: XCUIElement, _ text: String) {
     box.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+    wait(for: [expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: box)], timeout: 5)
     box.typeText(text)
   }
 
