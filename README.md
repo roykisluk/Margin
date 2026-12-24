@@ -16,8 +16,8 @@ Ceteris (a dashboard for an empirical research project).
 Mark a Typst deck while you read it, and the Claude Code session open in its repository changes it as you go. You need the Mac
 app, `typst`, and Claude Code 2.1.357 or later with the plugin in `plugin/`:
 
-1. In the deck's repository, start `claude --plugin-dir <path to this repository>/plugin` (or set `CLAUDE_CODE_PLUGIN_DIRS` to
-   that folder once, for every session).
+1. In the deck's repository, start `claude --plugin-dir <path to this repository>/plugin` or, for every
+   session, set `CLAUDE_CODE_PLUGIN_DIRS` to that folder in the `env` block of `~/.claude/settings.json`.
 2. Type `/live talk/main.typ`. Claude finds how the deck is built and starts rebuilding it on every change.
 3. In Margin's library, open Edit a Document: the deck is first in the list.
 4. Press a letter, drag, type, Enter: `a` arrow, `l` line, `d` draw, `c` circle, `b` box. Shift-Enter is a new line, Esc cancels,
