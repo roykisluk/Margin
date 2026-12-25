@@ -151,6 +151,9 @@ final class ToolSwitchTests: XCTestCase {
     XCTAssertTrue(app.popovers.buttons["Pen"].isSelected)
     app.popovers.buttons["Green"].tap()
     XCTAssertTrue(app.staticTexts["tool"].label.hasSuffix("green"))
+    XCTAssertTrue(app.popovers.buttons["2.5"].isSelected)
+    app.popovers.buttons["6"].tap()
+    XCTAssertTrue(app.popovers.buttons["6"].isSelected)
     app.popovers.buttons["Ruler"].tap()
     XCTAssertTrue(app.otherElements["lineGuide"].waitForExistence(timeout: 3))
     let shot = XCTAttachment(screenshot: app.screenshot())
@@ -161,5 +164,23 @@ final class ToolSwitchTests: XCTestCase {
     sleep(1)
     XCTAssertEqual(tool(), "eraser")
     XCTAssertFalse(app.popovers.firstMatch.exists)
+
+    // the highlighter has its own colour; the width is there again after a relaunch
+    pick("Highlight")
+    XCTAssertEqual(app.staticTexts["tool"].label, "highlight yellow")
+    pick("Pen")
+    XCTAssertEqual(app.staticTexts["tool"].label, "pen green")
+    app.terminate()
+    app.launchArguments = ["-fingerPencil"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["tool"].waitForExistence(timeout: 5))
+    app.buttons["Tools"].tap()
+    app.buttons["Pen Width"].tap()
+    XCTAssertTrue(app.buttons["6"].waitForExistence(timeout: 3))
+    XCTAssertTrue(app.buttons["6"].isSelected)
+    let menu = XCTAttachment(screenshot: app.screenshot())
+    menu.name = "widths"
+    menu.lifetime = .keepAlways
+    add(menu)
   }
 }

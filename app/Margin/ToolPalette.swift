@@ -2,7 +2,7 @@ import UIKit
 import MarginCore
 
 /// The palette a squeeze of the Pencil shows where it hovers: the tools (the current one filled), the colours, the
-/// wide pen and the line guide. Picking a tool closes it; the rest change in place.
+/// pen's widths and the line guide. Picking a tool closes it; the rest change in place.
 final class ToolPalette: UIViewController, UIPopoverPresentationControllerDelegate {
   weak var reader: ReaderController?
   let stack = UIStackView()
@@ -63,7 +63,10 @@ final class ToolPalette: UIViewController, UIPopoverPresentationControllerDelega
       let dot = UIImage(systemName: c == r.color ? "checkmark.circle.fill" : "circle.fill")?
         .withTintColor(ReaderController.uiColor(c), renderingMode: .alwaysOriginal)
       return button(c.capitalized, dot, on: false) { [weak self] in r.color = c; self?.build() }
-    } + [button("Wide", UIImage(systemName: "lineweight"), on: r.inkWide) { [weak self] in r.inkWide.toggle(); self?.build() }]))
+    }))
+    stack.addArrangedSubview(row(ReaderController.inkWidths.map { w in
+      button(w.formatted(), ReaderController.line(w), on: w == r.inkWidth) { [weak self] in r.inkWidth = w; self?.build() }
+    }))
     let looks: [(LineGuide.Look, String)] = [(.off, "None"), (.ruler, "Ruler"), (.window, "Dim")]
     let follows: [(LineGuide.Follow, String)] = [(.drag, "Drag"), (.hover, "Follow")]
     stack.addArrangedSubview(row(looks.map { l, name in

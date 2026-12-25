@@ -101,6 +101,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     guard args.contains("-demo") else { return false }
     reader.guide.look = .off
+    reader.inkWidth = 2.5
     reader.recents.forget()   // no removals noted: they would reach the shared folder at the next normal launch
     for f in (try? fm.contentsOfDirectory(at: ReaderController.documents, includingPropertiesForKeys: nil)) ?? [] {
       try? fm.removeItem(at: f)

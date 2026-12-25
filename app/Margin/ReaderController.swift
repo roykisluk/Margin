@@ -72,8 +72,17 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
   }
   private var inkColor = "blue", highlightColor = "yellow"
-  var inkWide = false { didSet { toolChanged() } }
-  var inkWidth: CGFloat { inkWide ? 6 : 2.5 }
+  static let inkWidths: [Double] = [1.5, 2.5, 4, 6, 9]
+  /// The pen's width in page points, kept on this device.
+  var inkWidth = inkWidths.first { $0 == UserDefaults.standard.double(forKey: "inkWidth") } ?? 2.5 {
+    didSet { UserDefaults.standard.set(inkWidth, forKey: "inkWidth"); toolChanged() }
+  }
+  /// A width as a line that thick.
+  static func line(_ width: Double) -> UIImage {
+    UIGraphicsImageRenderer(size: CGSize(width: 28, height: 12)).image { _ in
+      UIBezierPath(roundedRect: CGRect(x: 0, y: 6 - width / 2, width: 28, height: width), cornerRadius: width / 2).fill()
+    }.withRenderingMode(.alwaysTemplate)
+  }
   /// Built each time it opens, so its checkmarks are current (a menu replaced while it closed lost its next pick).
   lazy var toolsItem = UIBarButtonItem(title: "Tools", image: UIImage(systemName: "pencil.tip.crop.circle"), menu: UIMenu(children: [
     UIDeferredMenuElement.uncached { [weak self] done in done(self?.toolsMenu() ?? []) },
@@ -172,9 +181,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       UIAction(title: c.capitalized, image: UIImage(systemName: "circle.fill")?.withTintColor(Self.uiColor(c), renderingMode: .alwaysOriginal),
                state: c == color ? .on : .off) { [weak self] _ in self?.color = c }
     }
-    let wide = UIAction(title: "Wide Pen", image: UIImage(systemName: "lineweight"), state: inkWide ? .on : .off) { [weak self] _ in
-      self?.inkWide.toggle()
-    }
+    let widths = UIMenu(title: "Pen Width", image: UIImage(systemName: "lineweight"), children: Self.inkWidths.map { w in
+      UIAction(title: w.formatted(), image: Self.line(w), state: w == inkWidth ? .on : .off) { [weak self] _ in self?.inkWidth = w }
+    })
     let roomy = UIAction(title: "Room to Write Beside Pages", image: UIImage(systemName: "arrow.left.and.right.square"),
                          state: room ? .on : .off) { [weak self] _ in self?.room.toggle() }
     let looks: [(LineGuide.Look, String)] = [(.off, "Off"), (.ruler, "Ruler"), (.window, "Dim Around Line")]
@@ -188,7 +197,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       }),
     ])
     return [UIMenu(options: .displayInline, children: tools), UIMenu(options: .displayInline, children: colors),
-            UIMenu(options: .displayInline, children: [wide, roomy, line])]
+            UIMenu(options: .displayInline, children: [widths, roomy, line])]
   }
 
   /// The Pencil's double tap and squeeze do what the person chose for them in Settings > Apple Pencil: switch to the
@@ -1154,7 +1163,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     marks.add(PKStroke(ink: PKInk(.pen, color: Self.uiColor(color, ink: true)), path: PKStrokePath(controlPoints: points, creationDate: Date())),
               page: doc.index(for: page))
   }
-  var inkHead: CGFloat { inkWide ? 22 : 14 }
+  var inkHead: CGFloat { 8 + inkWidth * 2.4 }
   /// PencilKit's pen of width 2.5 makes points 3.16 wide (measured): a shape's line is as thick as the pen's.
   var shapeWidth: CGFloat { inkWidth * 1.27 }
 
