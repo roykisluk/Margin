@@ -189,7 +189,7 @@ def fetch(repo):
     if git(repo, "rev-parse", "@{u}").returncode:
         return False
     r = git(repo, "fetch", "--quiet")
-    if "cannot lock ref" in r.stderr:   # another fetch brought the same in just now
+    if "cannot lock ref" in r.stderr or "incorrect old value" in r.stderr:   # another fetch brought the same in just now; git words it in two ways
         r = git(repo, "fetch", "--quiet")
     return not r.returncode
 
