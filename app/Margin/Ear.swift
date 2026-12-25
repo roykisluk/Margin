@@ -162,7 +162,8 @@ import UIKit
       guard format.sampleRate > 0, format.channelCount > 0 else { throw EarError("no microphone was found.") }
       let take = try feed.taking(format)
       engine.inputNode.removeTap(onBus: 0)
-      engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in take(buffer) }
+      // `@Sendable`: called on the audio thread. In Swift 6 a block tied to the main actor would end the app there.
+      engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { @Sendable buffer, _ in take(buffer) }
       engine.prepare()
       try engine.start()
     }

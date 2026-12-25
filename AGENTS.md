@@ -713,3 +713,10 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   remembers the middle page with the view's size; when the size has changed by the time `sendDue` runs, `PendingMarks.resized` makes the page now
   in the middle the new starting point. This holds for the column, the window and a turned iPad. Known limit: if the next page is in the
   middle after that, or the page is turned within that second, the marks go at the turn after it (or on leaving, or with Send).
+- 2026-12-25. Dictation (`Ear.swift`, `Dictation.swift`; `v`, ⌘ D, the microphone button, and Tools > Finger Tap), Apple's
+  `DictationTranscriber`. What cost time: (a) nothing was final before the stop => the option `frequentFinalization` is needed; ending a
+  phrase by hand at a pause (`finalize`) lost words. (b) The Mac build has the hardened runtime, so it needs the microphone entitlement
+  (`ENABLE_RESOURCE_ACCESS_AUDIO_INPUT`) even without a sandbox. (c) An app whose Info.plist has no microphone text is ended by iOS when
+  it asks: `Ear.works` is false there, so Carrel shows no button. (d) The simulator has no transcriber: UI tests use `-ear "a|b"`.
+  (e) A UI test run by class name misses the other classes in the same file (Highlight, Ink, Box, Sidebar): compare with the count of
+  `func test`. Not checked: a real microphone, the permission question, Hebrew, echo cancelling, headphones, a phone call.
