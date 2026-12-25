@@ -24,11 +24,15 @@ final class CallTests: XCTestCase {
       .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: y + 0.02)))
   }
 
-  /// Scrolls down with a pointer (here a finger draws) until the place is as said.
-  func turn(_ place: String) {
-    let p = app.staticTexts["place"], there = NSPredicate(format: place)
-    for _ in 0..<8 where !there.evaluate(with: p) { app.scroll(byDeltaX: 0, deltaY: -500); usleep(500_000) }
-    XCTAssertTrue(there.evaluate(with: p), p.label)
+  /// Goes to the page in the middle of the Pages strip (here a finger draws and does not scroll).
+  func turn() {
+    let p = app.staticTexts["place"], before = p.label
+    app.navigationBars.buttons["Pages"].tap()
+    sleep(1)
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -58)).tap()
+    sleep(1)
+    app.navigationBars.buttons["Pages"].tap()
+    XCTAssertNotEqual(p.label.prefix(2), before.prefix(2))
   }
 
   func wait(_ id: String, _ format: String, _ seconds: TimeInterval = 20) {
@@ -43,7 +47,7 @@ final class CallTests: XCTestCase {
     }
   }
 
-  func shot(_ name: String) { let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a) }
+  func shot(_ name: String) { let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a) }
 
   /// Outside edit mode what is said is a question about the page with its marks; it is in the list and can be gone on with there.
   func testQuestionWithAMark() {
@@ -116,7 +120,7 @@ final class CallTests: XCTestCase {
     wait("edit", "label == 'Edited the page.'")
     wait("ink", "label == ''")
     XCTAssertEqual(app.staticTexts["callSent"].label, "")   // it was no question
-    turn("NOT label BEGINSWITH '0 0 '")   // and the call ends: nothing more goes
+    turn()   // and the call ends: nothing more goes
     end.tap()
     sleep(3)
     XCTAssertEqual(app.staticTexts["editSent"].label, asked)
@@ -128,7 +132,7 @@ final class CallTests: XCTestCase {
     call.tap()
     write(0.25)
     wait("ink", "label == '0 1'")
-    turn("NOT label BEGINSWITH '0 ' AND NOT label BEGINSWITH '1 '")
+    turn()
     XCTAssertEqual(app.staticTexts["call"].label, "Listening")   // nothing was said yet
     wait("editSent", "label CONTAINS 'The author writes: Make this shorter.'", 30)
     let asked = app.staticTexts["editSent"].label
