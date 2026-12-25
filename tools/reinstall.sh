@@ -74,9 +74,13 @@ if [ $(( $(secs "$(profile ExpirationDate)") - $(date +%s) )) -lt $((6 * 86400))
   build || fail "The build failed (see ~/.local/state/margin/build.log)"
 fi
 expiry=$(profile ExpirationDate)
-xcrun devicectl device install app --device "$DEVICE" "$APP" >> "$STATE/build.log" 2>&1 \
-  || fail "Installing failed: unlock the iPad"
+# On weak Wi-Fi most tries fail at once and a later one goes through, so try up to 6 times.
+for try in 1 2 3 4 5 6; do
+  xcrun devicectl device install app --device "$DEVICE" "$APP" --timeout 120 >> "$STATE/build.log" 2>&1 && break
+  [ $try = 6 ] && fail "Installing failed 6 times: move the iPad closer to the router (see ~/.local/state/margin/build.log)"
+  sleep 5
+done
 echo "$expiry" > "$STATE/expiry"
 git -C "$SRC" rev-parse HEAD > "$STATE/installed"
 rm -f "$STATE/failed"
-log "installed main $(git -C "$SRC" rev-parse --short HEAD); the app now runs until $expiry"
+log "installed main $(git -C "$SRC" rev-parse --short HEAD) on try $try; the app now runs until $expiry"

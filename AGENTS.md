@@ -660,3 +660,9 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   edit that failed keeps its words, for Send Again. `tree.js` is unchanged: the second button submits the dock's form with a flag
   set (`other` in `panel.js`). Checked by eye in the simulator: the box in the picture with Room to Write on, also on a turned page. Not
   checked: a real edit through the relay.
+- 2026-12-25. Symptom: `tools/reinstall.sh` logged "Installing failed: unlock the iPad" again and again, also with the iPad unlocked.
+  Root cause: that text was a guess printed for any install error. The real ones, in `build.log`, were lost connections (timed out,
+  tunnel failed, `0xE8000003` "Failed to allocate RSD device"), and the link was dropping half of its packets; the script tried once per
+  run. Fix: up to 6 tries a run, and the message says what it is. The lock does not matter: with the iPad locked (`devicectl device info
+  lockState`: `passcodeRequired: true` before and after) the install took 3 s, first try. Per Apple, a locked iPad does not rejoin
+  Wi-Fi after a restart until it is unlocked once. Measure the link with `ping` before blaming anything else.
