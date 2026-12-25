@@ -33,6 +33,7 @@ targets:
         SUPPORTS_MACCATALYST: YES
         CODE_SIGN_STYLE: Automatic
         ENABLE_APP_SANDBOX: NO                   # the Mac build is never distributed
+        ENABLE_RESOURCE_ACCESS_AUDIO_INPUT: YES  # the Mac's hardened runtime refuses the microphone without it
         GENERATE_INFOPLIST_FILE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         MARKETING_VERSION: "0.1"
@@ -44,6 +45,7 @@ targets:
       properties:
         CFBundleDisplayName: Margin
         MarginRelay: $(MARGIN_RELAY)
+        NSMicrophoneUsageDescription: Dictation turns what you say into text, on this device. No sound leaves it.
         LSSupportsOpeningDocumentsInPlace: true
         UISupportsDocumentBrowser: false
         CFBundleDocumentTypes:
