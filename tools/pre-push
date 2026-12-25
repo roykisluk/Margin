@@ -4,6 +4,7 @@
 # (the canary). tools/pack.py downloads ~60 MB, so it is run by hand, not here.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+unset $(git rev-parse --local-env-vars)  # from a linked worktree git sets GIT_DIR, and the canary commit below would land in this repository
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 tools/clean-check.sh
 echo "someone@""university.edu" > "$t/canary"  # split, so this file passes the check
