@@ -281,6 +281,7 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
   func showDocuments() {
     func go(_ open: @escaping (ReaderController) -> Void) {
       dismiss(animated: true) { [self] in
+        guard navigationController?.topViewController !== reader else { return }   // a double click
         open(reader)
         navigationController?.pushViewController(reader, animated: true)
       }
