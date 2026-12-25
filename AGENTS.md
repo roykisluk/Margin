@@ -700,3 +700,11 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   lists is `documentGroups` in Core). ⌘ and ⇧ click on the Mac are meant to come from UIKit's `shouldBeginMultipleSelectionInteractionAt`, the two-finger
   pan's delegate; not yet tried in a Mac window. A folder's left swipe does not act on its own when drawn all the way: that would take the label off all
   its papers, with no undo.
+  Its UI tests ran in the simulator the same day. In a folder a swipe to the right on a row shows the row's buttons, and one from the window's
+  edge goes back. In a narrow window the sixth button had sent Open behind "…"; as in the reader the order is turned round there, so
+  Settings and the cheat sheet go behind it. In tests XCTest calls a row with the pin's picture an image, not a cell ("Automation
+  type mismatch"): find such a row by its text.
+- 2026-12-25. UI tests that hold a row of the library took 4 to 9 minutes instead of 25 s, a flat 60 s at each step with the row's menu open
+  ("App animations complete notification not received"). The app does not hang: with the menu open the main thread answered within 2 ms and
+  used 0.3% of the processor. With drag on, UIKit keeps its own lift animation paused behind an open menu, and XCTest waits for it to end.
+  Tests of that menu launch with `-nodrag` (`dragInteractionEnabled`); the others move a paper by its swipe.

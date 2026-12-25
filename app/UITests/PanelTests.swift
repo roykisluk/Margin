@@ -74,7 +74,7 @@ final class PanelTests: XCTestCase {
   /// A repository picked in the library shows in the paper's row, goes with its questions, and None takes it away.
   func testRepository() {
     app = XCUIApplication()
-    app.launchArguments = ["-demo", "-stub"]
+    app.launchArguments = ["-demo", "-stub", "-nodrag"]
     app.launch()
     XCTAssertTrue(app.buttons["Box"].waitForExistence(timeout: 5))
     app.navigationBars.buttons["Library"].tap()

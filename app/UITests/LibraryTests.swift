@@ -5,7 +5,7 @@ final class LibraryTests: XCTestCase {
   func testRenameAndFolderSurviveRelaunch() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["-demo"]
+    app.launchArguments = ["-demo", "-nodrag"]
     app.launch()
     XCTAssertTrue(app.buttons["Box"].waitForExistence(timeout: 5))   // -demo opens the reader over the library
     app.navigationBars.buttons["Library"].tap()
@@ -41,7 +41,7 @@ final class LibraryTests: XCTestCase {
   func testPin() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["-demo"]
+    app.launchArguments = ["-demo", "-nodrag"]
     app.launch()
     XCTAssertTrue(app.buttons["Box"].waitForExistence(timeout: 5))
     app.navigationBars.buttons["Library"].tap()
@@ -50,7 +50,7 @@ final class LibraryTests: XCTestCase {
     XCTAssertTrue(app.images["Pinned"].waitForExistence(timeout: 3))
 
     app.terminate()
-    app.launchArguments = ["-library"]
+    app.launchArguments = ["-library", "-nodrag"]
     app.launch()
     XCTAssertTrue(app.images["Pinned"].waitForExistence(timeout: 5))
     let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "pinned"; shot.lifetime = .keepAlways; add(shot)
@@ -122,6 +122,7 @@ final class LibraryTests: XCTestCase {
     bar.buttons["Move to"].tap()
     app.buttons["New Folder…"].tap()
     app.alerts.textFields.firstMatch.typeText("Papers")
+    sleep(1)
     app.alerts.buttons["Save"].tap()
     XCTAssertTrue(app.staticTexts["2 papers"].waitForExistence(timeout: 3))
     XCTAssertFalse(app.staticTexts["Demo"].exists)
@@ -141,10 +142,32 @@ final class LibraryTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Empty folder"].waitForExistence(timeout: 3))
   }
 
+  /// The bar in a window a third of the screen wide, also while papers are chosen: every button can be reached.
+  func testNarrowBar() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-demo", "-stub", "-compact"]
+    app.launch()
+    XCTAssertTrue(app.navigationBars.buttons["Library"].waitForExistence(timeout: 5))
+    app.navigationBars.buttons["Library"].tap()
+    sleep(1)
+    func shot(_ name: String) { let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a) }
+    shot("narrow")
+    XCTAssertTrue(app.navigationBars.buttons["Open"].isHittable)
+    app.navigationBars.buttons["More"].tap()
+    XCTAssertTrue(app.buttons["Cheat Sheet"].waitForExistence(timeout: 3) && app.buttons["Settings"].exists)
+    shot("narrow-more")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.8)).tap()
+    app.navigationBars.buttons["Select"].tap()
+    XCTAssertTrue(app.navigationBars.buttons["Done"].waitForExistence(timeout: 3))
+    XCTAssertTrue(app.navigationBars.buttons["Move to"].isHittable && app.navigationBars.buttons["Remove"].isHittable)
+    shot("narrow-select")
+  }
+
   /// Right: Pin, and Move to… with its list; on a folder Rename. Left: Remove, on a folder Remove Folder, which keeps its papers.
   func testSwipes() {
     let app = papers(["syllabus"])
-    let demo = app.cells.containing(.staticText, identifier: "Demo").firstMatch
+    let demo = app.staticTexts["Demo"]   // XCTest calls a row with the pin's picture an image, not a cell
     demo.slide(200)
     app.buttons["Pin"].tap()
     XCTAssertTrue(app.images["Pinned"].waitForExistence(timeout: 3))
@@ -152,6 +175,7 @@ final class LibraryTests: XCTestCase {
     app.buttons["Move to…"].tap()
     app.buttons["New Folder…"].tap()
     app.alerts.textFields.firstMatch.typeText("Botany")
+    sleep(1)
     app.alerts.buttons["Save"].tap()
 
     let folder = { (name: String) in app.cells.containing(.staticText, identifier: name).firstMatch }
@@ -159,6 +183,7 @@ final class LibraryTests: XCTestCase {
     folder("Botany").slide(200)
     app.buttons["Rename"].tap()
     app.alerts.textFields.firstMatch.clearAndType("Growth")
+    sleep(1)
     app.alerts.buttons["Save"].tap()
     XCTAssertTrue(folder("Growth").waitForExistence(timeout: 3))
 
@@ -168,7 +193,9 @@ final class LibraryTests: XCTestCase {
     XCTAssertTrue(app.buttons["Unpin"].waitForExistence(timeout: 3))
     app.buttons["Unpin"].tap()
     XCTAssertTrue(app.images["Pinned"].waitForNonExistence(timeout: 3))
-    app.navigationBars.buttons["Library"].tap()
+    let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 1, dy: 0))
+    edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 500, dy: 0)))   // from the window's edge it is the way back
+    XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 3))
 
     XCTAssertTrue(folder("Growth").waitForExistence(timeout: 3))
     folder("Growth").slide(-200)
@@ -189,10 +216,11 @@ final class LibraryTests: XCTestCase {
     let drag = { (name: String, folder: String) in
       row(name).press(forDuration: 1, thenDragTo: row(folder), withVelocity: .slow, thenHoldForDuration: 1)
     }
-    row("labor").press(forDuration: 1)
-    app.buttons["Move to"].tap()
+    row("labor").slide(200)   // not the menu: with drag on, XCTest waits a minute at each step of it
+    app.buttons["Move to…"].tap()
     app.buttons["New Folder…"].tap()
     app.alerts.textFields.firstMatch.typeText("Papers")
+    sleep(1)
     app.alerts.buttons["Save"].tap()
     XCTAssertTrue(app.staticTexts["1 papers"].waitForExistence(timeout: 3))
     drag("syllabus", "Papers")
@@ -201,8 +229,8 @@ final class LibraryTests: XCTestCase {
 
     row("Papers").tap()   // out again, then both together
     XCTAssertTrue(row("syllabus").waitForExistence(timeout: 3))
-    row("syllabus").press(forDuration: 1)
-    app.buttons["Move to"].tap()
+    row("syllabus").slide(200)
+    app.buttons["Move to…"].tap()
     app.buttons["Out of Papers"].tap()
     app.navigationBars.buttons["Library"].tap()
     XCTAssertTrue(app.staticTexts["1 papers"].waitForExistence(timeout: 3))
@@ -218,7 +246,7 @@ final class LibraryTests: XCTestCase {
 extension XCUIElement {
   /// Slides a row sideways far enough to show its buttons, and not so far that the first one acts.
   func slide(_ dx: Double) {
-    let c = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let c = coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 300, dy: 0))
     c.press(forDuration: 0.05, thenDragTo: c.withOffset(CGVector(dx: dx, dy: 0)))
   }
 

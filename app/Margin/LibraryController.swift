@@ -66,6 +66,7 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     collectionView.allowsMultipleSelectionDuringEditing = true
     collectionView.dragDelegate = self
     collectionView.dropDelegate = self
+    collectionView.dragInteractionEnabled = !CommandLine.arguments.contains("-nodrag")   // UI tests of the rows' menu: see the log, 2026-12-25
     buttons = [
       UIBarButtonItem(title: "Open", primaryAction: UIAction { [weak self] _ in self?.pick() }),
       UIBarButtonItem(title: "Edit a Document", image: UIImage(systemName: "pencil.and.outline"),
@@ -77,6 +78,8 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
                 UIAction(title: "Name", state: byName ? .on : .off) { [weak self] _ in self?.byName = true }])
         },
       ])),
+      UIBarButtonItem(title: "Select", image: UIImage(systemName: "checkmark.circle"),
+                      primaryAction: UIAction { [weak self] _ in self?.setEditing(true, animated: true) }),
       UIBarButtonItem(title: "Settings", image: UIImage(systemName: "gearshape"), menu: UIMenu(children: [
         UIDeferredMenuElement.uncached { [weak self] done in
           guard let self else { return done([]) }
@@ -85,11 +88,10 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
           done([UIAction(title: "Chats Folder…", subtitle: now) { [weak self] _ in self?.pick(folder: true) }])
         },
       ])),
-      UIBarButtonItem(title: "Select", image: UIImage(systemName: "checkmark.circle"),
-                      primaryAction: UIAction { [weak self] _ in self?.setEditing(true, animated: true) }),
       CheatSheet.button(),
     ]
-    navigationItem.rightBarButtonItems = buttons
+    showButtons()
+    registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (me: LibraryController, _) in me.showButtons() }
   }
 
   override func viewWillAppear(_ animated: Bool) {
@@ -157,11 +159,15 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
   override func setEditing(_ on: Bool, animated: Bool) {
     super.setEditing(on, animated: animated)
     collectionView.isEditing = on
-    navigationItem.rightBarButtonItems = !on ? buttons : [
+    showButtons()
+    showChosen()
+  }
+  /// In a narrow window what does not fit goes behind "…", from the right: there Settings and the cheat sheet, not Open (as in the reader).
+  func showButtons() {
+    navigationItem.rightBarButtonItems = isEditing ? [
       UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.setEditing(false, animated: true) }),
       removeButton, moveButton,
-    ]
-    showChosen()
+    ] : traitCollection.horizontalSizeClass == .compact ? buttons.reversed() : buttons
   }
 
   /// Two fingers drawn down the list on the iPad, ⌘ or ⇧ click on the Mac.
