@@ -167,7 +167,6 @@ import UIKit
       engine.prepare()
       try engine.start()
     }
-    try run()
     // headphones put in or taken out: the engine stops, and goes on with the new microphone
     watching.append(NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated {
@@ -179,6 +178,7 @@ import UIKit
       guard n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue else { return }
       MainActor.assumeIsolated { self?.fail("Another app took the microphone.") }
     })
+    try run()   // after them, or a change during the start would be missed
   }
 
   private func fail(_ why: String) {
