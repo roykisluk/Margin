@@ -1519,7 +1519,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
     super.viewWillTransition(to: size, with: coordinator)
-    coordinator.animate(alongsideTransition: { [weak self] _ in self?.fit(size) })
+    coordinator.animate(alongsideTransition: { [weak self] _ in self?.fit(size) }) { [weak self] _ in self?.editor?.moved() }
   }
 
   /// Opens a question (new, or asked before) in the column, over the list.

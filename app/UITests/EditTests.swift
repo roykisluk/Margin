@@ -269,7 +269,7 @@ final class EditTests: XCTestCase {
     wait("ink", "0 1")
     type("half as long", 0.3, 0.55)
     type("same", 0.3, 0.85)
-    XCTAssertEqual(app.staticTexts["texts"].label.split(separator: "\n").map { $0.prefix(1) }, ["0", "1"])   // one on each page
+    XCTAssertEqual(app.staticTexts["texts"].label.split(separator: "\n").map { $0.prefix(1) }.sorted(), ["0", "1"])   // one on each page, in no fixed order
     app.navigationBars.buttons["Send Marks"].tap()
     wait("editSent", "page 1: 1 strokes, texts: half as long")
     wait("editSent", "page 2: 0 strokes, texts: same\nPage 1, with the author's marks:\nYou changed that page: Edited the page.")

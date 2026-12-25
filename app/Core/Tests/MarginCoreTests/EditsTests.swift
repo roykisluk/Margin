@@ -36,6 +36,21 @@ final class EditsTests: XCTestCase {
     XCTAssertEqual(m.due(middle: 4), [3])
   }
 
+  /// The column opens: the page gets smaller and the next one is in the middle, though nobody moved on.
+  func testAChangedSizeIsNotMovingOn() {
+    var m = PendingMarks()
+    m.wrote(on: 0, middle: 0)
+    m.resized(from: 0, to: 1)
+    XCTAssertEqual(m.due(middle: 1), [])
+    XCTAssertEqual(m.due(middle: 2), [0])           // moving on still sends, and so does leaving
+    XCTAssertEqual(m.due(middle: -1), [0])
+    m.resized(from: 1, to: 0)                       // closed again
+    XCTAssertEqual(m.due(middle: 0), [])
+    XCTAssertEqual(m.due(middle: 1), [0])
+    m.resized(from: 1, to: 2)                       // moved on before the size changed: still due
+    XCTAssertEqual(m.due(middle: 2), [0])
+  }
+
   func testMarksLeftFromLastTime() {
     let m = PendingMarks(found: [1, 4], middle: 4)
     XCTAssertEqual(m.pages, [1, 4])

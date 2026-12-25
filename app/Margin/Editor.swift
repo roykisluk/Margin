@@ -32,6 +32,7 @@ import MarginCore
   private var texts: [String]?       // the shown build's pages, to find each one again in the next
   private var builds = 0             // how many have been put in place
   private var result: Result?
+  private var place: (size: CGSize, middle: Int)?   // the page in the middle, and the view's size at that time
   private var soon: DispatchWorkItem?, fade: DispatchWorkItem?
   /// Each talk's page with its marks as Claude last got it: a later page's note may lean on it when the page itself has changed.
   private var seen: [String: Data] = [:]
@@ -199,6 +200,8 @@ import MarginCore
 
   /// The page scrolled, or a stroke ended: a second later, marks on pages the person has left are sent.
   func moved() {
+    let size = reader.pdfView.bounds.size
+    if place == nil || place?.size == size, let middle = reader.middlePage { place = (size, middle) }
     guard Self.auto || !again.isEmpty else { return }
     soon?.cancel()
     let w = DispatchWorkItem { [weak self] in self?.sendDue() }
@@ -209,6 +212,11 @@ import MarginCore
   private func sendDue() {
     guard showing, let middle = reader.middlePage else { return }
     if reader.marks.writing || reader.texts.typing { return moved() }
+    let size = reader.pdfView.bounds.size
+    if let was = place, was.size != size {   // not the person's move: the page now in the middle is where they are
+      pending.resized(from: was.middle, to: middle)
+      place = (size, middle)
+    }
     let asked = again.filter(pending.pages.contains)
     again = []
     for p in Set(Self.auto ? pending.due(middle: middle) : []).union(asked).sorted() { send(p, asked: asked.contains(p)) }

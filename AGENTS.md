@@ -708,3 +708,8 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   ("App animations complete notification not received"). The app does not hang: with the menu open the main thread answered within 2 ms and
   used 0.3% of the processor. With drag on, UIKit keeps its own lift animation paused behind an open menu, and XCTest waits for it to end.
   Tests of that menu launch with `-nodrag` (`dragInteractionEnabled`); the others move a paper by its swipe.
+- 2026-12-25. Symptom: in portrait, about 1 s after the column opened, a page's marks were sent though nobody had turned the page. Root cause:
+  the column makes the page smaller, so the next page can be the one in the view's middle, and `sendDue` took that for moving on. Fix: `Editor`
+  remembers the middle page with the view's size; when the size has changed by the time `sendDue` runs, `PendingMarks.resized` makes the page now
+  in the middle the new starting point. This holds for the column, the window and a turned iPad. Known limit: if the next page is in the
+  middle after that, or the page is turned within that second, the marks go at the turn after it (or on leaving, or with Send).

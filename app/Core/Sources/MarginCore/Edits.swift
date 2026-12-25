@@ -236,6 +236,13 @@ public struct PendingMarks: Equatable {
     wroteAt.filter { !held.contains($0.key) && $0.key != middle && $0.value != middle }.keys.sorted()
   }
 
+  /// The view changed its size (the column, the window, a turned iPad), which can put another page in its middle without
+  /// the person moving: what was not due at `from` starts anew at `to`.
+  public mutating func resized(from: Int, to: Int) {
+    let ready = due(middle: from)
+    for p in wroteAt.keys where !ready.contains(p) { wroteAt[p] = to }
+  }
+
   /// The pages moved: `to` gives each one's new place.
   public mutating func move(_ to: (Int) -> Int) {
     // two pages that became one: it waits only if both did
