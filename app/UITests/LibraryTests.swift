@@ -89,27 +89,29 @@ final class LibraryTests: XCTestCase {
     XCTAssertTrue(app.navigationBars.buttons["Send Marks"].waitForExistence(timeout: 10))
   }
 
-  /// The library with two papers in it: "Demo", and "syllabus", a document of the stub relay's.
-  func twoPapers() -> XCUIApplication {
+  /// The library with "Demo" in it and these documents of the stub relay's.
+  func papers(_ documents: [String]) -> XCUIApplication {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["-demo", "-stub"]
     app.launch()
     XCTAssertTrue(app.buttons["Box"].waitForExistence(timeout: 5))
     app.navigationBars.buttons["Library"].tap()
-    app.navigationBars.buttons["Edit a Document"].tap()
-    let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'syllabus, '")).firstMatch
-    XCTAssertTrue(row.waitForExistence(timeout: 5))
-    row.tap()
-    XCTAssertTrue(app.navigationBars.buttons["Send Marks"].waitForExistence(timeout: 10))
-    app.navigationBars.buttons["Library"].tap()
-    XCTAssertTrue(app.staticTexts["syllabus"].waitForExistence(timeout: 5))
+    for d in documents {
+      app.navigationBars.buttons["Edit a Document"].tap()
+      let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", d + ", ")).firstMatch
+      XCTAssertTrue(row.waitForExistence(timeout: 5))
+      row.tap()
+      XCTAssertTrue(app.navigationBars.buttons["Send Marks"].waitForExistence(timeout: 10))
+      app.navigationBars.buttons["Library"].tap()
+      XCTAssertTrue(app.staticTexts[d].waitForExistence(timeout: 5))
+    }
     return app
   }
 
   /// Two chosen papers go into a new folder together; there, two are removed after one question.
   func testSelectSeveralMoveAndRemove() {
-    let app = twoPapers(), bar = app.navigationBars.firstMatch
+    let app = papers(["syllabus"]), bar = app.navigationBars.firstMatch
     bar.buttons["Select"].tap()
     XCTAssertTrue(bar.buttons["Done"].waitForExistence(timeout: 3))
     XCTAssertFalse(bar.buttons["Move to"].isEnabled)
@@ -141,7 +143,7 @@ final class LibraryTests: XCTestCase {
 
   /// Right: Pin, and Move to… with its list; on a folder Rename. Left: Remove, on a folder Remove Folder, which keeps its papers.
   func testSwipes() {
-    let app = twoPapers()
+    let app = papers(["syllabus"])
     let demo = app.cells.containing(.staticText, identifier: "Demo").firstMatch
     demo.slide(200)
     app.buttons["Pin"].tap()
@@ -178,6 +180,38 @@ final class LibraryTests: XCTestCase {
     app.alerts.buttons["Remove"].tap()   // the app's own copy: it asks
     XCTAssertTrue(app.staticTexts["Demo"].waitForNonExistence(timeout: 3))
     XCTAssertTrue(app.staticTexts["syllabus"].exists)
+  }
+
+  /// Held and drawn onto a folder, a paper goes in; with several chosen, all go. Held still, it opens its menu.
+  func testDragOntoFolder() {
+    let app = papers(["syllabus", "labor"])
+    let row = { (name: String) in app.cells.containing(.staticText, identifier: name).firstMatch }
+    let drag = { (name: String, folder: String) in
+      row(name).press(forDuration: 1, thenDragTo: row(folder), withVelocity: .slow, thenHoldForDuration: 1)
+    }
+    row("labor").press(forDuration: 1)
+    app.buttons["Move to"].tap()
+    app.buttons["New Folder…"].tap()
+    app.alerts.textFields.firstMatch.typeText("Papers")
+    app.alerts.buttons["Save"].tap()
+    XCTAssertTrue(app.staticTexts["1 papers"].waitForExistence(timeout: 3))
+    drag("syllabus", "Papers")
+    XCTAssertTrue(app.staticTexts["2 papers"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["syllabus"].exists)
+
+    row("Papers").tap()   // out again, then both together
+    XCTAssertTrue(row("syllabus").waitForExistence(timeout: 3))
+    row("syllabus").press(forDuration: 1)
+    app.buttons["Move to"].tap()
+    app.buttons["Out of Papers"].tap()
+    app.navigationBars.buttons["Library"].tap()
+    XCTAssertTrue(app.staticTexts["1 papers"].waitForExistence(timeout: 3))
+    app.navigationBars.buttons["Select"].tap()
+    row("Demo").tap()
+    row("syllabus").tap()
+    drag("syllabus", "Papers")
+    XCTAssertTrue(app.staticTexts["3 papers"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["Demo"].exists)
   }
 }
 

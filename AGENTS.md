@@ -696,3 +696,7 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   was checked in a windowless Catalyst program (it gets button 2, the middle one); the click on the card itself was not tried on a Mac.
   In a UI test a middle click is private events (`EditTests.middleClick`: button 1 is left, 2 right, 3 middle); in landscape it
   misses, so it is tested upright. `scroll(byDeltaX:deltaY:)` arrives as one jerk of a random size (80 gave 6 to 107 points): ask for 400.
+- 2026-12-25. The library: select several, drag onto a folder, swipe both ways, and "Edit a Document" as a sheet (`DocumentSheet`; what it
+  lists is `documentGroups` in Core). ⌘ and ⇧ click on the Mac are meant to come from UIKit's `shouldBeginMultipleSelectionInteractionAt`, the two-finger
+  pan's delegate; not yet tried in a Mac window. A folder's left swipe does not act on its own when drawn all the way: that would take the label off all
+  its papers, with no undo.

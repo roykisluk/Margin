@@ -5,7 +5,8 @@ import MarginCore
 /// The first screen: every PDF opened, pinned ones first, then last opened first (or by name), in folders. A name and a folder are the
 /// library's own labels: the file itself is never renamed or moved. The same controller with `folder` set shows one
 /// folder; the top level shows the folders first.
-final class LibraryController: UICollectionViewController, UIDocumentPickerDelegate {
+final class LibraryController: UICollectionViewController, UIDocumentPickerDelegate, UICollectionViewDragDelegate,
+                               UICollectionViewDropDelegate {
   enum Item: Hashable { case folder(String), paper(String) }
 
   let reader: ReaderController
@@ -63,6 +64,8 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
       cv.dequeueConfiguredReusableCell(using: cell, for: ip, item: item)
     }
     collectionView.allowsMultipleSelectionDuringEditing = true
+    collectionView.dragDelegate = self
+    collectionView.dropDelegate = self
     buttons = [
       UIBarButtonItem(title: "Open", primaryAction: UIAction { [weak self] _ in self?.pick() }),
       UIBarButtonItem(title: "Edit a Document", image: UIImage(systemName: "pencil.and.outline"),
@@ -166,6 +169,38 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
   override func collectionView(_ cv: UICollectionView, didBeginMultipleSelectionInteractionAt ip: IndexPath) { setEditing(true, animated: true) }
   override func collectionView(_ cv: UICollectionView, shouldSelectItemAt ip: IndexPath) -> Bool { !cv.isEditing || paper(ip) != nil }
   override func collectionView(_ cv: UICollectionView, didDeselectItemAt ip: IndexPath) { showChosen() }
+
+  // MARK: drag onto a folder
+
+  func collectionView(_ cv: UICollectionView, itemsForBeginning session: UIDragSession, at ip: IndexPath) -> [UIDragItem] {
+    guard let r = paper(ip) else { return [] }
+    return together(r).map { r in
+      let item = UIDragItem(itemProvider: NSItemProvider(object: r.id as NSString))   // no other app gets it: see below
+      item.localObject = r
+      return item
+    }
+  }
+
+  func collectionView(_ cv: UICollectionView, dragSessionIsRestrictedToDraggingApplication session: UIDragSession) -> Bool { true }
+
+  /// The folder under the finger; only a paper of this list can go there.
+  private func target(_ session: UIDropSession) -> String? {
+    guard session.localDragSession?.items.first?.localObject is Recent,
+          let ip = collectionView.indexPathForItem(at: session.location(in: collectionView)),
+          case .folder(let f)? = source.itemIdentifier(for: ip) else { return nil }
+    return f
+  }
+
+  func collectionView(_ cv: UICollectionView, dropSessionDidUpdate session: UIDropSession,
+                      withDestinationIndexPath ip: IndexPath?) -> UICollectionViewDropProposal {
+    target(session) == nil ? UICollectionViewDropProposal(operation: .cancel)
+      : UICollectionViewDropProposal(operation: .move, intent: .insertIntoDestinationIndexPath)   // this one highlights the row
+  }
+
+  func collectionView(_ cv: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator) {
+    guard let f = target(coordinator.session) else { return }
+    change(coordinator.items.compactMap { $0.dragItem.localObject as? Recent }) { $0.folder = f }
+  }
 
   // MARK: pin, rename, move, remove
 
