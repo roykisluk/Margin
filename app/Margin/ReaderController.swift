@@ -1201,6 +1201,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     marks.texts = annotations.load(pdf).texts
     for p in Set((add + remove).flatMap { [$0.page, before[$0.id]?.page ?? $0.page] }) { editor?.wrote(p) }
     editor?.moved()
+    if let t = add.last ?? remove.last { call?.wrote(t.page) }
     let back = remove + added.compactMap { before[$0.id] }, drop = added.filter { before[$0.id] == nil }
     undo.registerUndo(withTarget: self) { [pdf] r in
       guard r.current?.id == pdf else { return }
@@ -1732,7 +1733,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     case "ask" where m["edit"] as? Bool == true: change(parent: m["parent"] as? String, m["question"] as? String ?? "", quote: m["quote"] as? String)
     case "ask": askChat(parent: m["parent"] as? String, m["question"] as? String ?? "", quote: m["quote"] as? String)
     case "retry": if let id = m["id"] as? String { retry(id) }
-    case "stop": run?.task?.cancel()
+    case "stop": call?.stop(); run?.task?.cancel()
     case "close": closeChat()
     case "wide": toggleFull()
     case "delete":
@@ -1786,9 +1787,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
     var saved: Question {
       var s = q
+      s.updatedAt = Date()
       if unsaid { s.turns.removeAll { $0.id == user.id }; return s }
       if let t = reply.content.isEmpty ? previous : reply { s.turns.append(t) }
-      s.updatedAt = Date()
       return s
     }
   }

@@ -16,10 +16,11 @@ import MarginCore
   private var turns = CallTurns(), sentences = SpokenSentences()
   private var clock: Timer?
   private var listening = false, muted = false, writing = false
-  private var marked: Int?          // the page marked since the last turn
   private var asked: String?        // the conversation's question
   private weak var run: ReaderController.Run?   // its answer being written
-  private var talk: String?         // in edit mode: the edit it is about
+  private var stopped: String?      // the turn whose answer the person stopped
+  private var talk: String?, talks: Set<String> = []   // in edit mode: the edit it is about, and all it asked for
+  private var sending = false
   private var last = ""             // what was heard last
   private var shown = ""
   private var queue: [AVSpeechUtterance] = []
@@ -72,7 +73,7 @@ import MarginCore
   // MARK: listening
 
   private func heard(_ words: String, _ done: Bool) {
-    if muted { return turns.deaf(words, done: done) }
+    if muted || away { return turns.deaf(words, done: done) }
     guard turns.heard(words, done: done, at: Self.now) else { return }
     #if DEBUG
     Self.spokeAt = Self.now
@@ -90,14 +91,22 @@ import MarginCore
     run.task?.cancel()
   }
 
-  /// The page's ink changed.
-  func wrote(_ page: Int) { marked = page }
+  /// On the Mac: another app is in front, and what is said is for somebody else. (There a window behind another app's stays
+  /// "active" as a scene; only this trait tells.) Not on the iPad, whose apps lie side by side.
+  private var away: Bool { ReaderController.mac && reader.traitCollection.activeAppearance == .inactive }
+
+  /// The page's ink or typed text changed. Out of sight (Undo) that is no sign to Claude, nor is keeping what is sent just now.
+  func wrote(_ page: Int) { if !sending, seen(page) { turns.mark(page) } }
+
+  private func seen(_ page: Int) -> Bool {
+    reader.pdfView.document?.page(at: page).map { reader.pdfView.visiblePages.contains($0) } ?? false
+  }
+
+  /// The person is about to stop the answer being written: its question is not to be asked again.
+  func stop() { if run != nil, run === reader.run { stopped = run?.user.id } }
 
   /// A new build put the pages elsewhere.
-  func moved(_ to: (Int) -> Int) {
-    marked = marked.map(to)
-    turns.move(to)
-  }
+  func moved(_ to: (Int) -> Int) { turns.move(to) }
 
   private func tick() {
     guard reader.current?.id == pdf else { return end("The call has ended: its document was closed.") }
@@ -107,19 +116,22 @@ import MarginCore
       turns.pen(down: writing, at: now)
       if writing { takeBack() }
     }
-    guard listening, let page = marked ?? reader.middlePage else { return show() }
+    guard listening, let page = reader.middlePage else { return show() }
+    if let t = reader.texts.box, reader.texts.input?.hasText == true { wrote(t.page) }   // a note still being typed
     let editor = reader.editor
     // an edit can't be called back, so a longer silence comes before it
-    if let s = turns.due(at: now, page: page, longer: editor == nil ? 0 : 0.5, busy: { editor?.busy($0) ?? (reader.run != nil) }) {
+    if let s = turns.due(at: now, page: page, seen: seen, longer: editor == nil ? 0 : 0.5, busy: { editor?.busy($0) ?? (reader.run != nil) }) {
+      sending = true
       reader.texts.end()
       reader.marks.flush()
+      sending = false
       sentences = SpokenSentences()
       last = s.words
       if let editor {
         talk = editor.say(s.page, s.words, talk: talk)
+        if let talk { talks.insert(talk) }
         say(["Working on page \(s.page + 1)."])
       } else { ask(s) }
-      marked = nil
     }
     show()
   }
@@ -130,9 +142,12 @@ import MarginCore
     guard let page = reader.pdfView.document?.page(at: s.page), let pdf, let png = picture(page, s.page) else { return }
     // from the store: the reader may have typed in it meanwhile, or deleted it
     var q = reader.store.load(pdf).first { $0.id == asked } ?? Question(page: s.page, rect: .page, text: page.string ?? "")
-    var words = s.words
-    if let u = q.turns.last, u.role == "user" { q.turns.removeLast(); words = u.content + " " + words }   // it got no answer
-    let user = Turn(id: Question.newID(), role: "user", content: words, parent: q.turns.last?.id)
+    var words = s.words, parent = q.turns.last?.id
+    if let u = q.turns.last, u.role == "user" {   // it got no answer
+      parent = u.parent
+      if u.id != stopped { q.turns.removeLast(); words = u.content + " " + words }
+    }
+    let user = Turn(id: Question.newID(), role: "user", content: words, parent: parent)
     q.turns.append(user)
     asked = q.id
     reader.start(q, user, shown: (s.page, png))
@@ -162,7 +177,7 @@ import MarginCore
 
   /// What became of an edit, or the answer to what was asked in edit mode.
   func edited(_ r: Editor.Result) {
-    guard let t = r.talk, t == talk else { return }
+    guard let t = r.talk, talks.contains(t) else { return }
     if r.state == "failed" { return failed(r.text) }
     var s = SpokenSentences()
     let all = s.next(r.text, end: true)
@@ -223,7 +238,7 @@ import MarginCore
 
   private func show() {
     let now = turns.words, thinking = run != nil && run === reader.run && run?.unsaid == false
-    let state = !listening ? "Starting the call…" : turns.waiting.first.map { reader.editor == nil ? "Waiting for the last answer" : "Waiting: page \($0.page + 1) is being edited" }
+    let state = !listening ? "Starting the call…" : away && !muted ? "Paused: another app is in front" : turns.waiting.first.map { reader.editor == nil ? "Waiting for the last answer" : "Waiting: page \($0.page + 1) is being edited" }
       ?? (muted ? "Muted" : !queue.isEmpty ? "Speaking" : thinking ? "Thinking…" : "Listening")
     let words = now.isEmpty ? turns.waiting.last?.words ?? last : now
     let text = words.isEmpty ? state : "\(state)\n\(words.count > 60 ? "…" + words.suffix(60) : words)"

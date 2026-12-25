@@ -21,6 +21,8 @@ public struct CallTurns {
   private var changed = 0.0, lifted = -Double.infinity
   private var spoken: [Substring] = [], silent = Double.infinity   // what Claude's voice has said lately, and when it ended
   private var asked: Said?
+  private var marked: Int?, left = false   // the page marked since the last turn; out of sight when the person began to speak
+  private var over = false                 // Claude's voice was on during this phrase
   public private(set) var waiting: [Said] = []
 
   public init() {}
@@ -32,13 +34,27 @@ public struct CallTurns {
   /// then the voice stops.
   public mutating func heard(_ text: String, done: Bool, at now: Double) -> Bool {
     let new = text.split(whereSeparator: \.isWhitespace).filter { $0.contains(where: \.isLetter) || $0.contains(where: \.isNumber) }
-    defer { if done { phrase = []; sent = 0; fresh = false } }
+    defer { if done { phrase = []; sent = 0; fresh = false; over = false } }
+    if sent > 0, !new.prefix(sent).map(Self.bare).elementsEqual(phrase.prefix(sent).map(Self.bare)) {
+      // the transcriber changed the words that were sent: they end where their last word is now
+      let last = Self.bare(phrase[sent - 1])
+      if let i = [0, 1, -1, 2, -2].map({ sent - 1 + $0 }).first(where: { new.indices.contains($0) && Self.bare(new[$0]) == last }) {
+        sent = i + 1
+        phrase = Array(new.prefix(sent))
+      } else if !fresh, new.count - sent < 3 { return false }
+    }
     guard new.count > sent else { return false }
+    if now < silent { over = true }
     if now - silent < 1.5, isEcho(new.dropFirst(sent)) {
       if !done { phrase = Array(phrase.prefix(sent)) }
       return false
     }
     if done, sent > 0, !fresh, new.count - sent < 3 { return false }   // only the transcriber's last word on what was sent
+    if over {   // the person spoke into Claude's sentence
+      sent += echoed(new.dropFirst(sent))
+      guard new.count > sent else { phrase = new; return false }
+      over = false
+    }
     fresh = sent > 0
     if !done, new == phrase { return false }
     phrase = new
@@ -53,10 +69,18 @@ public struct CallTurns {
     phrase = done ? [] : text.split(whereSeparator: \.isWhitespace).filter { $0.contains(where: \.isLetter) || $0.contains(where: \.isNumber) }
     sent = phrase.count
     fresh = false
+    over = false
   }
 
+  /// The pen changed this page.
+  public mutating func mark(_ page: Int) { marked = page; left = false }
+
   /// The pages are numbered anew.
-  public mutating func move(_ to: (Int) -> Int) { for i in waiting.indices { waiting[i].page = to(waiting[i].page) } }
+  public mutating func move(_ to: (Int) -> Int) {
+    for i in waiting.indices { waiting[i].page = to(waiting[i].page) }
+    asked = asked.map { Said(words: $0.words, page: to($0.page)) }
+    marked = marked.map(to)
+  }
 
   /// The pen touched the page, or left it.
   public mutating func pen(down: Bool, at now: Double) { lifted = down ? .infinity : now }
@@ -78,16 +102,28 @@ public struct CallTurns {
     }
     return Double(same) >= 0.8 * Double(words.count)
   }
+  /// So many of the first words are Claude's, one right after another. Fewer than three may be the person's own.
+  private func echoed(_ words: ArraySlice<Substring>) -> Int {
+    let said = spoken.map(Self.bare).filter { !$0.isEmpty }, new = words.map(Self.bare)
+    let n = said.indices.map { i in zip(said[i...], new).prefix { $0 == $1 }.count }.max() ?? 0
+    return n < 3 ? 0 : n
+  }
   private static func bare(_ w: Substring) -> String { w.lowercased().filter { $0.isLetter || $0.isNumber } }
 
-  /// The turn to send now, if there is one. `page`: the one it would be about. `longer`: more silence, for what cannot be
+  /// The turn to send now, if there is one. It is about the marked page if that was in sight (`seen`) when the person began to
+  /// speak, else about `page`, the one they look at. `longer`: more silence, for what cannot be
   /// called back.
-  public mutating func due(at now: Double, page: Int, longer: Double = 0, busy: (Int) -> Bool) -> Said? {
-    let words = self.words, whole = phrase.count <= sent || ".?!…".contains(phrase.last!.last!)
+  public mutating func due(at now: Double, page: Int, seen: (Int) -> Bool = { _ in true }, longer: Double = 0, busy: (Int) -> Bool) -> Said? {
+    let words = self.words
+    if words.isEmpty, let marked { left = !seen(marked) }
+    let page = left ? page : marked ?? page
+    let whole = phrase.count <= sent || ".?!…".contains(phrase.last!.last!)
     if !words.isEmpty, now - changed >= (whole ? Self.quiet : Self.unsure) + longer, now - lifted >= Self.rest {
       said = []
       sent = phrase.count
       fresh = false
+      marked = nil
+      left = false
       if let i = waiting.firstIndex(where: { $0.page == page }) { waiting[i].words += " " + words } else { waiting.append(Said(words: words, page: page)) }
     }
     guard let i = waiting.firstIndex(where: { !busy($0.page) }) else { return nil }
@@ -95,11 +131,12 @@ public struct CallTurns {
     return asked
   }
 
-  /// The person went on (more words, another mark) before the last turn was answered: its words come before the new ones.
-  /// Returns the turn to forget.
+  /// The person went on (more words, another mark) before the last turn was answered: its words come before the new ones,
+  /// and it stays about its page unless another was marked. Returns the turn to forget.
   public mutating func again() -> Said? {
     guard let a = asked else { return nil }
     said.insert(a.words, at: 0)
+    if marked == nil || left { mark(a.page) }
     asked = nil
     return a
   }

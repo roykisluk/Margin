@@ -114,6 +114,68 @@ final class CallTests: XCTestCase {
     XCTAssertNil(c.again())
   }
 
+  /// The turn is about the marked page if that was on the screen when the person began to speak, else about the one they look at.
+  func testAMarkCountsWhileItsPageIsInSight() {
+    var c = CallTurns()
+    c.mark(0)
+    XCTAssertNil(c.due(at: 5, page: 4, seen: { $0 == 4 }, busy: free))   // marked, then scrolled on without a word
+    say("Make this shorter.", &c, at: 10, done: true)
+    XCTAssertEqual(c.due(at: 12, page: 4, seen: { $0 == 4 }, busy: free)?.page, 4)
+    c.mark(0)
+    XCTAssertNil(c.due(at: 20, page: 1, seen: { $0 < 2 }, busy: free))
+    say("And this.", &c, at: 21, done: true)
+    XCTAssertEqual(c.due(at: 23, page: 4, seen: { $0 == 4 }, busy: free)?.page, 0)   // scrolled on after speaking
+    c.mark(0)
+    say("Cut it.", &c, at: 30, done: true)
+    XCTAssertNil(c.due(at: 32, page: 0) { $0 == 0 })
+    say("Bigger here.", &c, at: 33, done: true)
+    XCTAssertEqual(c.due(at: 35, page: 1) { $0 == 0 }, .init(words: "Bigger here.", page: 1))   // the mark went with the waiting turn
+  }
+
+  func testAJoinedQuestionKeepsItsPage() {
+    var c = CallTurns()
+    c.mark(2)
+    say("What does this mean?", &c, at: 10, done: true)
+    XCTAssertEqual(c.due(at: 12, page: 3, busy: free)?.page, 2)
+    XCTAssertTrue(c.heard("The red one", done: true, at: 12.5))
+    XCTAssertNotNil(c.again())
+    XCTAssertEqual(c.due(at: 15, page: 3, seen: { $0 == 3 }, busy: free), .init(words: "What does this mean? The red one", page: 2))
+    XCTAssertTrue(c.heard("No, here.", done: true, at: 15.5))
+    XCTAssertNotNil(c.again())
+    c.mark(3)
+    XCTAssertEqual(c.due(at: 18, page: 3, busy: free)?.page, 3)   // a new mark wins
+  }
+
+  /// The transcriber may still change the words that were sent: only what comes after them is new.
+  func testRevisedWordsAreNotSentAgain() {
+    var c = CallTurns()
+    var end = say("Make this shorter.", &c, at: 10)
+    XCTAssertNotNil(c.due(at: end + 0.9, page: 0, busy: free))
+    XCTAssertFalse(c.heard("Make it a bit shorter.", done: false, at: end + 1))
+    XCTAssertTrue(c.heard("Make it a bit shorter. And the title", done: false, at: end + 2))
+    XCTAssertEqual(c.words, "And the title")
+    c = CallTurns()
+    end = say("Cut the second one here.", &c, at: 10)
+    XCTAssertNotNil(c.due(at: end + 0.9, page: 0, busy: free))
+    XCTAssertTrue(c.heard("Cut the 2nd here. Then", done: false, at: end + 1))   // fewer words than before
+    XCTAssertEqual(c.words, "Then")
+  }
+
+  /// The person speaks into Claude's sentence, and the transcriber puts both in one phrase.
+  func testTheVoicesWordsBeforeThePersonsAreDropped() {
+    var c = CallTurns()
+    c.voice("The discount rate is low, so the household is patient.", at: 10)
+    XCTAssertFalse(c.heard("The discount rate", done: false, at: 11))
+    XCTAssertTrue(c.heard("The discount rate is wait what", done: false, at: 11.5))
+    c.voice(nil, at: 11.5)
+    XCTAssertEqual(c.words, "wait what")
+    XCTAssertTrue(c.heard("The discount rate is. Wait, what is patient?", done: true, at: 12.5))
+    XCTAssertEqual(c.due(at: 14, page: 0, busy: free)?.words, "Wait, what is patient?")
+    // Claude is silent: the same words are the person's
+    XCTAssertTrue(c.heard("The discount rate is low, why?", done: true, at: 14.5))
+    XCTAssertEqual(c.words, "The discount rate is low, why?")
+  }
+
   func testSentencesAreSpokenAsTheyArrive() {
     var s = SpokenSentences()
     XCTAssertEqual(s.next("The rate is"), [])

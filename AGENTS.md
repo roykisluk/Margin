@@ -728,3 +728,10 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
 - 2026-12-25. Symptom: a call that ended for want of a connection crashed the app in `AVSpeechSynthesizer.speak` (`objc_retain`), three times out of
   three; ended by closing the document it did not. Root cause, as far as seen: the synthesizer outlives the call to say why it ended, and its
   delegate, the call, was gone by then; the header calls `delegate` weak, the crash says otherwise. Fix: `delegate = nil` when the call ends.
+- 2026-12-25. A call's words went to a page the reader had left. Root cause: the page marked last was kept until the next turn went, wherever
+  the reader was by then. Rule now (`CallTurns.due`, tested in the Core): a marked page counts if it was in sight when the person began to speak, so
+  marking, speaking and scrolling on still means the marked page; else it is the page in the middle when the turn goes. A question taken back
+  keeps its page unless another is marked. A typed note marks its page as ink does.
+- 2026-12-25. A call on the Mac does not listen while another app is in front; what the microphone hears then is dropped, and a Mute stays as it
+  was. `sceneWillResignActive` does not tell: a window that is not in front stays `foregroundActive`. The trait `activeAppearance` does (Apple's
+  documentation; not yet tried in a Mac window).
