@@ -1,0 +1,115 @@
+import XCTest
+@testable import MarginCore
+
+final class CallTests: XCTestCase {
+  private let free: (Int) -> Bool = { _ in false }
+
+  /// Says `text` a word every 0.2 s from `at`; returns when the last word came.
+  @discardableResult private func say(_ text: String, _ c: inout CallTurns, at: Double, done: Bool = false) -> Double {
+    let w = text.split(separator: " ")
+    for n in w.indices { _ = c.heard(w[...n].joined(separator: " "), done: false, at: at + 0.2 * Double(n)) }
+    if done { _ = c.heard(text, done: true, at: at + 0.2 * Double(w.count)) }
+    return at + 0.2 * Double(w.count - 1)
+  }
+
+  func testSilenceEndsATurn() {
+    var c = CallTurns()
+    XCTAssertNil(c.due(at: 9, page: 0, busy: free))
+    var end = say("What does this mean?", &c, at: 10)
+    XCTAssertNil(c.due(at: end + 0.7, page: 3, busy: free))
+    XCTAssertEqual(c.due(at: end + 0.9, page: 3, busy: free), .init(words: "What does this mean?", page: 3))
+    XCTAssertNil(c.due(at: end + 5, page: 3, busy: free))
+    end = say("What does this mean? And the", &c, at: end + 6)   // the same phrase, still open; no whole sentence
+    XCTAssertEqual(c.words, "And the")
+    XCTAssertNil(c.due(at: end + 1.4, page: 3, busy: free))
+    XCTAssertEqual(c.due(at: end + 1.6, page: 3, busy: free)?.words, "And the")
+    XCTAssertNil(c.due(at: 99, page: 3, busy: free))
+  }
+
+  /// The final form of a phrase that was already sent may have a word more: that is no new turn. A new phrase is.
+  func testTheTranscribersLastWordIsNoTurn() {
+    var c = CallTurns()
+    let end = say("And why is the coefficient negative?", &c, at: 10)
+    XCTAssertNotNil(c.due(at: end + 0.9, page: 0, busy: free))
+    XCTAssertFalse(c.heard("And why is that the coefficient negative?", done: true, at: end + 1.2))
+    XCTAssertFalse(c.heard(".", done: true, at: end + 1.2))
+    XCTAssertNil(c.due(at: end + 9, page: 0, busy: free))
+    XCTAssertTrue(c.heard("No", done: false, at: 30))
+    XCTAssertEqual(c.words, "No")
+  }
+
+  func testPhrasesOfOneTurnAreJoined() {
+    var c = CallTurns()
+    say("Make this shorter.", &c, at: 10, done: true)
+    say("And the title too.", &c, at: 10.8, done: true)
+    XCTAssertEqual(c.due(at: 13, page: 1, busy: free)?.words, "Make this shorter. And the title too.")
+  }
+
+  func testThePenHoldsTheTurn() {
+    var c = CallTurns()
+    c.pen(down: true, at: 10)
+    say("Cut this one.", &c, at: 10, done: true)
+    XCTAssertNil(c.due(at: 20, page: 0, busy: free))
+    c.pen(down: false, at: 20)
+    XCTAssertNil(c.due(at: 20.5, page: 0, busy: free))
+    XCTAssertEqual(c.due(at: 20.8, page: 0, busy: free)?.words, "Cut this one.")
+    c.pen(down: true, at: 30)
+    c.pen(down: false, at: 31)
+    XCTAssertNil(c.due(at: 40, page: 0, busy: free))   // a mark without words is no turn
+  }
+
+  func testABusyPageWaitsAndOthersPass() {
+    var c = CallTurns()
+    say("Cut this.", &c, at: 10, done: true)
+    XCTAssertNil(c.due(at: 12, page: 0) { $0 == 0 })
+    XCTAssertEqual(c.waiting, [.init(words: "Cut this.", page: 0)])
+    say("And this.", &c, at: 13, done: true)
+    XCTAssertNil(c.due(at: 15, page: 0) { $0 == 0 })
+    say("Bigger here.", &c, at: 16, done: true)
+    XCTAssertEqual(c.due(at: 18, page: 1) { $0 == 0 }, .init(words: "Bigger here.", page: 1))
+    XCTAssertEqual(c.due(at: 19, page: 1, busy: free), .init(words: "Cut this. And this.", page: 0))
+    XCTAssertEqual(c.waiting, [])
+  }
+
+  func testTalkingOverTheVoiceButNotItsEcho() {
+    var c = CallTurns()
+    c.voice("The discount rate is low, so the household is patient.", at: 10)
+    XCTAssertFalse(c.heard("The", done: false, at: 10.5))
+    XCTAssertFalse(c.heard("The discount rate is no so the household", done: false, at: 11))
+    XCTAssertFalse(c.heard("The discount rate is no so the household is patient", done: true, at: 13))
+    XCTAssertNil(c.due(at: 20, page: 0, busy: free))
+    XCTAssertTrue(c.heard("Wait", done: false, at: 21))
+    c.voice(nil, at: 21)
+    XCTAssertTrue(c.heard("Wait what is patient?", done: false, at: 21.5))
+    XCTAssertEqual(c.due(at: 23, page: 0, busy: free)?.words, "Wait what is patient?")
+    _ = c.heard("Wait what is patient?", done: true, at: 23.1)
+    XCTAssertTrue(c.heard("The discount rate", done: false, at: 30))   // long after: the person's own words
+  }
+
+  /// Going on before the answer was heard makes one question; after it, a new one.
+  func testMoreWordsBeforeTheAnswerJoinTheQuestion() {
+    var c = CallTurns()
+    say("What does this mean?", &c, at: 10, done: true)
+    XCTAssertNotNil(c.due(at: 12, page: 2, busy: free))
+    XCTAssertTrue(c.heard("This one", done: false, at: 12.5))
+    XCTAssertEqual(c.again(), .init(words: "What does this mean?", page: 2))
+    XCTAssertEqual(c.due(at: 15, page: 2, busy: free)?.words, "What does this mean? This one")
+    c.voice("It is a rate.", at: 16)
+    XCTAssertNil(c.again())
+  }
+
+  func testSentencesAreSpokenAsTheyArrive() {
+    var s = SpokenSentences()
+    XCTAssertEqual(s.next("The rate is"), [])
+    XCTAssertEqual(s.next("The rate is **low**, e.g. 2.5 percent."), [])   // may go on: "percent.) "
+    XCTAssertEqual(s.next("The rate is **low**, e.g. 2.5 percent. So $\\rho = 1. 5$ is"), ["The rate is low, e.g. 2.5 percent."])
+    XCTAssertEqual(s.next("The rate is **low**, e.g. 2.5 percent. So $\\rho = 1. 5$ is small", end: true), ["So rho = 1. 5 is small"])
+    XCTAssertEqual(s.next("The rate is **low**, e.g. 2.5 percent. So $\\rho = 1. 5$ is small", end: true), [])
+  }
+
+  func testSignsAreNotSpoken() {
+    XCTAssertEqual(SpokenSentences.plain("## See $\\beta_t$ and $\\frac{a}{b}$, or [this](https://example.com)"),
+                   "See beta t and the formula on the screen, or this")
+    XCTAssertEqual(SpokenSentences.plain("- `one`"), "one")
+  }
+}

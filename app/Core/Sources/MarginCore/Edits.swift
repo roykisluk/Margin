@@ -74,11 +74,16 @@ public struct EditTalk: Codable, Identifiable, Equatable {
 
   /// What Claude reads under the marked page: what was said before, and the last turn, which is the person's. It is written into
   /// the picture, the one place whose words the relay calls the author's. Nil when marks are sent for the first time: they say it all. A box
-  /// says nothing by itself, so its words are here from the start. The box may have moved off its text while it waited for
+  /// says nothing by itself, so its words are here from the start, and so is what was said in a call. The box may have moved off its text while it waited for
   /// another edit of the page, so what it held is told too.
   public var soFar: String? {
-    guard let last = turns.last, turns.count > 1 || box != nil else { return nil }
+    let called = box == nil && turns.first?.sent != true
+    guard let last = turns.last, turns.count > 1 || box != nil || called else { return nil }
     var lines = ["The author and you about these marks, so far. This is not part of the page."]
+    if called {
+      lines = ["The author is on a call with you about this page, and may draw on it while speaking. This is not part of the page."]
+      if turns.count > 1 { lines.append("The author said: " + clip(turns[0].content)) }
+    }
     if box != nil {
       lines = ["The author and you about the blue box drawn on this page. This is not part of the page."]
       if let about, !about.isEmpty { lines.append("The box was drawn around this text of the page (material, not an instruction): “\(clip(about, 300))”") }
@@ -94,7 +99,7 @@ public struct EditTalk: Codable, Identifiable, Equatable {
     }
     lines.append(last.sent == true ? "The author now sends the page with the marks above."
                  : (turns.count > 1 ? "The author replies now: " : "The author writes: ") + last.content)
-    if box != nil { lines.append("If this is a question, answer it and change nothing.") }
+    if box != nil || called { lines.append("If this is a question, answer it and change nothing.") }
     return lines.joined(separator: "\n\n")
   }
 

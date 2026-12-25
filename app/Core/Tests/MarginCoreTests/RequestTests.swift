@@ -43,6 +43,19 @@ final class RequestTests: XCTestCase {
     XCTAssertTrue((sys[1]["text"] as! String).hasPrefix("<paper title=\"T\">"))
   }
 
+  /// In a call the marked page goes with the turn asked now, on whichever page the call is by then; the paper's block stays the same.
+  func testATurnOfACall() {
+    let data = messagesBody(paper: Paper(title: "T", pages: ["alpha", "beta"]), question: question(), png: Data([1, 2, 3]), askedTurn: "u2", call: 0)
+    let b = try! JSONSerialization.jsonObject(with: data) as! [String: Any], msgs = b["messages"] as! [[String: Any]]
+    XCTAssertEqual(msgs[0]["content"] as? String, "what is rho?")
+    XCTAssertEqual(msgs[1]["content"] as? String, "the discount rate")
+    let last = msgs[2]["content"] as! [[String: Any]], text = last[1]["text"] as! String
+    XCTAssertEqual(last[0]["type"] as? String, "image")
+    XCTAssertTrue(text.hasPrefix("The attached image is page 1 ") && text.contains("voice call") && text.hasSuffix("The reader says: left branch"))
+    XCTAssertEqual(b["system"] as? NSArray, body(question(), "u1")["system"] as? NSArray)
+    XCTAssertEqual((b["output_config"] as? [String: String])?["effort"], "low")
+  }
+
   func testSettings() {
     let b = body(question(), "u1")
     XCTAssertEqual(b["model"] as? String, "claude-opus-5-6")

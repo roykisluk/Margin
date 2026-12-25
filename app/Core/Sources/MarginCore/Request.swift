@@ -35,19 +35,37 @@ func path(_ turns: [Turn], to id: String) -> [Turn] {
   return out
 }
 
+/// A turn of a call, with how to answer for the ear.
+private func spoken(_ words: String, page: Int) -> String {
+  """
+  The attached image is page \(page) as the reader sees it now, with everything the reader has drawn or typed on it. "This" and "here" are what the pen marked last or the reader is looking at.
+
+  You are on a voice call: your answer is read aloud. Say it in two or three short sentences of plain speech. No lists, no headings, no LaTeX and no symbols: say a formula in words. If more is worth telling, offer it, and give it when the reader asks for it in writing. The words below were transcribed from speech, so a word may be misheard.
+
+  The reader says: \(words)
+  """
+}
+
 /// The JSON body for POST /v1/messages, asking the user turn `askedTurn` of `question`.
+/// `call`: said in a call while this page (from 0) was shown. `png` is then that page with the marks on it, and goes with the
+/// turn asked now, wherever in the conversation it is. Less effort: someone is waiting on the line.
 /// Block 2 of `system` (the paper) is cached for an hour: nothing that changes between questions goes into it or before it.
-public func messagesBody(paper: Paper, question: Question, png: Data, askedTurn: String) -> Data {
+public func messagesBody(paper: Paper, question: Question, png: Data, askedTurn: String, call: Int? = nil) -> Data {
   let page = question.page + 1
   let system: [[String: Any]] = [
     ["type": "text", "text": rules],
-    ["type": "text", "text": "<paper title=\"\(paper.title)\">\n\(paper.text(around: question.page))\n</paper>",
+    ["type": "text", "text": "<paper title=\"\(paper.title)\">\n\(paper.text(around: call ?? question.page))\n</paper>",
      "cache_control": ["type": "ephemeral", "ttl": "1h"]],
   ]
+  let image: [String: Any] = ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": png.base64EncodedString()]]
   var messages: [[String: Any]] = []
   for (i, t) in path(question.turns, to: askedTurn).enumerated() {
     let text = t.role == "user" ? withQuote(t.content, t.quote) : t.content
-    if i == 0 {
+    if let call {
+      messages.append(["role": t.role, "content": t.id != askedTurn ? (text.isEmpty ? " " : text) : [
+        image, ["type": "text", "text": spoken(text, page: call + 1)],
+      ] as [[String: Any]]])
+    } else if i == 0 {
       let marked = question.text.isEmpty ? "(no extractable text — rely on the image)" : question.text
       let first = """
       <marked_area page="\(page)">
@@ -59,7 +77,7 @@ public func messagesBody(paper: Paper, question: Question, png: Data, askedTurn:
       The reader's question about the marked area: \(text.isEmpty ? "(none — explain what the marked passage says and why it is there)" : text)
       """
       messages.append(["role": "user", "content": [
-        ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": png.base64EncodedString()]],
+        image,
         ["type": "text", "text": first],
       ]])
     } else {
@@ -68,7 +86,7 @@ public func messagesBody(paper: Paper, question: Question, png: Data, askedTurn:
   }
   let body: [String: Any] = [
     "model": claudeModel, "max_tokens": 16000, "stream": true,
-    "output_config": ["effort": "medium"], "fallbacks": "default",
+    "output_config": ["effort": call == nil ? "medium" : "low"], "fallbacks": "default",
     "system": system, "messages": messages,
   ]
   return try! JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])

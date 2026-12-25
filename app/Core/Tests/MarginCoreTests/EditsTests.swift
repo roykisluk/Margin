@@ -125,6 +125,21 @@ final class EditsTests: XCTestCase {
       "The author replies now: Half.", "If this is a question, answer it and change nothing."])
   }
 
+  /// Said in a call: the words are under the page from the first sending, marks or not.
+  func testWhatClaudeIsToldInACall() {
+    var t = EditTalk(page: 0, turns: [EditTurn(role: "user", content: "Cut this one.")])
+    XCTAssertEqual(t.soFar, """
+      The author is on a call with you about this page, and may draw on it while speaking. This is not part of the page.
+
+      The author writes: Cut this one.
+
+      If this is a question, answer it and change nothing.
+      """)
+    t.turns += [EditTurn(role: "assistant", content: "Cut it.", state: "done"), EditTurn(role: "user", content: "The next too.")]
+    XCTAssertEqual(t.soFar?.components(separatedBy: "\n\n").dropFirst(), ["The author said: Cut this one.", "You changed the page: Cut it.",
+      "The author replies now: The next too.", "If this is a question, answer it and change nothing."])
+  }
+
   func testTalkAboutABoxIsKept() throws {
     let a = AnnotationStore(local: tempDir(), shared: nil)
     let t = EditTalk(id: "x", page: 2, turns: [EditTurn(id: "u1", role: "user", content: "shorter")], box: MarkRect(x: 0.125, y: 0.25, w: 0.5, h: 0.125),
