@@ -351,6 +351,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     note.textColor = .secondaryLabel
     note.accessibilityIdentifier = "note"
     for v in [thumbs, note, editBar] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+    view.insertSubview(editBar, belowSubview: column)   // where the column covers the page, not over the chat's own buttons
     let g = view.safeAreaLayoutGuide
     NSLayoutConstraint.activate([
       thumbs.leadingAnchor.constraint(equalTo: g.leadingAnchor), thumbs.trailingAnchor.constraint(equalTo: g.trailingAnchor),
@@ -390,7 +391,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
                       primaryAction: UIAction { [weak self] _ in self?.showPages(self?.thumbs.isHidden == true) }),
       CheatSheet.button(),
     ]
-    navigationItem.rightBarButtonItems = barItems
+    showBarItems()
   }
 
   // MARK: edit mode
@@ -402,8 +403,15 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     didSet {
       guard editor !== oldValue else { return }
       editBar.isHidden = true
-      navigationItem.rightBarButtonItems = editor == nil ? barItems : Array(barItems[..<4]) + [sendItem] + barItems[4...]
+      showBarItems()
     }
+  }
+  /// In a narrow window UIKit puts what does not fit behind "…", from the right: there the list button and Send come first, on
+  /// the left.
+  func showBarItems() {
+    let send = editor == nil ? [] : [sendItem]
+    navigationItem.rightBarButtonItems = traitCollection.horizontalSizeClass == .compact
+      ? (barItems[..<1] + send + barItems[1...]).reversed() : barItems[..<4] + send + barItems[4...]
   }
   /// Kept once made: an edit may still be under way when its document is opened again.
   var editors: [String: Editor] = [:]
@@ -1381,10 +1389,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       sidebar.topAnchor.constraint(equalTo: column.topAnchor), sidebar.bottomAnchor.constraint(equalTo: column.bottomAnchor),
       panel.view.leadingAnchor.constraint(equalTo: column.leadingAnchor), panel.view.trailingAnchor.constraint(equalTo: column.trailingAnchor),
       panel.view.topAnchor.constraint(equalTo: column.safeAreaLayoutGuide.topAnchor),
-      panel.view.bottomAnchor.constraint(equalTo: column.bottomAnchor),
+      panel.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),   // else the web view scrolls the chat out of sight
       line.leadingAnchor.constraint(equalTo: column.leadingAnchor), line.widthAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
       line.topAnchor.constraint(equalTo: column.topAnchor), line.bottomAnchor.constraint(equalTo: column.bottomAnchor),
     ])
+    view.keyboardLayoutGuide.usesBottomSafeArea = false   // no keyboard: down to the edge
     edgePan.edges = .right
     for g in [edgePan, columnPan] { g.delegate = self }
     view.addGestureRecognizer(edgePan)
@@ -1411,7 +1420,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     let full = UITapGestureRecognizer(target: self, action: #selector(toggleFull))
     full.numberOfTapsRequired = 2
     grip.addGestureRecognizer(full)
-    registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _) in self.keepingPlace { self.fit(self.view.bounds.size) } }
+    registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _) in
+      self.showBarItems()
+      self.keepingPlace { self.fit(self.view.bounds.size) }
+    }
   }
 
   override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .right }

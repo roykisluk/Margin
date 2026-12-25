@@ -153,15 +153,15 @@ final class EditTests: XCTestCase {
 
   /// The column on the iPad with the screen's own keyboard: edits and questions listed, a reply typed and sent in sight, Undo, and
   /// closed again.
-  func column(_ name: String, _ way: UIDeviceOrientation, _ args: [String] = []) {
+  func column(_ name: String, _ way: UIDeviceOrientation, from x: Double = 300, _ args: [String] = []) {
     XCUIDevice.shared.orientation = way
     defer { XCUIDevice.shared.orientation = .portrait }
     launch(["-document", "-unsure", "-mark"] + args)
-    func shot(_ part: String) { sleep(1); let a = XCTAttachment(screenshot: app.screenshot()); a.name = "\(name)-\(part)"; a.lifetime = .keepAlways; add(a) }
+    func shot(_ part: String) { sleep(1); let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = "\(name)-\(part)"; a.lifetime = .keepAlways; add(a) }
     wait("tool", "pen blue")
     sleep(2)
-    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 110, dy: 320))
-      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 260, dy: 330)))
+    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: 320))
+      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x + 150, dy: 330)))
     wait("ink", "0 1")
     app.navigationBars.buttons["Send Marks"].tap()
     wait("edit", unsure)
@@ -181,10 +181,11 @@ final class EditTests: XCTestCase {
     XCTAssertTrue(keys.waitForExistence(timeout: 5))
     box.typeText("the first")
     shot("reply")
-    print("PROBE", name, "box", box.frame, "keys", keys.frame, "app", app.frame)
-    XCTAssertGreaterThan(keys.frame.height, 150)   // the whole keyboard, not the bar that comes with a hardware one
+    // the whole keyboard, not the bar that comes with a hardware one
+    XCTAssertGreaterThan(keys.frame.height, 150, "simctl spawn <id> defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool NO")
     XCTAssertLessThanOrEqual(box.frame.maxY, keys.frame.minY)
     XCTAssertTrue(app.webViews.staticTexts[unsure].isHittable)   // what is being answered
+    XCTAssertTrue(app.webViews.buttons["Back to questions"].isHittable)
     app.webViews.buttons["Reply"].firstMatch.tap()
     wait("talk", "user -: \nassistant unchanged: \(unsure)\nuser -: the first\nassistant done: Edited the page.")
     app.webViews.buttons["Undo"].firstMatch.tap()
@@ -197,7 +198,7 @@ final class EditTests: XCTestCase {
   }
   func testColumnLandscape() { column("landscape", .landscapeLeft) }
   func testColumnPortrait() { column("portrait", .portrait) }
-  func testColumnCompact() { column("compact", .portrait, ["-compact"]) }
+  func testColumnCompact() { column("compact", .portrait, from: 110, ["-compact"]) }
 
   /// The conversation is kept with the document.
   func testTalkIsThereAfterARelaunch() {
