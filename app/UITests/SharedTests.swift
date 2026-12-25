@@ -31,6 +31,7 @@ final class SharedTests: XCTestCase {
     sleep(3)
     XCTAssertEqual(highlights.label.split(separator: "\n").count, 1)
     XCTAssertEqual(ink.label, "0 1")
+    XCTAssertTrue(app.staticTexts["texts"].label.hasSuffix(" From the iPad"))
 
     app.terminate()
     app.launchArguments = ["-library"]
@@ -40,6 +41,7 @@ final class SharedTests: XCTestCase {
     sleep(3)
     XCTAssertEqual(highlights.label.split(separator: "\n").count, 1)
     XCTAssertEqual(ink.label, "0 1")
+    XCTAssertTrue(app.staticTexts["texts"].label.hasSuffix(" From the iPad"))
   }
 
   /// A paper of the other device's library shows in this one and opens from the shared folder's copy.

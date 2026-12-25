@@ -46,6 +46,46 @@ final class AnnotationsTests: XCTestCase {
     XCTAssertEqual(b.load(pdf).ink[0]?.data, Data())
   }
 
+  func t(_ id: String, _ text: String, at t: TimeInterval = 0) -> TextBox {
+    TextBox(id: id, page: 2, x: 0.25, y: 0.5, text: text, color: "pink", createdAt: Date(timeIntervalSince1970: 1_000),
+            updatedAt: Date(timeIntervalSince1970: 1_000 + t))
+  }
+
+  func testTextRoundTrip() throws {
+    let s = AnnotationStore(local: tempDir(), shared: nil)
+    try s.save(t("x", "why \"this\"?\nשכר"), pdf)
+    XCTAssertEqual(s.load(pdf).texts, [t("x", "why \"this\"?\nשכר")])
+    XCTAssertEqual(s.load(pdf).highlights, [])
+  }
+
+  func testTextSharedChangedAndDeleted() throws {
+    let shared = tempDir()
+    let a = AnnotationStore(local: tempDir(), shared: shared), b = AnnotationStore(local: tempDir(), shared: shared)
+    try a.save(t("x", "one"), pdf)
+    XCTAssertEqual(b.load(pdf).texts.map(\.text), ["one"])
+    try b.save(t("x", "two", at: 5), pdf)
+    XCTAssertEqual(a.load(pdf).texts.map(\.text), ["two"])
+    try a.delete(t("x", "two", at: 5), pdf)
+    XCTAssertEqual(b.load(pdf).texts, [])   // b's own older copy does not bring it back
+  }
+
+  /// What an older Margin relies on: a text has a file of its own kind, which it skips, and the other files stay as they were.
+  func testTextLeavesTheOtherFilesAlone() throws {
+    let local = tempDir(), dir = local.appendingPathComponent("Annotations/\(pdf)")
+    let s = AnnotationStore(local: local, shared: nil)
+    try s.save(h("x"), pdf)
+    try s.saveInk(ink([1, 2], at: 0), pdf)
+    let before = try ["h-x.json", "ink-0.json"].map { try Data(contentsOf: dir.appendingPathComponent($0)) }
+    try s.save(t("y", "note"), pdf)
+    _ = s.load(pdf)
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted(), ["h-x.json", "ink-0.json", "t-y.json"])
+    XCTAssertEqual(try ["h-x.json", "ink-0.json"].map { try Data(contentsOf: dir.appendingPathComponent($0)) }, before)
+  }
+
+  func testRightToLeft() {
+    XCTAssertEqual(["שכר w", "(1) שכר", "wage שכר", "12", "", "أجر"].map(isRightToLeft), [true, true, false, false, false, true])
+  }
+
   func testDamagedFileSkipped() throws {
     let local = tempDir()
     let s = AnnotationStore(local: local, shared: nil)

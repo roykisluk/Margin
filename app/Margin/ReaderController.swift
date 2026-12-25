@@ -62,7 +62,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
   }
   static let colors = ["yellow", "green", "pink", "blue"]
-  var color = "yellow" { didSet { toolChanged() } }
+  var color = "yellow" { didSet { toolChanged(); texts.recolor() } }
   var inkWide = false { didSet { toolChanged() } }
   var inkWidth: CGFloat { inkWide ? 6 : 2.5 }
   /// Built each time it opens, so its checkmarks are current (a menu replaced while it closed lost its next pick).
@@ -71,6 +71,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   ]))
 
   func toolChanged() {
+    if picked != .tool(.text) { texts.end() }
+    texts.pan.isEnabled = tool == .text
     pencilPan.isEnabled = picked == .tool(.ask) && live == nil
     liveMarks.pan.isEnabled = liveShape != nil
     liveMarks.pan.allowedTouchTypes = (live != nil ? fingerPan : highlightPan).allowedTouchTypes   // in a paper a finger scrolls
@@ -86,7 +88,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }
 
   static let toolNames: [Tool: (String, String)] = [.ask: ("Ask Box", "square.dashed"), .highlight: ("Highlight", "highlighter"),
-                                                    .pen: ("Pen", "pencil.tip"), .eraser: ("Eraser", "eraser"),
+                                                    .pen: ("Pen", "pencil.tip"), .text: ("Text", "character.cursor.ibeam"), .eraser: ("Eraser", "eraser"),
                                                     .laser: ("Laser", "light.max")]
 
   static let shapeIcons: [LiveShape: String] = [.arrow: "arrow.up.right", .line: "line.diagonal", .draw: "scribble",
@@ -115,7 +117,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   /// The letters are the reader's again: after a drag on the page, and when the chat closes.
   func takeKeys() { if !typing, presentedViewController == nil, !isFirstResponder { becomeFirstResponder() } }
-  @objc private func keysAfterDrag(_ g: UIGestureRecognizer) { if g.state == .began { takeKeys() } }
+  @objc private func keysAfterDrag(_ g: UIGestureRecognizer) { if g.state == .began { texts.end(); takeKeys() } }
 
   override var keyCommands: [UIKeyCommand]? {
     let start = picked == .tool(.ask) && boxMode == Self.mac   // nothing to put away: Esc stays the system's
@@ -254,6 +256,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       marks.scale = pdfView.scaleFactor
       guide.update()
       liveMarks.place()
+      texts.place()
     }
     marks.onOpen = { [weak self] id, _ in
       guard let self, let pdf = current?.id, let q = store.load(pdf).first(where: { $0.id == id }) else { return }
@@ -305,7 +308,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     liveMarks.pan.wins = true
     liveMarks.pan.isEnabled = false
     pdfView.addGestureRecognizer(liveMarks.pan)
-    for g in [pencilPan, fingerPan, highlightPan, inkPan, laserPan] { g.addTarget(self, action: #selector(keysAfterDrag)) }
+    texts.pan.allowedTouchTypes = (Self.pencilTypes + [.direct, .indirectPointer]).map { $0.rawValue as NSNumber }
+    texts.pan.delegate = self
+    pdfView.addGestureRecognizer(texts.pan)
+    for g in [pencilPan, fingerPan, highlightPan, inkPan, laserPan, liveMarks.pan] { g.addTarget(self, action: #selector(keysAfterDrag)) }
     view.addSubview(laser)
     boxView.layer.borderColor = UIColor.systemBlue.cgColor
     boxView.layer.borderWidth = 2
@@ -418,12 +424,12 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// The person is writing (or has just stopped), scrolling or zooming.
   var busy: Bool {
     let sv = scrollPan?.view as? UIScrollView
-    return marks.writing || liveMarks.drawing || Date().timeIntervalSince(marks.lastWrite) < 1.5
+    return marks.writing || texts.typing || liveMarks.drawing || Date().timeIntervalSince(marks.lastWrite) < 1.5
       || sv.map { $0.isTracking || $0.isDecelerating || $0.isZooming } ?? false
   }
 
   /// What belongs to the pages of a document that was built again moves along with them, in the saved files: its ink (less
-  /// the strokes `gone` says were acted on), highlights and questions. Returns the pages that have ink now.
+  /// the strokes `gone` says were acted on), highlights, texts and questions. Returns the pages that have ink now.
   @discardableResult func movePages(id: String, map to: (Int) -> Int, gone: (Int, PKStroke) -> Bool = { _, _ in false }) -> Set<Int> {
     let saved = annotations.load(id)
     var ink: [Int: PKDrawing] = [:]
@@ -439,6 +445,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     for var h in saved.highlights where to(h.page) != h.page {
       h.page = to(h.page); h.updatedAt = Date()
       try? annotations.save(h, id)
+    }
+    for var t in saved.texts where to(t.page) != t.page {
+      t.page = to(t.page); t.updatedAt = Date()
+      try? annotations.save(t, id)
     }
     for var q in store.load(id) where to(q.page) != q.page {
       q.page = to(q.page); q.updatedAt = Date()
@@ -462,6 +472,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// On the Mac only, where the session is; the UI tests' `-live` turns it on in the simulator.
   static var canBeLive = mac
   lazy var liveMarks = LiveMarks(self)
+  lazy var texts = TextTool(self)
 
   func openLive(_ id: String) {
     let folder = LiveFolder(LiveDeck.root.appendingPathComponent(id))
@@ -483,8 +494,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// A live deck that was opened before its first build, and is waited for.
   private var unbuilt: String?
 
-  /// Something is being typed at a mark: a new build waits, and letters are letters.
-  var typing: Bool { liveMarks.typing }
+  /// Something is being typed at a mark or on the page: a new build waits, and letters are letters.
+  var typing: Bool { liveMarks.typing || texts.typing }
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
@@ -508,6 +519,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     marks.questions = store.load(r.id)
     let a = annotations.load(r.id)
     marks.highlights = a.highlights
+    marks.texts = a.texts
     marks.ink = a.ink.mapValues(\.data)
     restore(r)
     editor = r.document.flatMap { findEditor($0) }
@@ -517,6 +529,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// Back to the library: keep the place, and show nothing of this PDF the next time the reader is pushed.
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
+    texts.end()
     savePlace()
     marks.flush()
     if isMovingFromParent { editor?.leave(); liveMarks.leave() }
@@ -532,6 +545,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     current = nil
     marks.questions = []
     marks.highlights = []
+    marks.texts = []
     marks.ink = [:]
     pdfView.document = nil
     title = nil
@@ -546,14 +560,15 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// A tap that stops a gliding scroll only stops it: it neither toggles the bars nor closes the column.
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
     if g === columnPan, touch.view?.isDescendant(of: grip) == true { return false }   // the grip moves the edge instead
+    if g === texts.pan { return marks.text(at: touch.location(in: pdfView), in: pdfView) != nil }   // elsewhere a finger scrolls
     // in Pen the Pencil writes: a dot over a box or a highlight is ink, not a tap (a finger tap still opens them)
     if g === pageTap, tool == .pen, touch.type == .pencil || (Self.fingerPencil && touch.type == .direct) { return false }
     return (g === pageTap || !(touch.view is PageMarks.Mark || touch.view is PageMarks.Shade)) && !(g is UITapGestureRecognizer && (scrollPan?.view as? UIScrollView)?.isDecelerating == true)
   }
 
   func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-    if g === edgePan || g === gripPan { return true }
-    if g === pageTap { return marks.hit(at: g.location(in: pdfView), in: pdfView) != nil }
+    if g === edgePan || g === gripPan || g === texts.pan { return true }
+    if g === pageTap { return tool == .text || texts.typing || marks.hit(at: g.location(in: pdfView), in: pdfView) != nil }
     if g === columnPan {   // only a drag to the right; up and down scroll the list or the chat
       let v = columnPan.velocity(in: view)
       return v.x > abs(v.y)
@@ -561,9 +576,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     return (!(boxMode || (live != nil && liveShape != nil)) || g === click) && (pdfView.currentSelection?.string ?? "").isEmpty
   }
 
-  /// The page's and the column's own scrolling wait until a drag is known not to move the column.
+  /// The page's and the column's own scrolling wait until a drag is known not to move the column, or a text.
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-    (g === edgePan || g === columnPan) && other is UIPanGestureRecognizer && other !== edgePan && other !== columnPan
+    (g === texts.pan && other === scrollPan) || (g === edgePan || g === columnPan) && other is UIPanGestureRecognizer && other !== edgePan && other !== columnPan
       && other !== gripPan
   }
 
@@ -574,7 +589,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   @objc func tapPage(_ g: UITapGestureRecognizer) {
     let p = g.location(in: pdfView), hit = marks.hit(at: p, in: pdfView)
-    if let b = hit as? LiveBubble {
+    if texts.typing { return texts.end() }   // this click only ends it
+    if tool == .text { return texts.tap(at: p) }
+    if let v = hit as? PageText {
+      if tool == .eraser { changeTexts(remove: [v.box], name: "Erase Text") } else { texts.open(v.box) }
+    } else if let b = hit as? LiveBubble {
       b.onTap()
     } else if let m = hit as? PageMarks.Mark {
       m.onTap()
@@ -800,6 +819,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   func show(_ doc: PDFDocument, title: String) {
     liveMarks.leave()
+    texts.end()   // while `current` still names its PDF
     savePlace()
     marks.flush()   // to the PDF it was drawn on: `current` still names it
     showPages(false)   // a strip left open from the last PDF would move this one as it opens
@@ -832,6 +852,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       self?.keepAxes(sv)
       self?.guide.update()
       self?.liveMarks.place()
+      self?.texts.place()
       DispatchQueue.main.async { self?.placeChanged() }
     }
   }
@@ -928,6 +949,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     _ = pencilProbes
     _ = laserProbe
     _ = highlightsProbe
+    _ = textsProbe
     _ = inkProbe
     _ = liveProbes
     placeLabel.text = place().map { String(format: "%d %.0f %.2f", $0.page, $0.y, $0.scale) }
@@ -1035,7 +1057,28 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     undo.setActionName(name)
   }
 
-  /// One list of steps for this PDF's annotations: highlights, recolours, deletions and the ink (`PageMarks.step`). The bar's Undo button (Redo on a long press) uses it,
+  /// The same for typed texts.
+  func changeTexts(add: [TextBox] = [], remove: [TextBox] = [], name: String) {
+    guard let pdf = current?.id, !(add.isEmpty && remove.isEmpty) else { return }
+    let before = Dictionary(marks.texts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    let added = add.map { t -> TextBox in
+      var t = t
+      t.updatedAt = max(Date(), t.updatedAt.addingTimeInterval(0.002))
+      t.deleted = nil
+      return t
+    }
+    for t in remove { try? annotations.delete(t, pdf) }
+    for t in added { try? annotations.save(t, pdf) }
+    marks.texts = annotations.load(pdf).texts
+    let back = remove + added.compactMap { before[$0.id] }, drop = added.filter { before[$0.id] == nil }
+    undo.registerUndo(withTarget: self) { [pdf] r in
+      guard r.current?.id == pdf else { return }
+      r.changeTexts(add: back, remove: drop, name: name)
+    }
+    undo.setActionName(name)
+  }
+
+  /// One list of steps for this PDF's annotations: highlights, texts, recolours, deletions and the ink (`PageMarks.step`). The bar's Undo button (Redo on a long press) uses it,
   /// and so does the system's own Undo wherever it reaches the reader. Emptied when another PDF is shown.
   let undo = UndoManager()
   override var undoManager: UndoManager? { undo }
@@ -1097,7 +1140,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     if g.state == .began || g.state == .changed { laser.move(to: g.location(in: view)) } else { laser.lift() }
   }
 
-  /// The Eraser's drag deletes every highlight it passes over: the whole path from the last point to this one is
+  /// The Eraser's drag deletes every highlight and text it passes over: the whole path from the last point to this one is
   /// checked (a quick stroke skips over a thin line between two samples), with a few points of slack.
   var eraseFrom: CGPoint?
   @objc func eraseHighlights(_ g: BoxPan) {
@@ -1106,13 +1149,15 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     if g.state == .began { eraseFrom = g.start }
     defer { eraseFrom = g.state == .began || g.state == .changed ? p : nil }
     let a = eraseFrom ?? p
-    let hit = Set(marks.shownShades.filter { v in
+    func crossed(_ v: UIView) -> Bool {
       let r = v.convert(v.bounds, to: pdfView).insetBy(dx: -3, dy: -3)
       return (0...8).contains { i in
         let t = CGFloat(i) / 8
         return r.contains(CGPoint(x: a.x + (p.x - a.x) * t, y: a.y + (p.y - a.y) * t))
       }
-    }.map(\.highlight.id))
+    }
+    changeTexts(remove: marks.shownTexts.filter(crossed).map(\.box), name: "Erase Text")
+    let hit = Set(marks.shownShades.filter(crossed).map(\.highlight.id))
     guard !hit.isEmpty else { return }
     changeHighlights(remove: marks.highlights.filter { hit.contains($0.id) }, name: "Erase Highlight")
   }
@@ -1248,6 +1293,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       marks.questions = store.load(id)
       let a = annotations.load(id)
       marks.highlights = a.highlights
+      marks.texts = a.texts
       let ink = a.ink.mapValues(\.data)
       if ink != marks.ink { undo.removeAllActions(); undoChanged() }   // the other device wrote: a step back would take that away
       marks.ink = ink
@@ -1662,6 +1708,23 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     l.text = "laser"
     l.accessibilityIdentifier = "laser"
     l.read = { [weak self] in "\(self?.laser.moves ?? 0)" }
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests: each typed text on screen, as "page x y w h text" in the view's points.
+  lazy var textsProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 260, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "texts"
+    l.accessibilityIdentifier = "texts"
+    l.read = { [weak self] in
+      guard let self else { return "" }
+      return marks.shownTexts.map { v in
+        let r = v.convert(v.bounds, to: self.view)
+        return String(format: "%d %.0f %.0f %.0f %.0f ", v.box.page, r.minX, r.minY, r.width, r.height) + v.box.text
+      }.joined(separator: "\n")
+    }
     view.addSubview(l)
     return l
   }()

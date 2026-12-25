@@ -73,7 +73,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
   func sceneWillEnterForeground(_ scene: UIScene) { reader.reloadAnnotations() }
 
-  func sceneDidEnterBackground(_ scene: UIScene) { reader.savePlace(); reader.marks.flush(); reader.saveRun(); reader.recents.sync() }
+  func sceneDidEnterBackground(_ scene: UIScene) { reader.texts.end(); reader.savePlace(); reader.marks.flush(); reader.saveRun(); reader.recents.sync() }
 
   #if DEBUG
   /// For the UI tests. The app starts on the PDF opened last; `-library` keeps it on the library. `-demo` starts afresh and opens a generated PDF as a copy handed over (the Mail path); with
@@ -81,7 +81,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   /// on page 1's red square, and one in page 2's top left corner. `-gone` deletes the last PDF's
   /// own copy, so tapping it in the library finds it gone. `-stub` answers without the relay (`StubAnswers`), and with
   /// `-offline` (`-offline2`) the first (second) ask finds no connection. `-shared` shares chats and the library
-  /// through a fresh folder in which another device has saved a question, a highlight and ink on page 1 and a paper of
+  /// through a fresh folder in which another device has saved a question, a highlight, a text and ink on page 1 and a paper of
   /// its own, "From the iPad" (a picked folder is never used under `-demo`). `-spanning` highlights from page 1 into page 2.
   /// `-ink` saves a stroke on pages 1 and 2; `-clearink` then erases page 1's on its canvas. `-document` (with `-stub`)
   /// opens the stub relay's document in edit mode instead; `-live` a live deck in a temporary folder, with buttons that act
@@ -159,8 +159,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let other = AnnotationStore(local: shared, shared: nil)
         try? other.save(Highlight(page: 0, color: "blue", rects: [MarkRect(x: 0.1, y: 0.3, w: 0.5, h: 0.03)]), pdf)
         try? other.saveInk(PageInk(page: 0, data: Self.demoInk()), pdf)
+        try? other.save(TextBox(page: 0, x: 0.1, y: 0.7, text: "From the iPad", color: "blue"), pdf)
         let a = reader.annotations.load(pdf)
         reader.marks.highlights = a.highlights
+        reader.marks.texts = a.texts
         reader.marks.ink = a.ink.mapValues(\.data)
       }
     }

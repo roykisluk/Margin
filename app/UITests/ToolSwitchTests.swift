@@ -53,7 +53,7 @@ final class ToolSwitchTests: XCTestCase {
 
   /// In a paper each letter picks its tool or shape; Esc goes back to where a PDF starts.
   func testLettersInAPaper() {
-    for (k, t) in [("h", "highlight"), ("d", "pen"), ("e", "eraser"), ("k", "laser"), ("b", "ask")] {
+    for (k, t) in [("h", "highlight"), ("d", "pen"), ("t", "text"), ("e", "eraser"), ("k", "laser"), ("b", "ask")] {
       letter(k)
       XCTAssertEqual(tool(), t, k)
       XCTAssertEqual(shape, "none", k)

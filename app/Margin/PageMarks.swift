@@ -13,6 +13,9 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
   var questions: [Question] = [] { didSet { refresh() } }
   var highlights: [Highlight] = [] { didSet { refresh() } }
   var onHighlightTap: (Highlight, UIView) -> Void = { _, _ in }
+  var texts: [TextBox] = [] { didSet { refresh() } }
+  /// The text being typed: its field shows it, not the page.
+  var typed: String? { didSet { refresh() } }
 
   /// Each page's handwriting (a `PKDrawing`'s bytes; empty: none), in page points as shown. Setting it redraws every
   /// canvas; a stroke drawn here updates it quietly and reaches `onInk` 1 s after the last change, or at `flush()`.
@@ -123,15 +126,22 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
   /// points of slack, else a highlight's line.
   func hit(at p: CGPoint, in view: UIView) -> UIView? {
     if let b = shownBubbles.last(where: { $0.convert($0.bounds, to: view).insetBy(dx: -4, dy: -4).contains(p) }) { return b }
+    if let t = text(at: p, in: view) { return t }
     let box = shown.last { m in
       m.convert(m.bounds.union(m.number.frame), to: view).insetBy(dx: -4, dy: -4).contains(p)
     }
     return box ?? shownShades.last { $0.convert($0.bounds, to: view).contains(p) }
   }
 
+  /// The typed text at `p` (in `view`'s points), with a few points of slack.
+  func text(at p: CGPoint, in view: UIView) -> PageText? {
+    shownTexts.last { $0.convert($0.bounds, to: view).insetBy(dx: -4, dy: -4).contains(p) }
+  }
+
   /// The marks on screen now (pages PDFKit has not laid out have none).
   var shown: [Mark] { overlays.allObjects.flatMap { $0.canvas.subviews.compactMap { $0 as? Mark } } }
   var shownShades: [Shade] { overlays.allObjects.flatMap { $0.canvas.subviews.compactMap { $0 as? Shade } } }
+  var shownTexts: [PageText] { overlays.allObjects.flatMap { $0.canvas.subviews.compactMap { $0 as? PageText } } }
   var shownBubbles: [LiveBubble] { overlays.allObjects.flatMap { $0.canvas.subviews.compactMap { $0 as? LiveBubble } } }
   var shownInk: [(page: Int, canvas: PKCanvasView)] {
     overlays.allObjects.compactMap { o in o.index.map { ($0, o.ink) } }.sorted { $0.page < $1.page }
@@ -184,6 +194,7 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
           canvas.insertSubview(v, belowSubview: ink)
         }
       }
+      for t in marks.texts where t.page == i && t.id != marks.typed { canvas.insertSubview(PageText(t), belowSubview: ink) }
       let numbers = Dictionary(marks.questions.sorted(by: PageMarks.reading).enumerated().map { ($1.id, $0 + 1) }, uniquingKeysWith: { a, _ in a })
       for q in marks.questions where q.page == i {
         let m = Mark(q.rect, numbers[q.id] ?? 0, open: q.id == marks.openID)
@@ -243,6 +254,11 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       let size = canvas.bounds.size, side = self.side, w = size.width - 2 * side   // the page itself, without the room
       func frame(_ r: MarkRect) -> CGRect { CGRect(x: side + r.x * w, y: r.y * size.height, width: r.w * w, height: r.h * size.height) }
       for case let v as Shade in canvas.subviews { v.frame = frame(v.rect) }
+      for case let v as PageText in canvas.subviews where v.transform.isIdentity {   // else it is being moved
+        v.contentScaleFactor = traitCollection.displayScale * min(4, max(1, marks?.scale ?? 1))   // sharp when the page is zoomed
+        v.frame = TextTool.frame(v.box, v.attributedText!, rtl: v.rtl, in: CGRect(x: side, y: 0, width: w, height: size.height), 1,
+                                 room: marks?.room ?? 0)
+      }
       for case let v as Glow in canvas.subviews { v.frame = frame(v.rect); v.layer.cornerRadius = 4 * k }
       // Sharp ink: drawn at page points and then magnified with the page, it was blurred at any scale above 1. So
       // the canvas is as big as the page is on screen, shrunk back by the same factor, and zoomed in by it, which

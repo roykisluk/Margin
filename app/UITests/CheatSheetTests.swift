@@ -83,7 +83,7 @@ final class CheatSheetTests: XCTestCase {
     XCTAssertFalse(all.contains { $0.key.count == 1 })
     shut()
     let letters = all.compactMap { $0.key.wholeMatch(of: /(.+) \(([A-Z])\)/)?.output }
-    XCTAssertEqual(letters.count, 8)
+    XCTAssertEqual(letters.count, 9)
     for (_, name, key) in letters {
       app.typeKey(key.lowercased(), modifierFlags: [])
       usleep(500_000)

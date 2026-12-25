@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// What the Pencil (and, on the Mac, the mouse) does on the page. A finger scrolls and selects in every tool. The laser
 /// leaves nothing behind: a red dot and a trail that fades, for showing a page to others.
-public enum Tool: String, CaseIterable { case ask, highlight, pen, eraser, laser }
+public enum Tool: String, CaseIterable { case ask, highlight, pen, text, eraser, laser }
 
 /// The current tool and the one before it: the Pencil's double tap goes back and forth between the two.
 public struct ToolHistory {
@@ -25,9 +25,9 @@ public enum Pick: Equatable { case tool(Tool), shape(LiveShape) }
 /// The one list of letters, in the Tools menu's order: the keys, that menu and the cheat sheet all read it.
 public func picks(live: Bool) -> [(key: Character, pick: Pick)] {
   live ? [("a", .shape(.arrow)), ("l", .shape(.line)), ("d", .shape(.draw)), ("c", .shape(.circle)), ("b", .shape(.box)),
-          ("h", .tool(.highlight)), ("e", .tool(.eraser)), ("k", .tool(.laser))]
+          ("t", .tool(.text)), ("h", .tool(.highlight)), ("e", .tool(.eraser)), ("k", .tool(.laser))]
        : [("b", .tool(.ask)), ("h", .tool(.highlight)), ("d", .tool(.pen)), ("a", .shape(.arrow)), ("l", .shape(.line)),
-          ("c", .shape(.circle)), ("e", .tool(.eraser)), ("k", .tool(.laser))]
+          ("c", .shape(.circle)), ("t", .tool(.text)), ("e", .tool(.eraser)), ("k", .tool(.laser))]
 }
 
 /// What a key picks. `key` is the key's place on the keyboard (its USB number, A is 4), which counts when a keyboard that is

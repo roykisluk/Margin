@@ -91,7 +91,7 @@ final class LiveTests: XCTestCase {
     }
     escape()
     wait("liveTool", "==", "none")
-    for (k, tool) in [("h", "highlight"), ("e", "eraser"), ("k", "laser")] {
+    for (k, tool) in [("t", "text"), ("h", "highlight"), ("e", "eraser"), ("k", "laser")] {
       key(k)
       wait("tool", "BEGINSWITH", tool)
       wait("liveTool", "==", "none")

@@ -25,19 +25,19 @@ final class ToolTests: XCTestCase {
 
   func testLettersPick() {
     func got(_ keys: [String], live: Bool) -> [Pick?] { keys.map { pick(typed: $0, key: 0, live: live) } }
-    XCTAssertEqual(got(["b", "h", "d", "a", "l", "c", "e", "k", "D", "x"], live: false),
-                   [.tool(.ask), .tool(.highlight), .tool(.pen), .shape(.arrow), .shape(.line), .shape(.circle), .tool(.eraser),
+    XCTAssertEqual(got(["b", "h", "d", "a", "l", "c", "t", "e", "k", "D", "x"], live: false),
+                   [.tool(.ask), .tool(.highlight), .tool(.pen), .shape(.arrow), .shape(.line), .shape(.circle), .tool(.text), .tool(.eraser),
                     .tool(.laser), .tool(.pen), nil])
-    XCTAssertEqual(got(["a", "l", "d", "c", "b", "h", "e", "k", "B", "x"], live: true),
-                   [.shape(.arrow), .shape(.line), .shape(.draw), .shape(.circle), .shape(.box), .tool(.highlight), .tool(.eraser),
+    XCTAssertEqual(got(["a", "l", "d", "c", "b", "t", "h", "e", "k", "B", "x"], live: true),
+                   [.shape(.arrow), .shape(.line), .shape(.draw), .shape(.circle), .shape(.box), .tool(.text), .tool(.highlight), .tool(.eraser),
                     .tool(.laser), .shape(.box), nil])
-    for live in [true, false] { XCTAssertEqual(Set(picks(live: live).map(\.key)).count, 8) }   // no letter twice
+    for live in [true, false] { XCTAssertEqual(Set(picks(live: live).map(\.key)).count, 9) }   // no letter twice
   }
 
   /// Hebrew: what the same keys type, with the keys' numbers (A is 4).
   func testKeysPlaceCountsInHebrew() {
-    XCTAssertEqual([("ש", 4), ("ך", 15), ("ג", 7), ("ב", 6), ("נ", 5), ("ל", 14), ("ס", 27)].map { pick(typed: $0.0, key: $0.1, live: true) },
-                   [.shape(.arrow), .shape(.line), .shape(.draw), .shape(.circle), .shape(.box), .tool(.laser), nil])
+    XCTAssertEqual([("ש", 4), ("ך", 15), ("ג", 7), ("ב", 6), ("נ", 5), ("ל", 14), ("א", 23), ("ס", 27)].map { pick(typed: $0.0, key: $0.1, live: true) },
+                   [.shape(.arrow), .shape(.line), .shape(.draw), .shape(.circle), .shape(.box), .tool(.laser), .tool(.text), nil])
     XCTAssertNil(pick(typed: "q", key: 4, live: false))   // a French keyboard: the letter counts, not the place
     XCTAssertNil(pick(typed: "", key: 80, live: false))   // an arrow key
   }

@@ -599,3 +599,10 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
 - 2026-12-24. Xcode's MCP server: regenerating a project puts its run destination back to the default, so select it again *after*
   `xcodegen`, and check that a "Mac" run was one (the results name the device). UI tests on the Mac ask for "automation mode", which only
   the person can allow; computer-use on a copy needs one permission and works in the background.
+- 2026-12-25. Text boxes (T, asked for by the person; `TextTool`). `LiveShape.text` is something else (Ask Claude on a selection) and
+  is unchanged. Storage: `t-<id>.json` beside `h-` and `ink-`, merged the same way (`Kept`). Checked in every version since the store
+  was written: it reads only names it knows and deletes no file there, so an older Margin shows no texts and harms none. A new kind of annotation can
+  be added the same way; a new field in an old kind would be lost when an older version saves it. `x` is the side a text is
+  read from, so Hebrew runs left from the click. The field lies over the reader's view, as a live mark's note does, with an undo
+  manager of its own, or every letter would be a step in the PDF's Undo. In an edit document a text is a note of the person's: only
+  ink goes to Claude. In UI tests a tap below y 0.7 hits the iPad's keyboard while something is typed.

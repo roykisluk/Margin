@@ -117,7 +117,8 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
     case .tool(.ask): "Draw a box and ask about it"
     case .tool(.highlight): "Drag over text; \(ReaderController.mac ? "click" : "tap") a highlight to recolour or delete it"
     case .tool(.pen): "Write on the page, in a colour from Tools"
-    case .tool(.eraser): "Rubs out strokes and highlights"
+    case .tool(.text): ReaderController.mac ? "Click and type; click a text to change it, drag it to move" : "Tap and type; tap a text to change it, drag it to move"
+    case .tool(.eraser): "Rubs out strokes, texts and highlights"
     case .tool(.laser): "A red dot to point with; nothing stays"
     case .shape: "Drag to draw one in the pen's colour"
     }

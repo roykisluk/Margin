@@ -1,7 +1,7 @@
 import UIKit
 import MarginCore
 
-/// The palette a squeeze of the Pencil shows where it hovers: the four tools (the current one filled), the colours, the
+/// The palette a squeeze of the Pencil shows where it hovers: the tools (the current one filled), the colours, the
 /// wide pen and the line guide. Picking a tool closes it; the rest change in place.
 final class ToolPalette: UIViewController, UIPopoverPresentationControllerDelegate {
   weak var reader: ReaderController?
@@ -72,6 +72,6 @@ final class ToolPalette: UIViewController, UIPopoverPresentationControllerDelega
       button(name, nil, on: r.guide.follow == f) { [weak self] in r.guide.follow = f; self?.build() }
     }))
     view.layoutIfNeeded()
-    preferredContentSize = CGSize(width: 480, height: stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height + 28)
+    preferredContentSize = CGSize(width: 560, height: stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height + 28)
   }
 }
