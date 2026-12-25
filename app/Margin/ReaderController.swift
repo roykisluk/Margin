@@ -953,15 +953,16 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       guard let p = doc.page(at: i) else { continue }
       let o = boxes[i] ?? (crop: p.bounds(for: .cropBox), media: p.bounds(for: .mediaBox))
       boxes[i] = o
-      var crop = o.crop
-      if on {   // across the page as shown: a turned page grows along its own height
-        let k = Self.roomShare
-        crop = p.rotation % 180 == 0 ? crop.insetBy(dx: -crop.width * k, dy: 0) : crop.insetBy(dx: 0, dy: -crop.height * k)
-      }
-      p.setBounds(o.media.union(crop), for: .mediaBox)
-      p.setBounds(crop, for: .cropBox)
+      Self.widen(p, crop: o.crop, media: o.media, by: on ? Self.roomShare : 0)
     }
     marks.room = on ? Self.roomShare : 0
+  }
+
+  /// Across the page as shown: a turned page grows along its own height.
+  static func widen(_ p: PDFPage, crop: CGRect, media: CGRect, by k: CGFloat) {
+    let crop = p.rotation % 180 == 0 ? crop.insetBy(dx: -crop.width * k, dy: 0) : crop.insetBy(dx: 0, dy: -crop.height * k)
+    p.setBounds(media.union(crop), for: .mediaBox)
+    p.setBounds(crop, for: .cropBox)
   }
 
   /// The page itself (without the room) in the PDF view's points: questions and highlights are fractions of it.

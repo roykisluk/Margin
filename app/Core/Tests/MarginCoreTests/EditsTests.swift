@@ -121,6 +121,47 @@ final class EditsTests: XCTestCase {
     XCTAssertNil(try ChatStore.decoder.decode(EditTalk.self, from: Data(old.utf8)).box)
   }
 
+  func testEarlierNotes() {
+    func talk(_ id: String, _ page: Int, _ state: String?, at: TimeInterval = 100, undone: Bool? = nil) -> EditTalk {
+      var t = EditTalk(id: id, page: page, turns: [EditTurn(role: "user", content: "", sent: true)], createdAt: Date(timeIntervalSince1970: at))
+      if let state { t.turns.append(EditTurn(role: "assistant", content: "Answer \(id).", state: state)) }
+      t.turns[t.turns.count - 1].undone = undone
+      return t
+    }
+    func notes(_ page: Int, _ marked: Set<Int> = [], _ talks: [EditTalk] = []) -> [String] {
+      earlierNotes(before: page, marked: marked, talks: talks, since: Date(timeIntervalSince1970: 50)).map { "\($0.page) \($0.talk?.id ?? "-")" }
+    }
+    XCTAssertEqual(notes(3), [])
+    XCTAssertEqual(notes(3, [3, 4], [talk("a", 3, "done"), talk("b", 5, "done")]), [])            // this page and later ones do not count
+    XCTAssertEqual(notes(3, [1]), ["1 -"])                                                          // waiting, not sent
+    XCTAssertEqual(notes(3, [], [talk("a", 2, "done")]), ["2 a"])
+    XCTAssertEqual(notes(3, [2], [talk("a", 2, "unchanged")]), ["2 a"])                              // its marks stayed
+    XCTAssertEqual(notes(3, [2], [talk("a", 2, "done")]), ["2 -"])                                   // new marks after a change
+    XCTAssertEqual(notes(3, [2], [talk("a", 2, nil)]), ["2 a"])                                      // sent, still in the queue
+    XCTAssertEqual(notes(3, [], [talk("a", 2, "done", undone: true)]), [])                           // taken back
+    XCTAssertEqual(notes(3, [], [talk("a", 2, "done"), talk("b", 2, "done", undone: true)]), ["2 a"])
+    XCTAssertEqual(notes(3, [], [talk("a", 2, "done", at: 10)]), [])                                 // from another day
+    XCTAssertEqual(notes(9, [7], [talk("a", 1, "done"), talk("b", 4, "failed")]), ["4 b", "7 -"])    // the two nearest, in page order
+    var moved = talk("a", 5, "done")
+    XCTAssertEqual(notes(3, [], [moved]), [])
+    moved.page = 2                                                                                   // a build put it before
+    XCTAssertEqual(notes(3, [], [moved]), ["2 a"])
+  }
+
+  func testWhatIsToldOfAnEarlierNote() {
+    var t = EditTalk(page: 1, turns: [EditTurn(role: "user", content: "", sent: true)])
+    XCTAssertEqual(EarlierNote(page: 1, talk: nil).text, "You have not acted on these marks yet.")
+    XCTAssertEqual(EarlierNote(page: 1, talk: t).text, "You have not acted on these marks yet.")
+    XCTAssertEqual(EarlierNote(page: 1, talk: t).title, "Page 2, with the author's marks:")
+    t.turns += [EditTurn(role: "assistant", content: "Which one?", state: "unchanged"), EditTurn(role: "user", content: "the first")]
+    XCTAssertEqual(t.asNote, "The author added: the first\nYou have not acted on these marks yet.")
+    t.turns.append(EditTurn(role: "assistant", content: "Cut it.", state: "done"))
+    XCTAssertEqual(t.asNote, "The author added: the first\nYou changed that page: Cut it.")
+    let box = EditTalk(page: 0, turns: [EditTurn(role: "user", content: "shorter"), EditTurn(role: "assistant", content: "By half?", state: "unchanged")],
+                       box: MarkRect(x: 0, y: 0, w: 1, h: 1))
+    XCTAssertEqual(box.asNote, "The author wrote: shorter\nYou changed nothing there and answered: By half?")
+  }
+
   func testNames() {
     XCTAssertEqual(documentName("Talks/labor/talk.typ"), "talk")
     XCTAssertEqual(documentName("Talks/labor/main.tex"), "labor")

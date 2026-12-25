@@ -78,7 +78,6 @@ public struct EditTalk: Codable, Identifiable, Equatable {
   /// another edit of the page, so what it held is told too.
   public var soFar: String? {
     guard let last = turns.last, turns.count > 1 || box != nil else { return nil }
-    func clip(_ s: String, _ n: Int = 700) -> String { s.count > n ? s.prefix(n) + "…" : s }
     var lines = ["The author and you about these marks, so far. This is not part of the page."]
     if box != nil {
       lines = ["The author and you about the blue box drawn on this page. This is not part of the page."]
@@ -97,6 +96,51 @@ public struct EditTalk: Codable, Identifiable, Equatable {
                  : (turns.count > 1 ? "The author replies now: " : "The author writes: ") + last.content)
     if box != nil { lines.append("If this is a question, answer it and change nothing.") }
     return lines.joined(separator: "\n\n")
+  }
+
+  /// What Claude reads under this talk's marks when they are shown with a later page's: what was said, and what became of it.
+  public var asNote: String {
+    var lines: [String] = []
+    for (i, t) in turns.enumerated() where t.role == "user" && t.sent != true {
+      lines.append((i == 0 ? "The author wrote: " : "The author added: ") + clip(t.content, 400))
+    }
+    let last = turns.last { $0.role == "assistant" }
+    switch (waiting, last?.state) {
+    case (true, _), (_, nil): lines.append(EarlierNote.notYet)
+    case (_, "done"): lines.append("You changed that page: " + clip(last!.content, 400))
+    case (_, "failed"): lines.append("That failed: " + clip(last!.content, 400))
+    default: lines.append("You changed nothing there and answered: " + clip(last!.content, 400))
+    }
+    return lines.joined(separator: "\n")
+  }
+}
+
+private func clip(_ s: String, _ n: Int = 700) -> String { s.count > n ? s.prefix(n) + "…" : s }
+
+/// The author's marks on an earlier page, which a note may lean on ("same", "as above"). Without a `talk` they are on the page and
+/// Claude has not seen them.
+public struct EarlierNote: Equatable {
+  public var page: Int
+  public var talk: EditTalk?
+  public init(page: Int, talk: EditTalk?) { self.page = page; self.talk = talk }
+  static let notYet = "You have not acted on these marks yet."
+  public var title: String { "Page \(page + 1), with the author's marks:" }
+  public var text: String { talk?.asNote ?? Self.notYet }
+  /// Over the first of them, under the page's own marks.
+  public static let heading = """
+    The author's notes on earlier pages, for reference only. Carry out only the marks on this page, above this line. If one of \
+    those refers to a note below ("same", "as above", "here too"), do here what that note asks.
+    """
+}
+
+/// The two marked pages nearest before `page`, in page order: those with marks on them now (`marked`), and those Claude was sent since
+/// `since`, whose marks are gone once acted on. An edit that was taken back does not count. `talks`: oldest first.
+public func earlierNotes(before page: Int, marked: Set<Int>, talks: [EditTalk], since: Date) -> [EarlierNote] {
+  var last: [Int: EditTalk] = [:]
+  for t in talks where t.page < page && t.createdAt >= since && t.turns.last(where: { $0.role == "assistant" })?.undone != true { last[t.page] = t }
+  return Set(last.keys).union(marked.filter { $0 < page }).sorted().suffix(2).map { p in
+    // marks on a page whose last ones were acted on are new ones
+    EarlierNote(page: p, talk: marked.contains(p) && last[p]?.open == false ? nil : last[p])
   }
 }
 

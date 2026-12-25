@@ -33,6 +33,10 @@ import MarginCore
   private var builds = 0             // how many have been put in place
   private var result: Result?
   private var soon: DispatchWorkItem?, fade: DispatchWorkItem?
+  /// Each talk's page with its marks as Claude last got it: a later page's note may lean on it when the page itself has changed.
+  private var seen: [String: Data] = [:]
+  /// Notes sent longer ago than this are of another sitting.
+  static let sitting: TimeInterval = 3 * 3600
 
   static var auto: Bool {   // send when the page is turned
     get { UserDefaults.standard.object(forKey: "editAuto") as? Bool ?? true }
@@ -115,27 +119,54 @@ import MarginCore
     return t.id
   }
 
-  /// Sends a talk about a box. It is saved first, and its pictures are made when its turn comes, from the build there is then:
-  /// an edit before it may have changed the page, or moved it. From the file, so also with the document closed.
+  /// Sends a talk about a box.
   private func go(_ t: EditTalk) {
     keep(t)
-    add(Round(id: t.turns.last!.id, talk: t.id, page: t.page) { [unowned self] id in
-      guard let t = talks.first(where: { $0.id == t.id }), let box = t.box, let doc = PDFDocument(url: Self.file(self.id)),
-            let page = doc.page(at: t.page), let (clean, marked) = withExtendedLifetime(doc, {
-              Self.pictures(page, below: t.soFar, encode: { $0.jpegData(compressionQuality: 0.85) }) { size, k in
-                UIColor.systemBlue.setStroke()
-                let r = UIBezierPath(rect: CGRect(x: box.x * size.width, y: box.y * size.height, width: box.w * size.width,
-                                                  height: box.h * size.height).insetBy(dx: -2 * k, dy: -2 * k))
-                r.lineWidth = 2 * k
-                r.stroke()
-              }
-            }) else { throw AskError.other("Margin could not draw the page for Claude.") }
-      #if DEBUG
-      Self.sent = "page \(t.page + 1): a box\n" + (t.soFar ?? "")
-      try? marked.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("marked.jpg"))
-      #endif
-      return EditRequest(id: id, document: document, page: t.page, text: page.string ?? "", model: Self.model, clean: clean, marked: marked)
-    })
+    add(Round(id: t.turns.last!.id, talk: t.id, page: t.page) { [unowned self] in try request($0, t, room: 0) })
+  }
+
+  /// A round's request, made when its turn comes and not when it was asked for: an edit before it may have changed the page, or moved
+  /// it, and the note may lean on what became of an earlier page's. From the file, so also with the document closed. `room`:
+  /// what the page had beside it when it was sent.
+  private func request(_ id: String, _ asked: EditTalk, room: CGFloat) throws -> EditRequest {
+    let t = talks.first { $0.id == asked.id } ?? asked, drawing = (try? PKDrawing(data: t.ink)) ?? PKDrawing()
+    let notes = earlier(than: t.page)
+    guard let doc = PDFDocument(url: Self.file(self.id)), let page = Self.page(t.page, of: doc, room: room),
+          let (clean, marked) = Self.pictures(page, below: (t.soFar.map { [.words($0)] } ?? []) + notes.flatMap(\.strip),
+                                              encode: { $0.jpegData(compressionQuality: 0.85) },
+                                              marks: { Self.draw(drawing, t.texts, t.box, $0, $1, room: room) })
+    else { throw AskError.other("Margin could not draw the page for Claude.") }
+    seen[t.id] = Self.noted(page, drawing, t.texts, t.box, room: room)
+    #if DEBUG
+    Self.sent = "page \(t.page + 1): " + (t.box != nil ? "a box" : "\(drawing.strokes.count) strokes, texts: " + t.texts.map(\.text).joined(separator: " | "))
+      + (t.soFar.map { "\n" + $0 } ?? "") + notes.map { "\n" + $0.note.title + "\n" + $0.note.text }.joined()
+    try? marked.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("marked.jpg"))
+    #endif
+    return EditRequest(id: id, document: document, page: t.page, text: page.string ?? "", model: Self.model, clean: clean, marked: marked)
+  }
+
+  /// The notes on the pages before this one that it may lean on ("same"), with their marks as Claude got them, or as they are now.
+  /// Handwriting is read from a picture, so its words alone would not do.
+  private func earlier(than page: Int) -> [(note: EarlierNote, strip: [Below])] {
+    if showing { reader.marks.flush() }
+    let saved = reader.annotations.load(id)   // not `reader.marks`: another document may be shown
+    let marked = Set(saved.ink.filter { !$0.value.data.isEmpty }.keys).union(saved.texts.map(\.page))
+    let notes = earlierNotes(before: page, marked: marked, talks: talks, since: Date(timeIntervalSinceNow: -Self.sitting))
+    guard !notes.isEmpty, let doc = PDFDocument(url: Self.file(id)) else { return [] }
+    return notes.enumerated().compactMap { i, n in
+      let ink = n.talk?.ink ?? saved.ink[n.page]?.data ?? Data(), texts = n.talk?.texts ?? saved.texts.filter { $0.page == n.page }
+      let drawing = (try? PKDrawing(data: ink)) ?? PKDrawing(), room = n.talk?.box == nil ? reader.marks.room : 0
+      guard let data = n.talk.flatMap({ seen[$0.id] })
+              ?? Self.page(n.page, of: doc, room: room).flatMap({ Self.noted($0, drawing, texts, n.talk?.box, room: room) }),
+            let picture = UIImage(data: data) else { return nil }
+      return (n, (i == 0 ? [.words(EarlierNote.heading)] : []) + [.words(n.title), .picture(picture), .words(n.text)])
+    }
+  }
+
+  private static func page(_ i: Int, of doc: PDFDocument, room: CGFloat) -> PDFPage? {
+    guard let p = doc.page(at: i) else { return nil }
+    if room > 0 { ReaderController.widen(p, crop: p.bounds(for: .cropBox), media: p.bounds(for: .mediaBox), by: room) }
+    return p
   }
 
   /// The last thing the person said, sent once more.
@@ -211,20 +242,10 @@ import MarginCore
     t.turns.append(turn)
     t.ink = drawing.dataRepresentation()
     t.texts = texts
-    let page = t.page
-    guard let shown = reader.pdfView.document?.page(at: page),
-          let (clean, marked) = Self.pictures(shown, drawing, texts, said: t.soFar, room: reader.marks.room) else { return }
-    #if DEBUG
-    Self.sent = "page \(page + 1): \(drawing.strokes.count) strokes, texts: " + texts.map(\.text).joined(separator: " | ")
-      + (t.soFar.map { "\n" + $0 } ?? "")
-    try? marked.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("marked.jpg"))
-    #endif
-    let document = self.document, model = Self.model, text = shown.string ?? ""
-    pending.hold(page)
+    pending.hold(t.page)
     keep(t)
-    add(Round(id: turn.id, talk: t.id, page: page, marks: Self.keys(t)) {
-      EditRequest(id: $0, document: document, page: page, text: text, model: model, clean: clean, marked: marked)
-    })
+    let room = reader.marks.room
+    add(Round(id: turn.id, talk: t.id, page: t.page, marks: Self.keys(t)) { [unowned self] in try request($0, t, room: room) })
   }
 
   func undo(_ commit: String) {
@@ -248,28 +269,49 @@ import MarginCore
   static var sent = ""   // for the UI tests: what the last pictures showed
   #endif
 
-  /// The page as shown (with the room beside it: a note may be written there), and the same with the marks: the ink, and the
-  /// typed texts as they look on the page, and under it what was `said` so far. The relay tells Claude that what only the second
-  /// picture has is the author's. JPEG, at most
-  /// 1800 pixels: a slide with a photo is several MB as a PNG, more than a request may carry.
-  static func pictures(_ page: PDFPage, _ drawing: PKDrawing, _ texts: [TextBox], said: String?, room: CGFloat) -> (Data, Data)? {
-    pictures(page, below: said, encode: { $0.jpegData(compressionQuality: 0.85) }) { size, k in
-      let W = size.width / k, H = size.height / k
-      var ink = UIImage()
-      UITraitCollection(userInterfaceStyle: .light).performAsCurrent {   // in dark mode PencilKit turns dark ink light
-        ink = drawing.image(from: CGRect(x: -W * room / (1 + 2 * room), y: 0, width: W, height: H), scale: k)
-      }
-      ink.draw(in: CGRect(origin: .zero, size: size))
-      let w = size.width / (1 + 2 * room), own = CGRect(x: room * w, y: 0, width: w, height: size.height)   // the page without the room
-      for t in texts {
-        let rtl = isRightToLeft(t.text), s = TextTool.styled(t.text, t.color, k, rtl: rtl)
-        s.draw(with: TextTool.frame(t, s, rtl: rtl, in: own, k, room: room), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-      }
+  /// The marks as they look on the page: the ink, the typed texts and the box asked about. A note may be written in the room beside the page.
+  static func draw(_ drawing: PKDrawing, _ texts: [TextBox], _ box: MarkRect?, _ size: CGSize, _ k: CGFloat, room: CGFloat) {
+    let W = size.width / k, H = size.height / k
+    var ink = UIImage()
+    UITraitCollection(userInterfaceStyle: .light).performAsCurrent {   // in dark mode PencilKit turns dark ink light
+      ink = drawing.image(from: CGRect(x: -W * room / (1 + 2 * room), y: 0, width: W, height: H), scale: k)
+    }
+    ink.draw(in: CGRect(origin: .zero, size: size))
+    let w = size.width / (1 + 2 * room), own = CGRect(x: room * w, y: 0, width: w, height: size.height)   // the page without the room
+    for t in texts {
+      let rtl = isRightToLeft(t.text), s = TextTool.styled(t.text, t.color, k, rtl: rtl)
+      s.draw(with: TextTool.frame(t, s, rtl: rtl, in: own, k, room: room), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+    }
+    if let b = box {
+      UIColor.systemBlue.setStroke()
+      let r = UIBezierPath(rect: CGRect(x: own.minX + b.x * w, y: b.y * size.height, width: b.w * w, height: b.h * size.height).insetBy(dx: -2 * k, dy: -2 * k))
+      r.lineWidth = 2 * k
+      r.stroke()
     }
   }
 
-  /// The page as shown, and the same with `marks` drawn on it and `below` written on a strip under it. The marks get the picture's size and its pixels per page point.
-  static func pictures(_ page: PDFPage, below: String? = nil, encode: (UIImage) -> Data?, marks: (CGSize, CGFloat) -> Void) -> (Data, Data)? {
+  /// A marked page to show under a later one: all of a slide; of a tall page the part around the marks, or their writing would come out too small.
+  static func noted(_ page: PDFPage, _ drawing: PKDrawing, _ texts: [TextBox], _ box: MarkRect?, room: CGFloat) -> Data? {
+    var part = CGRect.null, height: CGFloat = 1
+    guard let (_, data) = pictures(page, encode: { $0.jpegData(compressionQuality: 0.85) }, marks: { size, k in
+      draw(drawing, texts, box, size, k, room: room)
+      height = size.height
+      if !drawing.strokes.isEmpty { part = CGRect(x: 0, y: drawing.bounds.minY * k, width: 1, height: drawing.bounds.height * k) }
+      for t in texts { part = part.union(CGRect(x: 0, y: t.y * size.height, width: 1, height: size.height / 20)) }
+      if let b = box { part = part.union(CGRect(x: 0, y: b.y * size.height, width: 1, height: b.h * size.height)) }
+    }), let all = UIImage(data: data)?.cgImage else { return nil }
+    let tall = min(height, max(part.height + height / 5, CGFloat(all.width) * 0.6))
+    let top = min(max(0, part.midY - tall / 2), height - tall)
+    return part.isNull ? data : all.cropping(to: CGRect(x: 0, y: top, width: CGFloat(all.width), height: tall)).flatMap { UIImage(cgImage: $0).jpegData(compressionQuality: 0.85) }
+  }
+
+  /// What is put under the marked page, on a strip that is no part of it.
+  enum Below { case words(String), picture(UIImage) }
+
+  /// The page as shown, and the same with `marks` drawn on it and `below` on a strip under it: JPEG or PNG, at most 1800 pixels without
+  /// the strip (a slide with a photo is several MB as a PNG, more than a request may carry). The relay tells Claude that what only the
+  /// second picture has is the author's. The marks get the picture's size and its pixels per page point.
+  static func pictures(_ page: PDFPage, below: [Below] = [], encode: (UIImage) -> Data?, marks: (CGSize, CGFloat) -> Void) -> (Data, Data)? {
     guard let sheet = UIImage(data: crop(page, MarkRect(x: 0, y: 0, w: 1, h: 1))) else { return nil }
     let box = page.bounds(for: .cropBox), turned = page.rotation % 180 != 0
     let W = turned ? box.height : box.width, H = turned ? box.width : box.height
@@ -278,15 +320,30 @@ import MarginCore
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     format.opaque = true
-    let words = below.map { NSAttributedString(string: $0, attributes: [.font: UIFont.systemFont(ofSize: size.width / 40), .foregroundColor: UIColor.black]) }
     let pad = size.width / 30, options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
-    let room = words.map { $0.boundingRect(with: CGSize(width: size.width - 2 * pad, height: .greatestFiniteMagnitude), options: options, context: nil).height.rounded(.up) + 2 * pad } ?? 0
+    var y = size.height + pad, rows: [(CGRect) -> Void] = [], frames: [CGRect] = []
+    for b in below {
+      var frame = CGRect(x: pad, y: y, width: size.width - 2 * pad, height: 0)
+      switch b {
+      case .words(let s):
+        let words = NSAttributedString(string: s, attributes: [.font: UIFont.systemFont(ofSize: size.width / 40), .foregroundColor: UIColor.black])
+        frame.size.height = words.boundingRect(with: CGSize(width: frame.width, height: .greatestFiniteMagnitude), options: options, context: nil).height.rounded(.up)
+        rows.append { words.draw(with: $0, options: options, context: nil) }
+      case .picture(let i):
+        frame.size.width = (size.width * 0.65).rounded()
+        frame.size.height = (frame.width * i.size.height / i.size.width).rounded()
+        rows.append { i.draw(in: $0); UIColor.gray.setStroke(); UIBezierPath(rect: $0).stroke() }
+      }
+      frames.append(frame)
+      y = frame.maxY + pad / 2
+    }
+    let end = below.isEmpty ? size.height : (y + pad / 2).rounded(.up)
     func picture(_ with: Bool) -> Data? {
-      encode(UIGraphicsImageRenderer(size: CGSize(width: size.width, height: size.height + (with ? room : 0)), format: format).image { c in
-        if with, let words {
+      encode(UIGraphicsImageRenderer(size: CGSize(width: size.width, height: with ? end : size.height), format: format).image { c in
+        if with, !below.isEmpty {
           UIColor(white: 0.93, alpha: 1).setFill()
-          c.fill(CGRect(x: 0, y: size.height, width: size.width, height: room))
-          words.draw(with: CGRect(x: pad, y: size.height + pad, width: size.width - 2 * pad, height: room - 2 * pad), options: options, context: nil)
+          c.fill(CGRect(x: 0, y: size.height, width: size.width, height: end - size.height))
+          for (draw, f) in zip(rows, frames) { draw(f) }
         }
         sheet.draw(in: CGRect(origin: .zero, size: size))
         if with { marks(size, k) }

@@ -673,3 +673,14 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   a push, look at what GitHub has (`git ls-tree -r origin/main | wc -l`), not only at "ok".
 - 2026-12-25. `devicectl list devices` can miss an iPad for a few seconds that is there: a run ended with "not reachable" 25 s before
   the same Mac listed it. `tools/reinstall.sh` now looks up to 5 times.
+- 2026-12-25. Symptom (person): a full note on one slide and "same" on the next: Claude changed nothing. Root cause: each page went as an
+  edit of its own, with its own two pictures and nothing of the notes before it. Fix: under the marked picture, on the strip, the up
+  to two marked pages nearest before it (`earlierNotes`): each with its marks as a picture, since handwriting cannot be told in words,
+  and what became of them. They come from the marks on the pages now and from the talks started in the last 3 hours (`Editor.sitting`),
+  without those taken back; a page's picture is kept from when it was sent (`seen`), as the page has changed since. A tall page is
+  cropped to its marks, or the writing would come out too small. A round's pictures, text and page number are now made when its turn
+  comes, for marks as for a box: before, an edit that added a slide left the ones queued behind it with the old page number.
+  A note that leans on a page *after* it is not covered. The relay is unchanged. Checked with its own code and the real Claude on a
+  scratch repository, the notes in a handwriting font: "same" alone changed nothing, with the strip it was done, on a slide and on a
+  tall page of small print, and the earlier page was left alone. An ask box's question and change worked there too. Not checked:
+  a real hand's writing.

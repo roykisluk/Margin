@@ -201,6 +201,21 @@ final class EditTests: XCTestCase {
   func testColumnPortrait() { column("portrait", .portrait) }
   func testColumnCompact() { column("compact", .portrait, from: 110, ["-compact"]) }
 
+  /// "same" on the next page: Claude gets the earlier page's marks with it, and what became of them, though they have left that page.
+  func testNoteThatLeansOnThePageBefore() {
+    launch(["-document"])
+    wait("tool", "pen blue")
+    write()
+    wait("ink", "0 1")
+    type("half as long", 0.3, 0.55)
+    type("same", 0.3, 0.85)
+    XCTAssertEqual(app.staticTexts["texts"].label.split(separator: "\n").map { $0.prefix(1) }, ["0", "1"])   // one on each page
+    app.navigationBars.buttons["Send Marks"].tap()
+    wait("editSent", "page 1: 1 strokes, texts: half as long")
+    wait("editSent", "page 2: 0 strokes, texts: same\nPage 1, with the author's marks:\nYou changed that page: Edited the page.")
+    wait("ink", "")
+  }
+
   // MARK: the ask box
 
   /// A box around page 1's red square, and words typed for it.
