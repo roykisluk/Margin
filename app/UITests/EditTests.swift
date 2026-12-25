@@ -40,6 +40,66 @@ final class EditTests: XCTestCase {
     wait("edit", "Undone.")
   }
 
+  /// What Claude says is a card at the page's side. A swipe up, a scroll up or a middle click hides it and nothing more: the
+  /// answer still comes, the same one twice too, and the edit stays in the column.
+  func side(_ orientation: UIDeviceOrientation, _ args: [String]) {
+    XCUIDevice.shared.orientation = orientation
+    addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+    launch(["-document", "-wordy"] + args)
+    wait("tool", "pen blue")
+    let card = app.staticTexts["edit"], reply = NSPredicate(format: "label BEGINSWITH 'I moved the red square'")
+    func edit(_ close: () -> Void, _ closeReply: () -> Void) {
+      write()
+      wait("ink", "0 1")
+      app.navigationBars.buttons["Send Marks"].tap()
+      wait("edit", "Editing page 1…")
+      XCTAssertLessThan(card.frame.width, 200)
+      close()
+      XCTAssertTrue(card.waitForNonExistence(timeout: 2))
+      wait(for: [expectation(for: reply, evaluatedWith: card)], timeout: 40)
+      XCTAssertGreaterThan(card.frame.minX, app.frame.midX)
+      XCTAssertLessThan(card.frame.maxY, app.frame.midY)
+      XCTAssertTrue(app.buttons["Reply"].isHittable)
+      let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = "card"; a.lifetime = .keepAlways; add(a)
+      closeReply()
+      XCTAssertTrue(card.waitForNonExistence(timeout: 2))
+    }
+    let middle = card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    func swipe() { middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -60))) }
+    edit(swipe, swipe)
+    if orientation == .portrait { edit({ card.scroll(byDeltaX: 0, deltaY: 400) }, { middleClick(card) }) } else { edit(swipe, swipe) }
+    app.navigationBars.buttons["Questions"].tap()
+    XCTAssertTrue(app.staticTexts["Page 1 · Changed"].firstMatch.waitForExistence(timeout: 5))
+  }
+  func testCardOnASlide() { side(.landscapeLeft, ["-long", "-later"]) }
+  func testCardOnAPage() { side(.portrait, ["-later"]) }
+
+  /// XCUITest has no middle click of its own, only the private events its clicks are made of (upright iPad only).
+  func middleClick(_ e: XCUIElement) {
+    typealias Make = @convention(c) (AnyObject, Selector, CGPoint) -> NSObject
+    typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double, Double) -> Void
+    typealias Press = @convention(c) (AnyObject, Selector, UInt64, Double, UInt64) -> Void
+    typealias Lift = @convention(c) (AnyObject, Selector, Double) -> Void
+    typealias Send = @convention(c) (AnyObject, Selector, UnsafeMutablePointer<NSError?>?) -> Bool
+    func new(_ name: String) -> NSObject { (NSClassFromString(name) as! NSObject.Type).perform(NSSelectorFromString("alloc"))!.takeUnretainedValue() as! NSObject }
+    func call<T>(_ o: NSObject, _ s: String, _: T.Type) -> (T, Selector) { (unsafeBitCast(o.method(for: NSSelectorFromString(s)), to: T.self), NSSelectorFromString(s)) }
+    let at = CGPoint(x: e.frame.midX, y: e.frame.midY)
+    var path = new("XCPointerEventPath")
+    let (make, m) = call(path, "initForMouseEventsAtLocation:", Make.self)
+    path = make(path, m, at)
+    let (move, v) = call(path, "moveMouseToPoint:atOffset:duration:", Move.self)
+    move(path, v, at, 0, 0.1)
+    let (press, p) = call(path, "pressButton:atOffset:clickCount:", Press.self)
+    press(path, p, 3, 0.25, 1)   // 1 is the left button, 2 the right one
+    let (lift, l) = call(path, "releaseButton:atOffset:clickCount:", Press.self)
+    lift(path, l, 3, 0.35, 1)
+    let record = new("XCSynthesizedEventRecord").perform(NSSelectorFromString("initWithName:"), with: "middle click")!.takeUnretainedValue() as! NSObject
+    record.perform(NSSelectorFromString("addPointerEventPath:"), with: path)
+    let (send, s) = call(record, "synthesizeWithError:", Send.self)
+    var error: NSError?
+    XCTAssertTrue(send(record, s, &error), "\(String(describing: error))")
+  }
+
   /// Types a text (T) where nothing is, with Esc at the end; the pen is in hand again.
   func type(_ text: String, _ x: Double, _ y: Double) {
     app.typeKey("t", modifierFlags: [])

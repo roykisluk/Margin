@@ -358,8 +358,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       thumbs.bottomAnchor.constraint(equalTo: g.bottomAnchor), thumbs.heightAnchor.constraint(equalToConstant: 76),
       note.centerXAnchor.constraint(equalTo: g.centerXAnchor), note.centerYAnchor.constraint(equalTo: g.centerYAnchor),
       note.widthAnchor.constraint(lessThanOrEqualTo: g.widthAnchor, multiplier: 0.7),
-      editBar.centerXAnchor.constraint(equalTo: pdfView.centerXAnchor), editBar.topAnchor.constraint(equalTo: g.topAnchor, constant: 8),
-      editBar.widthAnchor.constraint(lessThanOrEqualTo: pdfView.widthAnchor, multiplier: 0.8),
+      editBar.trailingAnchor.constraint(equalTo: pdfView.trailingAnchor, constant: -12), editBar.topAnchor.constraint(equalTo: g.topAnchor, constant: 8),
+      editBar.leadingAnchor.constraint(greaterThanOrEqualTo: pdfView.leadingAnchor, constant: 12),
+      editBar.widthAnchor.constraint(lessThanOrEqualToConstant: 300),
     ])
 
     // A tap on the page hides or shows the bars, unless it is the tap that clears a selection; while the column is
@@ -402,7 +403,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   var editor: Editor? {
     didSet {
       guard editor !== oldValue else { return }
-      editBar.isHidden = true
+      editBar.hide()
       showBarItems()
     }
   }
@@ -502,7 +503,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     didSet {
       guard live !== oldValue else { return }
       oldValue?.close()
-      editBar.isHidden = true
+      editBar.hide()
       liveShape = nil
       liveMarks.reset()
     }

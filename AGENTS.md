@@ -689,3 +689,10 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   scratch repository, the notes in a handwriting font: "same" alone changed nothing, with the strip it was done, on a slide and on a
   tall page of small print, and the earlier page was left alone. An ask box's question and change worked there too. Not checked:
   a real hand's writing.
+- 2026-12-25. What Claude says about an edit is a card at the page's top right (asked for by the person: the bar over the page's middle hid the text).
+  A swipe up, a two-finger scroll up or a middle click closes it, which only hides it. Middle click on the Mac: UIKit never delivers that
+  button there (the view that takes AppKit's mouse events, `UINSInputView`, has `mouseUp` and `rightMouseUp` but no `otherMouseUp`), so
+  `buttonMaskRequired = .button(3)` works on the iPad only, and the Mac asks AppKit with a local event monitor, found by name. A monitor
+  was checked in a windowless Catalyst program (it gets button 2, the middle one); the click on the card itself was not tried on a Mac.
+  In a UI test a middle click is private events (`EditTests.middleClick`: button 1 is left, 2 right, 3 middle); in landscape it
+  misses, so it is tested upright. `scroll(byDeltaX:deltaY:)` arrives as one jerk of a random size (80 gave 6 to 107 points): ask for 400.

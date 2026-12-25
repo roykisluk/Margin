@@ -40,6 +40,11 @@ final class LiveTests: XCTestCase {
     XCTAssertFalse(app.staticTexts["edit"].exists)
     app.buttons["quiet"].tap()
     wait("edit", "==", "Claude is not listening. Marks wait here.", 15)
+    let c = app.staticTexts["edit"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    c.press(forDuration: 0.05, thenDragTo: c.withOffset(CGVector(dx: 0, dy: -60)))
+    XCTAssertTrue(app.staticTexts["edit"].waitForNonExistence(timeout: 2))
+    sleep(5)   // the deck looks again every second; what was closed stays away while it is the same
+    XCTAssertFalse(app.staticTexts["edit"].exists)
   }
 
   func testListed() {

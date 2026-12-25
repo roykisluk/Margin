@@ -253,7 +253,8 @@ final class StubAnswers: URLProtocol {
 
   /// The relay's short answers. It has one document; an edit takes one look ("working") and is then done, and the
   /// document's pages say "Edited page"; the next one undoes it. With `-unsure` the first edit changes nothing and asks back; with
-  /// `-slow` none is ever done, with `-later` each takes 20 s, with `-fails` the first one fails.
+  /// `-slow` none is ever done, with `-later` each takes 20 s, with `-fails` the first one fails, with `-wordy` every answer is
+  /// the same few lines.
   static let document = "Talks/labor/main.typ"
   static var edited = false, looks = 0, edits = 0
   static var before = Data(), after = Data()   // set by `demo()`
@@ -274,7 +275,10 @@ final class StubAnswers: URLProtocol {
     let last = CommandLine.arguments.contains("-slow") ? Int.max : CommandLine.arguments.contains("-later") ? 20 : 2
     if Self.looks == last { Self.edited.toggle() }
     let state = Self.looks < last ? "working" : "done"
-    return Data("{\"id\":\"x\",\"state\":\"\(state)\",\"note\":\"\(Self.edited ? "Edited the page." : "Undone.")\",\"commit\":\"c1\"}".utf8)
+    let note = CommandLine.arguments.contains("-wordy")
+      ? "I moved the red square to the left, made the sentence on the discount rate shorter, and gave the page a title. I left the size of the text alone: which one do you want, 20 or 24 points?"
+      : Self.edited ? "Edited the page." : "Undone."
+    return Data("{\"id\":\"x\",\"state\":\"\(state)\",\"note\":\"\(note)\",\"commit\":\"c1\"}".utf8)
   }
 }
 #endif

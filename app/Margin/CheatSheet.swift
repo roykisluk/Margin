@@ -74,6 +74,7 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
         ("Marks on a document", "Pen or text: Claude changes its source when you turn the page or tap Send Marks"),
         ("A box on a document", "Say what to change, or ask; Only Ask never changes the file"),
         ("Its edits", "In the column with the questions: answer Claude, or undo"),
+        ("Its reply on the page", "Swipe it up or middle-click it to close it"),
       ])),
       Section(title: mac ? "Keyboard" : "With a keyboard", rows: [
         ("⌘ F", "Find in the PDF"),

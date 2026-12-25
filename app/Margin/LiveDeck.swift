@@ -199,7 +199,7 @@ import MarginCore
       bar.show("Claude is not listening. Marks wait here.", busy: false, tap: {})
     } else if let e = info?.error {
       bar.show("The deck does not build: \(e.split(separator: "\n").first ?? "")", busy: false, tap: { [weak self] in self?.read(e) })
-    } else { bar.isHidden = true }
+    } else { bar.hide() }
   }
 
   private func read(_ error: String) {

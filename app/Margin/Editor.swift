@@ -481,14 +481,14 @@ import MarginCore
       let again = r.talk.map { t in [("Send Again", { [weak self] in self?.result = nil; self?.again(t); self?.render() })] } ?? []
       let undo = r.commit.map { c in [("Undo", { [weak self] in self?.result = nil; self?.undo(c) })] } ?? []
       bar.show(r.text, busy: !rounds.isEmpty, buttons: r.state == "done" ? undo + reply : r.state == "failed" ? again + reply : reply + again,
-               tap: open ?? { [weak self] in self?.read(r) })
+               tap: open ?? { [weak self] in self?.read(r) }, close: { [weak self] in self?.result = nil; self?.render() })
     } else if let r = rounds.first {
       let more = rounds.count > 1 ? " · \(rounds.count - 1) more waiting" : ""
       bar.show((r.page.map { "Editing page \($0 + 1)…" } ?? "Undoing an edit…") + more, busy: true, tap: {})
-    } else { bar.isHidden = true }
+    } else { bar.hide() }
   }
 
-  /// The whole note (the bar shows two lines), and the way to clear it.
+  /// The whole note (the bar shows twelve lines), and the way to clear it.
   private func read(_ r: Result) {
     guard reader.presentedViewController == nil else { return }
     let a = UIAlertController(title: nil, message: r.text, preferredStyle: .alert)
@@ -520,36 +520,53 @@ import MarginCore
   }
 }
 
-/// The line over the page that says what an edit is doing or did.
+/// The card at the page's top right that says what an edit is doing or did. A swipe up, a scroll up or a middle click closes it:
+/// that hides it and does nothing else.
 final class EditBar: UIVisualEffectView {
   private let label = UILabel(), spin = UIActivityIndicatorView(style: .medium)
-  private let buttons = [UIButton(configuration: .borderless()), UIButton(configuration: .borderless())]
-  private var presses: [() -> Void] = [], tap = {}
+  private let buttons = [UIButton(configuration: .borderless()), UIButton(configuration: .borderless())], row: UIStackView
+  private var presses: [() -> Void] = [], tap = {}, onClose: (() -> Void)?
+  private var closed: String?   // the text it was closed on: it stays away until there is another
 
   init() {
+    row = UIStackView(arrangedSubviews: buttons)
     super.init(effect: UIBlurEffect(style: .systemThickMaterial))
     isHidden = true
     layer.cornerRadius = 14
     clipsToBounds = true
     label.font = .preferredFont(forTextStyle: .subheadline)
-    label.numberOfLines = 2
+    label.numberOfLines = 12
     label.accessibilityIdentifier = "edit"
     for (i, b) in buttons.enumerated() {
-      b.setContentCompressionResistancePriority(.required, for: .horizontal)
+      b.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0)
+      b.contentHorizontalAlignment = .leading
       b.addAction(UIAction { [weak self] _ in self?.presses[i]() }, for: .touchUpInside)
     }
+    row.spacing = 24
     addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
-    let row = UIStackView(arrangedSubviews: [spin, label] + buttons)
-    row.spacing = 10
-    row.alignment = .center
-    row.translatesAutoresizingMaskIntoConstraints = false
-    contentView.addSubview(row)
+    let up = UIPanGestureRecognizer(target: self, action: #selector(swiped))
+    up.allowedScrollTypesMask = .continuous   // two fingers on a trackpad
+    addGestureRecognizer(up)
+    #if targetEnvironment(macCatalyst)
+    watchMiddleButton()
+    #else
+    let middle = UITapGestureRecognizer(target: self, action: #selector(close))
+    middle.buttonMaskRequired = .button(3)
+    addGestureRecognizer(middle)
+    #endif
+    let line = UIStackView(arrangedSubviews: [spin, label]), all = UIStackView(arrangedSubviews: [line, row])
+    line.spacing = 10
+    line.alignment = .top
+    all.axis = .vertical
+    all.alignment = .leading
+    all.spacing = 4
+    all.translatesAutoresizingMaskIntoConstraints = false
+    contentView.addSubview(all)
     NSLayoutConstraint.activate([
-      row.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
-      row.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
-      row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
-      row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
-      row.heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
+      all.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
+      all.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
+      all.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
+      all.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
     ])
   }
 
@@ -557,15 +574,52 @@ final class EditBar: UIVisualEffectView {
 
   @objc private func tapped() { tap() }
 
-  func show(_ text: String, busy: Bool, buttons all: [(String, () -> Void)] = [], tap: @escaping () -> Void) {
+  @objc private func swiped(_ g: UIPanGestureRecognizer) {
+    let d = g.translation(in: self)
+    if g.state == .ended, d.y < -20, -d.y > abs(d.x) { close() }
+  }
+
+  /// `onClose` when there is one; otherwise it stays hidden for as long as it would say the same.
+  @objc private func close() {
+    if let onClose { return onClose() }
+    closed = label.text
+    isHidden = true
+  }
+
+  #if targetEnvironment(macCatalyst)
+  /// UIKit on the Mac never hears of the middle button (its view has no `otherMouseUp`), so AppKit is asked, which Catalyst
+  /// reaches only by name.
+  private func watchMiddleButton() {
+    typealias Watch = @convention(c) (AnyClass, Selector, UInt64, @escaping @convention(block) (NSObject) -> NSObject?) -> AnyObject?
+    let add = NSSelectorFromString("addLocalMonitorForEventsMatchingMask:handler:")
+    guard let event = NSClassFromString("NSEvent"), let m = class_getClassMethod(event, add) else { return }
+    let over = UIHoverGestureRecognizer()
+    addGestureRecognizer(over)
+    _ = unsafeBitCast(method_getImplementation(m), to: Watch.self)(event, add, 1 << 26) { [weak self] e in   // otherMouseUp
+      if let self, !isHidden, [.began, .changed].contains(over.state), e.value(forKey: "buttonNumber") as? Int == 2 { close() }
+      return e
+    }
+  }
+  #endif
+
+  func show(_ text: String, busy: Bool, buttons all: [(String, () -> Void)] = [], tap: @escaping () -> Void, close: (() -> Void)? = nil) {
     label.text = text
     if busy { spin.startAnimating() } else { spin.stopAnimating() }   // it hides when it stops
     for (i, b) in buttons.enumerated() {
       b.isHidden = i >= all.count
       if i < all.count { b.configuration?.title = all[i].0 }
     }
+    row.isHidden = all.isEmpty
     presses = all.map(\.1)
     self.tap = tap
-    isHidden = false
+    onClose = close
+    if text != closed { closed = nil }
+    isHidden = closed != nil
+  }
+
+  /// Nothing to say; what comes next is shown, also when it was closed before.
+  func hide() {
+    closed = nil
+    isHidden = true
   }
 }
