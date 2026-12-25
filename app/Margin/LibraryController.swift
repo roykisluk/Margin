@@ -23,7 +23,8 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     self.folder = folder
     var list = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
     super.init(collectionViewLayout: UICollectionViewCompositionalLayout.list(using: list))
-    list.trailingSwipeActionsConfigurationProvider = { [weak self] ip in self?.swipe(ip) }
+    list.trailingSwipeActionsConfigurationProvider = { [weak self] ip in self?.swipeLeft(ip) }
+    list.leadingSwipeActionsConfigurationProvider = { [weak self] ip in self?.swipeRight(ip) }
     collectionView.collectionViewLayout = UICollectionViewCompositionalLayout.list(using: list)
   }
   required init?(coder: NSCoder) { fatalError() }
@@ -201,17 +202,19 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     })
   }
 
+  /// Where papers of this list can go: the menu's and the swipe's choices.
+  func moves(_ rs: [Recent]) -> [(title: String, icon: String, go: () -> Void)] {
+    recents.folders.filter { $0 != folder }.map { f in (f, "folder", { [weak self] in self?.change(rs) { $0.folder = f } }) }
+      + (folder == nil ? [] : [("Out of \(folder!)", "arrow.up.left", { [weak self] in self?.change(rs) { $0.folder = nil } })])
+      + [("New Folder…", "folder.badge.plus", { [weak self] in
+        self?.askName("New Folder", "") { f in self?.change(rs) { $0.folder = f } }
+      })]
+  }
+
   func moveMenu(_ rs: [Recent]) -> UIMenu {
-    let folders = recents.folders.filter { $0 != folder }.map { f in
-      UIAction(title: f, image: UIImage(systemName: "folder")) { [weak self] _ in self?.change(rs) { $0.folder = f } }
-    }
-    let out = folder == nil ? [] : [UIAction(title: "Out of \(folder!)", image: UIImage(systemName: "arrow.up.left")) {
-      [weak self] _ in self?.change(rs) { $0.folder = nil }
-    }]
-    let new = UIAction(title: "New Folder…", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
-      self?.askName("New Folder", "") { f in self?.change(rs) { $0.folder = f } }
-    }
-    return UIMenu(title: "Move to", image: UIImage(systemName: "folder"), children: folders + out + [new])
+    UIMenu(title: "Move to", image: UIImage(systemName: "folder"), children: moves(rs).map { m in
+      UIAction(title: m.title, image: UIImage(systemName: m.icon)) { _ in m.go() }
+    })
   }
 
   /// The repository Claude may read when this paper is asked about, from the relay's list, asked for when the menu opens.
@@ -281,11 +284,43 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     present(a, animated: true)
   }
 
-  func swipe(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
+  func swipeLeft(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
+    if case .folder(let f)? = source.itemIdentifier(for: ip) {
+      let c = UISwipeActionsConfiguration(actions: [swipe("Remove Folder", .systemGray) { [weak self] in self?.refile(from: f, to: nil) }])
+      c.performsFirstActionWithFullSwipe = false   // a long swipe by mistake would scatter its papers, with no undo
+      return c
+    }
     guard let r = paper(ip) else { return nil }
     return UISwipeActionsConfiguration(actions: [
       UIContextualAction(style: .destructive, title: "Remove") { [weak self] _, _, done in self?.remove([r]); done(true) },
     ])
+  }
+
+  func swipeRight(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
+    if case .folder(let f)? = source.itemIdentifier(for: ip) {
+      return UISwipeActionsConfiguration(actions: [swipe("Rename", .systemBlue) { [weak self] in
+        self?.askName("Rename Folder", f) { new in self?.refile(from: f, to: new) }
+      }])
+    }
+    guard let r = paper(ip) else { return nil }
+    let pinned = r.pinned == true
+    return UISwipeActionsConfiguration(actions: [
+      swipe("Move to…", .systemBlue) { [weak self] in
+        guard let self else { return }
+        let a = UIAlertController(title: "Move \(r.name) to", message: nil, preferredStyle: .actionSheet)
+        for m in moves([r]) { a.addAction(UIAlertAction(title: m.title, style: .default) { _ in m.go() }) }
+        a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        a.popoverPresentationController?.sourceView = collectionView.cellForItem(at: ip) ?? collectionView
+        present(a, animated: true)
+      },
+      swipe(pinned ? "Unpin" : "Pin", .systemOrange) { [weak self] in self?.change([r]) { $0.pinned = pinned ? nil : true } },
+    ])
+  }
+
+  func swipe(_ title: String, _ color: UIColor, _ go: @escaping () -> Void) -> UIContextualAction {
+    let a = UIContextualAction(style: .normal, title: title) { _, _, done in go(); done(true) }
+    a.backgroundColor = color
+    return a
   }
 
   func askName(_ title: String, _ name: String, then: @escaping (String) -> Void) {

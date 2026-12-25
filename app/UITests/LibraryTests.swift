@@ -138,9 +138,56 @@ final class LibraryTests: XCTestCase {
     app.alerts.buttons["Remove"].tap()
     XCTAssertTrue(app.staticTexts["Empty folder"].waitForExistence(timeout: 3))
   }
+
+  /// Right: Pin, and Move to… with its list; on a folder Rename. Left: Remove, on a folder Remove Folder, which keeps its papers.
+  func testSwipes() {
+    let app = twoPapers()
+    let demo = app.cells.containing(.staticText, identifier: "Demo").firstMatch
+    demo.slide(200)
+    app.buttons["Pin"].tap()
+    XCTAssertTrue(app.images["Pinned"].waitForExistence(timeout: 3))
+    demo.slide(200)
+    app.buttons["Move to…"].tap()
+    app.buttons["New Folder…"].tap()
+    app.alerts.textFields.firstMatch.typeText("Botany")
+    app.alerts.buttons["Save"].tap()
+
+    let folder = { (name: String) in app.cells.containing(.staticText, identifier: name).firstMatch }
+    XCTAssertTrue(folder("Botany").waitForExistence(timeout: 3))
+    folder("Botany").slide(200)
+    app.buttons["Rename"].tap()
+    app.alerts.textFields.firstMatch.clearAndType("Growth")
+    app.alerts.buttons["Save"].tap()
+    XCTAssertTrue(folder("Growth").waitForExistence(timeout: 3))
+
+    folder("Growth").tap()   // a swipe to the right inside a folder is the row's, not the way back
+    XCTAssertTrue(app.navigationBars["Growth"].waitForExistence(timeout: 3))
+    demo.slide(200)
+    XCTAssertTrue(app.buttons["Unpin"].waitForExistence(timeout: 3))
+    app.buttons["Unpin"].tap()
+    XCTAssertTrue(app.images["Pinned"].waitForNonExistence(timeout: 3))
+    app.navigationBars.buttons["Library"].tap()
+
+    XCTAssertTrue(folder("Growth").waitForExistence(timeout: 3))
+    folder("Growth").slide(-200)
+    app.buttons["Remove Folder"].tap()
+    XCTAssertTrue(app.staticTexts["Growth"].waitForNonExistence(timeout: 3))
+    XCTAssertTrue(demo.exists)
+    demo.slide(-200)
+    app.buttons["Remove"].tap()
+    app.alerts.buttons["Remove"].tap()   // the app's own copy: it asks
+    XCTAssertTrue(app.staticTexts["Demo"].waitForNonExistence(timeout: 3))
+    XCTAssertTrue(app.staticTexts["syllabus"].exists)
+  }
 }
 
 extension XCUIElement {
+  /// Slides a row sideways far enough to show its buttons, and not so far that the first one acts.
+  func slide(_ dx: Double) {
+    let c = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    c.press(forDuration: 0.05, thenDragTo: c.withOffset(CGVector(dx: dx, dy: 0)))
+  }
+
   func clearAndType(_ text: String) {
     tap()
     let old = value as? String ?? ""
