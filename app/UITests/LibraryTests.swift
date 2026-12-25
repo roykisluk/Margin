@@ -58,6 +58,36 @@ final class LibraryTests: XCTestCase {
     app.buttons["Unpin"].tap()
     XCTAssertFalse(app.images["Pinned"].waitForExistence(timeout: 2))
   }
+
+  /// The sheet of documents (the stub relay's): by folder, the archive's only with Show All or a search, and one opens to edit.
+  func testFindDocument() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-demo", "-stub"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Box"].waitForExistence(timeout: 5))
+    app.navigationBars.buttons["Library"].tap()
+    app.navigationBars.buttons["Edit a Document"].tap()
+    let row = { (name: String) in app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name + ", ")).firstMatch }
+    XCTAssertTrue(row("syllabus").waitForExistence(timeout: 5))
+    XCTAssertTrue(row("syllabus").label.hasSuffix("LaTeX"))
+    XCTAssertTrue(row("labor").label.hasSuffix("Typst"))
+    XCTAssertFalse(row("growth").exists)
+    let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "documents"; shot.lifetime = .keepAlways; add(shot)
+    let all = app.switches["Show All"].firstMatch
+    all.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+    XCTAssertTrue(row("growth").waitForExistence(timeout: 3))
+    all.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+    XCTAssertTrue(row("growth").waitForNonExistence(timeout: 3))
+
+    let field = app.searchFields.firstMatch
+    field.tap()
+    field.typeText("arch gro")   // words of its path
+    XCTAssertTrue(row("growth").waitForExistence(timeout: 3))
+    XCTAssertFalse(row("labor").exists)
+    row("growth").tap()
+    XCTAssertTrue(app.navigationBars.buttons["Send Marks"].waitForExistence(timeout: 10))
+  }
 }
 
 extension XCUIElement {

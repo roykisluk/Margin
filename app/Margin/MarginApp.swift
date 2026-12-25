@@ -251,7 +251,7 @@ final class StubAnswers: URLProtocol {
 
   override func stopLoading() { stopped = true }
 
-  /// The relay's short answers. It has one document; an edit takes one look ("working") and is then done, and the
+  /// The relay's short answers. It has three documents, one of them in an archive, all the same PDF; an edit takes one look ("working") and is then done, and the
   /// document's pages say "Edited page"; the next one undoes it. With `-unsure` the first edit changes nothing and asks back; with
   /// `-slow` none is ever done, with `-later` each takes 20 s, with `-fails` the first one fails, with `-wordy` every answer is
   /// the same few lines.
@@ -261,7 +261,7 @@ final class StubAnswers: URLProtocol {
   private func fixed() -> Data? {
     let path = request.url?.path ?? ""
     if path.hasSuffix("/repositories") { return Data(#"{"repositories":["Model code"]}"#.utf8) }
-    if path.hasSuffix("/documents") { return Data("{\"documents\":[\"\(Self.document)\"]}".utf8) }
+    if path.hasSuffix("/documents") { return Data("{\"documents\":[\"\(Self.document)\",\"Lectures/Botany/syllabus.tex\",\"Talks/archive/growth/main.typ\"]}".utf8) }
     if path.hasSuffix("/pdf") { return Self.edited ? Self.after : Self.before }
     guard path.contains("/v1/edits") else { return nil }
     if path.hasSuffix("/edits"), request.httpMethod != "POST" { return Data(#"{"edits":[]}"#.utf8) }

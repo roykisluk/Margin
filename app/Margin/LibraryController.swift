@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 import MarginCore
 
 /// The first screen: every PDF opened, pinned ones first, then last opened first (or by name), in folders. A name and a folder are the
@@ -61,9 +62,8 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     }
     navigationItem.rightBarButtonItems = [
       UIBarButtonItem(title: "Open", primaryAction: UIAction { [weak self] _ in self?.pick() }),
-      UIBarButtonItem(title: "Edit a Document", image: UIImage(systemName: "pencil.and.outline"), menu: UIMenu(title: "Edit a Document", children: [
-        documentList(),
-      ])),
+      UIBarButtonItem(title: "Edit a Document", image: UIImage(systemName: "pencil.and.outline"),
+                      primaryAction: UIAction { [weak self] _ in self?.showDocuments() }),
       UIBarButtonItem(title: "Sort", image: UIImage(systemName: "arrow.up.arrow.down"), menu: UIMenu(children: [
         UIDeferredMenuElement.uncached { [weak self] done in
           guard let self else { return done([]) }
@@ -191,36 +191,21 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     return UIMenu(title: "Repository", image: UIImage(systemName: "books.vertical"), children: [none, list])
   }
 
-  /// The live decks first (a Claude Code session on this Mac edits them), then the documents Claude may edit, from the
-  /// relay's list, asked for when the menu opens. One of those opens in edit mode.
-  func documentList() -> UIMenuElement {
-    UIDeferredMenuElement.uncached { [weak self] done in
-      let decks = !ReaderController.canBeLive ? [] : LiveFolder.all(in: LiveDeck.root).map { id, info in
-        UIAction(title: documentName(info.main), subtitle: LiveDeck.hears(info) ? "Live now" : "Not live: the last build",
-                 image: UIImage(systemName: "dot.radiowaves.left.and.right")) { [weak self] _ in
-          guard let self else { return }
-          reader.openLive(id)
-          navigationController?.pushViewController(reader, animated: true)
-        }
-      }
-      let done = { (rest: [UIMenuElement]) in
-        done(decks.isEmpty ? rest : [UIMenu(options: .displayInline, children: decks), UIMenu(options: .displayInline, children: rest)])
-      }
-      Task { @MainActor in
-        guard let relay = ReaderController.relay,
-              let all = try? await EditRelay(base: relay, session: ReaderController.session).documents() else {
-          return done([UIAction(title: "The relay did not answer", attributes: .disabled) { _ in }])
-        }
-        if all.isEmpty { return done([UIAction(title: "The relay has no documents to edit", attributes: .disabled) { _ in }]) }
-        done(all.map { d in
-          UIAction(title: documentName(d), subtitle: d) { [weak self] _ in
-            guard let self else { return }
-            reader.openDocument(d, name: recents.list.first { $0.document == d }?.name)
-            navigationController?.pushViewController(reader, animated: true)
-          }
-        })
+  /// One of these opens in edit mode, a deck as live slides.
+  func showDocuments() {
+    func go(_ open: @escaping (ReaderController) -> Void) {
+      dismiss(animated: true) { [self] in
+        open(reader)
+        navigationController?.pushViewController(reader, animated: true)
       }
     }
+    let sheet = UIHostingController(rootView: DocumentSheet(
+      decks: ReaderController.canBeLive ? LiveFolder.all(in: LiveDeck.root) : [], library: recents.list,
+      close: { [weak self] in self?.dismiss(animated: true) },
+      openDeck: { id in go { $0.openLive(id) } },
+      open: { d in go { $0.openDocument(d.path, name: d.name) } }))
+    sheet.modalPresentationStyle = .formSheet
+    present(sheet, animated: true)
   }
 
   func change(_ id: String, _ edit: (inout Recent) -> Void) {
