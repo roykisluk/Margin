@@ -151,6 +151,54 @@ final class EditTests: XCTestCase {
     let b = XCTAttachment(screenshot: app.screenshot()); b.name = "edits"; b.lifetime = .keepAlways; add(b)
   }
 
+  /// The column on the iPad with the screen's own keyboard: edits and questions listed, a reply typed and sent in sight, Undo, and
+  /// closed again.
+  func column(_ name: String, _ way: UIDeviceOrientation, _ args: [String] = []) {
+    XCUIDevice.shared.orientation = way
+    defer { XCUIDevice.shared.orientation = .portrait }
+    launch(["-document", "-unsure", "-mark"] + args)
+    func shot(_ part: String) { sleep(1); let a = XCTAttachment(screenshot: app.screenshot()); a.name = "\(name)-\(part)"; a.lifetime = .keepAlways; add(a) }
+    wait("tool", "pen yellow")
+    sleep(2)
+    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 110, dy: 320))
+      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 260, dy: 330)))
+    wait("ink", "0 1")
+    app.navigationBars.buttons["Send Marks"].tap()
+    wait("edit", unsure)
+    let open = app.navigationBars.buttons["Questions"], side = app.tables["sidebar"]
+    XCTAssertTrue(open.isHittable)
+    open.tap()
+    let row = side.staticTexts["Page 1 · Nothing changed"]
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    XCTAssertTrue(side.staticTexts["What is the square?"].isHittable)
+    shot("list")
+    row.tap()
+    let box = app.webViews.textViews.firstMatch, keys = app.keyboards.firstMatch
+    XCTAssertTrue(box.waitForExistence(timeout: 10))
+    sleep(1)
+    box.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    wait(for: [expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: box)], timeout: 5)
+    XCTAssertTrue(keys.waitForExistence(timeout: 5))
+    box.typeText("the first")
+    shot("reply")
+    print("PROBE", name, "box", box.frame, "keys", keys.frame, "app", app.frame)
+    XCTAssertGreaterThan(keys.frame.height, 150)   // the whole keyboard, not the bar that comes with a hardware one
+    XCTAssertLessThanOrEqual(box.frame.maxY, keys.frame.minY)
+    XCTAssertTrue(app.webViews.staticTexts[unsure].isHittable)   // what is being answered
+    app.webViews.buttons["Reply"].firstMatch.tap()
+    wait("talk", "user -: \nassistant unchanged: \(unsure)\nuser -: the first\nassistant done: Edited the page.")
+    app.webViews.buttons["Undo"].firstMatch.tap()
+    XCTAssertTrue(app.webViews.buttons["Undone"].waitForExistence(timeout: 15))
+    app.webViews.buttons["Back to questions"].tap()
+    XCTAssertTrue(side.staticTexts["Page 1 · Undone"].waitForExistence(timeout: 5))
+    shot("undone")
+    open.tap()
+    XCTAssertTrue(side.waitForNonExistence(timeout: 5))
+  }
+  func testColumnLandscape() { column("landscape", .landscapeLeft) }
+  func testColumnPortrait() { column("portrait", .portrait) }
+  func testColumnCompact() { column("compact", .portrait, ["-compact"]) }
+
   /// The conversation is kept with the document.
   func testTalkIsThereAfterARelaunch() {
     ask()

@@ -85,7 +85,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   /// through a fresh folder in which another device has saved a question, a highlight, a text and ink on page 1 and a paper of
   /// its own, "From the iPad" (a picked folder is never used under `-demo`). `-spanning` highlights from page 1 into page 2.
   /// `-ink` saves a stroke on pages 1 and 2; `-clearink` then erases page 1's on its canvas. `-document` (with `-stub`)
-  /// opens the stub relay's document in edit mode instead; `-live` a live deck in a temporary folder, with buttons that act
+  /// opens the stub relay's document in edit mode instead; `-compact` makes the window 375 points wide; `-live` a live deck in a temporary folder, with buttons that act
   /// as the plugin (`LiveStandIn`).
   func demo() -> Bool {
     let args = CommandLine.arguments, fm = FileManager.default
@@ -125,7 +125,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     if args.contains("-document") {
       reader.openDocument(StubAnswers.document)
       nav.pushViewController(reader, animated: false)
-      return true
     }
     if args.contains("-live") {
       standIn = LiveStandIn(reader)
@@ -134,7 +133,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     let url = fm.temporaryDirectory.appendingPathComponent("Demo.pdf")
     try? ReaderController.demoData(password: args.contains("-locked") ? "margin" : nil).write(to: url)
-    if !args.contains("-live") { read(url, inPlace: false) }
+    if !args.contains("-live"), !args.contains("-document") { read(url, inPlace: false) }
+    if args.contains("-compact"), let w = window {   // a window of a third of the screen, which XCUITest cannot make
+      w.traitOverrides.horizontalSizeClass = .compact
+      w.frame.size.width = 375
+    }
     if args.contains("-zoom") {   // a pinch, which XCUITest's pinch did not make
       DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.reader.pdfView.scaleFactor *= 2 }
     }
