@@ -135,6 +135,7 @@ final class EditTests: XCTestCase {
     box.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     wait(for: [expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: box)], timeout: 5)
     box.typeText("the first")
+    sleep(1)   // XCUITest types as a hardware keyboard: the one on the screen leaves and comes back, and the button moves with it
     app.webViews.buttons["Reply"].firstMatch.tap()
     wait("editSent", "page 1: 1 strokes, texts: this one\nThe author and you about these marks, so far. This is not part of the page."
          + "\n\nYou answered: \(unsure)\n\nThe author replies now: the first")

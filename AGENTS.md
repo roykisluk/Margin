@@ -631,3 +631,23 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   process; it starts again and mounts them (`launchctl kickstart` did not find it). Until then run no test: the destinations left are
   the real iPad and the Mac.
   A UI test that needs an edit still under way starts the stub with `-slow`; two seconds were not enough on a busy Mac.
+- 2026-12-25. Symptom: on the iPad with the keyboard on the screen the chat went blank and the ask box was cut off (seen on 12-20, not
+  fixed then). Root cause: the web view kept its full height and scrolled itself to reach the box. Fix: the panel ends at
+  `view.keyboardLayoutGuide`. Found by the column tests (`EditTests.column`: landscape, portrait, and `-compact`, a window 375 points wide),
+  with two faults of the narrow window: UIKit had put the button that opens the column behind "…" (`showBarItems` puts it
+  first there), and the line about the last edit covered the chat's Back (it lies under the column now).
+  These tests need the whole keyboard: `simctl spawn <id> defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool NO`.
+  With it, XCUITest's typing counts as a hardware keyboard, so the one on the screen leaves and comes back for a second and a tap
+  on a button that moves with it misses: `sleep(1)` after typing. That was also why the rename test failed on 12-20.
+- 2026-12-25. The highlighter has its own colour (yellow); pen, shapes and texts share one, blue at the start (asked for by the person). Five pen
+  widths, kept on the device (`inkWidth`); the arrow's head grows with them. The bar's Undo after an edit stays 20 seconds.
+- 2026-12-25. Open: the person's three-finger undo does nothing on the iPad. Not found in 45 minutes. In the simulator (iOS 27.2) the
+  system's three-finger swipes and double tap undo and redo ink and highlights: with no tool, with the pen in hand, after a stroke, after a
+  new build, with the column open and closed, back from the home screen, after the library. In all of these the first responder's `undoManager`
+  is the reader's, so the canvases' empty one is not asked. Only while the chat has the keyboard does the gesture do nothing on the page,
+  as undo is the typed text's then. Not tried: fingers that land one after another, as a hand's do. XCTest's private
+  event records (`XCPointerEventPath`) make three fingers only when all land in the same instant; with any delay a finger is dropped, which looks
+  like a pinch winning, and is no evidence. Next: log the recognizers' states on the iPad itself while the person does it.
+- 2026-12-25. Xcode's MCP server puts the run destination back by itself: choose it before every run. A new test is found only after
+  `BuildProject` with `buildForTesting`, and in a new file only after the project is closed and opened again. If the simulator's
+  runtime vanishes in a run: `xcrun simctl runtime scan-and-mount` brings it back without restarting the service.

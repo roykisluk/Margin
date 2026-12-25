@@ -14,6 +14,7 @@ final class LibraryTests: XCTestCase {
     app.buttons["Rename"].tap()
     let field = app.alerts.textFields.firstMatch
     field.clearAndType("Growth notes")
+    sleep(1)   // the keyboard on the screen leaves and comes back, and the alert moves with it (see `EditTests`)
     app.alerts.buttons["Save"].tap()
     XCTAssertTrue(app.staticTexts["Growth notes"].waitForExistence(timeout: 3))
 
@@ -21,6 +22,7 @@ final class LibraryTests: XCTestCase {
     app.buttons["Move to"].tap()
     app.buttons["New Folder…"].tap()
     app.alerts.textFields.firstMatch.typeText("Macro")
+    sleep(1)
     app.alerts.buttons["Save"].tap()
     XCTAssertTrue(app.staticTexts["Macro"].waitForExistence(timeout: 3))
     XCTAssertFalse(app.staticTexts["Growth notes"].exists)   // it went into the folder

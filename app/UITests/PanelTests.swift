@@ -32,6 +32,7 @@ final class PanelTests: XCTestCase {
     box.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     wait(for: [expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: box)], timeout: 5)
     box.typeText(text)
+    sleep(1)   // the keyboard on the screen leaves and comes back (see `EditTests`)
   }
 
   func shot(_ name: String) {
