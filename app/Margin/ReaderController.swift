@@ -62,7 +62,16 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
   }
   static let colors = ["yellow", "green", "pink", "blue"]
-  var color = "yellow" { didSet { toolChanged(); texts.recolor() } }
+  /// The colour of the tool in hand. The highlighter has its own; the pen, the shapes and the texts share one.
+  var color: String {
+    get { tool == .highlight ? highlightColor : inkColor }
+    set {
+      if tool == .highlight { highlightColor = newValue } else { inkColor = newValue }
+      toolChanged()
+      texts.recolor()
+    }
+  }
+  private var inkColor = "blue", highlightColor = "yellow"
   var inkWide = false { didSet { toolChanged() } }
   var inkWidth: CGFloat { inkWide ? 6 : 2.5 }
   /// Built each time it opens, so its checkmarks are current (a menu replaced while it closed lost its next pick).
@@ -1023,7 +1032,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   // MARK: highlights
 
   @objc func highlightSelection() {
-    if let sel = pdfView.currentSelection { highlight(sel, color: color) }
+    if let sel = pdfView.currentSelection { highlight(sel, color: highlightColor) }
   }
 
   /// One highlight per page the selection touches, one rect per line, in fractions of the page as shown (as `ask`).

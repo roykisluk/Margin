@@ -26,7 +26,7 @@ final class EditTests: XCTestCase {
     launch(["-document"])
     let send = app.navigationBars.buttons["Send Marks"]
     XCTAssertTrue(send.waitForExistence(timeout: 10))
-    wait("tool", "pen yellow")
+    wait("tool", "pen blue")
     XCTAssertFalse(send.isEnabled)
     write()
     wait("ink", "0 1")
@@ -43,14 +43,14 @@ final class EditTests: XCTestCase {
   /// Types a text (T) where nothing is, with Esc at the end; the pen is in hand again.
   func type(_ text: String, _ x: Double, _ y: Double) {
     app.typeKey("t", modifierFlags: [])
-    wait("tool", "text yellow")
+    wait("tool", "text blue")
     app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
     XCTAssertTrue(app.textViews["textBox"].waitForExistence(timeout: 5))
     app.textViews["textBox"].typeText(text)
     app.buttons["esc"].tap()
     XCTAssertTrue(app.textViews["textBox"].waitForNonExistence(timeout: 5))
     app.typeKey("d", modifierFlags: [])
-    wait("tool", "pen yellow")
+    wait("tool", "pen blue")
   }
 
   func texts() -> [String] {
@@ -60,7 +60,7 @@ final class EditTests: XCTestCase {
   /// A page with only a typed text is a marked one: Claude gets the words, and they go once acted on.
   func testTypedTextIsSent() {
     launch(["-document"])
-    wait("tool", "pen yellow")
+    wait("tool", "pen blue")
     let send = app.navigationBars.buttons["Send Marks"]
     XCTAssertFalse(send.isEnabled)
     type("say it in words", 0.3, 0.6)
@@ -75,7 +75,7 @@ final class EditTests: XCTestCase {
   /// Pen and text go together; what was typed after Send stays for the next time.
   func testTextTypedMeanwhileStays() {
     launch(["-document"])
-    wait("tool", "pen yellow")
+    wait("tool", "pen blue")
     write()
     wait("ink", "0 1")
     type("first", 0.3, 0.6)
@@ -92,7 +92,7 @@ final class EditTests: XCTestCase {
   /// Claude changed nothing: everything stays on the page.
   func testMarksStayWhenNothingChanged() {
     launch(["-document", "-unsure"])
-    wait("tool", "pen yellow")
+    wait("tool", "pen blue")
     write()
     wait("ink", "0 1")
     type("this one", 0.3, 0.6)
@@ -105,7 +105,7 @@ final class EditTests: XCTestCase {
   /// Marks a page with pen and text and sends it to a Claude that asks back.
   func ask() {
     launch(["-document", "-unsure"])
-    wait("tool", "pen yellow")
+    wait("tool", "pen blue")
     write()
     wait("ink", "0 1")
     type("this one", 0.3, 0.6)
@@ -121,7 +121,7 @@ final class EditTests: XCTestCase {
     let row = app.staticTexts.containing(NSPredicate(format: "label ENDSWITH 'edits Talks/labor/main.typ'")).firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 10))
     row.tap()
-    wait("tool", "pen yellow")
+    wait("tool", "pen blue")
   }
 
   /// Reply on the bar opens the edit in the column; the answer typed there goes back with the same page, the same marks and
@@ -158,7 +158,7 @@ final class EditTests: XCTestCase {
     defer { XCUIDevice.shared.orientation = .portrait }
     launch(["-document", "-unsure", "-mark"] + args)
     func shot(_ part: String) { sleep(1); let a = XCTAttachment(screenshot: app.screenshot()); a.name = "\(name)-\(part)"; a.lifetime = .keepAlways; add(a) }
-    wait("tool", "pen yellow")
+    wait("tool", "pen blue")
     sleep(2)
     app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 110, dy: 320))
       .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 260, dy: 330)))
@@ -216,7 +216,7 @@ final class EditTests: XCTestCase {
   /// Closed in the middle of an edit: the answer is asked for when the document is open again, and the marks go.
   func testClosedDuringAnEdit() {
     launch(["-document", "-slow"])
-    wait("tool", "pen yellow")
+    wait("tool", "pen blue")
     type("shorter", 0.3, 0.6)
     app.navigationBars.buttons["Send Marks"].tap()
     wait("editSent", "page 1: 0 strokes, texts: shorter")
@@ -231,7 +231,7 @@ final class EditTests: XCTestCase {
   /// No Send needed: turning the page sends the marks of the page left.
   func testTurningThePageSends() {
     launch(["-document"])
-    wait("tool", "pen yellow")
+    wait("tool", "pen blue")
     write()
     wait("ink", "0 1")
     app.navigationBars.buttons["Pages"].tap()
@@ -243,7 +243,7 @@ final class EditTests: XCTestCase {
   /// Back to the library sends too, and the edit is finished there: opened again, the page is without its marks.
   func testLeavingSends() {
     launch(["-document"])
-    wait("tool", "pen yellow")
+    wait("tool", "pen blue")
     write()
     wait("ink", "0 1")
     app.navigationBars.buttons["Library"].tap()
@@ -251,7 +251,7 @@ final class EditTests: XCTestCase {
     XCTAssertTrue(row.waitForExistence(timeout: 5))
     sleep(5)   // the stub's edit takes about 2 s; nothing in the library shows it
     row.tap()
-    wait("tool", "pen yellow")
+    wait("tool", "pen blue")
     wait("ink", "")
     XCTAssertFalse(app.navigationBars.buttons["Send Marks"].isEnabled)
   }
