@@ -11,7 +11,7 @@ final class CheatSheetTests: XCTestCase {
   var rows: XCUIElementQuery { app.descendants(matching: .any).matching(identifier: "cheat") }
 
   func launch(_ args: [String] = []) {
-    app.launchArguments = ["-demo", "-stub"] + args
+    app.launchArguments = ["-demo", "-stub", "-ear", "one two"] + args   // the microphone's stand-in
     app.launch()
     XCTAssertTrue(button.waitForExistence(timeout: 10))
   }
@@ -83,8 +83,8 @@ final class CheatSheetTests: XCTestCase {
     XCTAssertFalse(all.contains { $0.key.count == 1 })
     shut()
     let letters = all.compactMap { $0.key.wholeMatch(of: /(.+) \(([A-Z])\)/)?.output }
-    XCTAssertEqual(letters.count, 9)
-    for (_, name, key) in letters {
+    XCTAssertEqual(letters.count, 10)
+    for (_, name, key) in letters where name != "Dictate" {   // `DictationTests` presses that one
       app.typeKey(key.lowercased(), modifierFlags: [])
       usleep(500_000)
       let shape = app.staticTexts["liveTool"].label, tool = app.staticTexts["tool"].label
@@ -130,6 +130,7 @@ final class CheatSheetTests: XCTestCase {
       },
       "⌘ Z": { line(); press("z") { ink.isEmpty } },
       "⇧ ⌘ Z": { line(); press("z") { ink.isEmpty }; press("z", [.command, .shift]) { ink == "0 1" } },
+      "⌘ D": { [self] in press("d") { app.staticTexts["dictation"].exists } },
       "⌘ ?": { [self] in   // the system opens its Help menu, where the sheet is
         let item = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Cheat Sheet"]
         press("?") { item.exists }

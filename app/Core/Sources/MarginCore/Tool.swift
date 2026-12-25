@@ -30,13 +30,32 @@ public func picks(live: Bool) -> [(key: Character, pick: Pick)] {
           ("c", .shape(.circle)), ("t", .tool(.text)), ("e", .tool(.eraser)), ("k", .tool(.laser))]
 }
 
-/// What a key picks. `key` is the key's place on the keyboard (its USB number, A is 4), which counts when a keyboard that is
-/// not Latin is on, as after a Hebrew note.
+/// What a key picks. `key`: as in `letter`.
 public func pick(typed: String, key: Int, live: Bool) -> Pick? {
-  var letter = typed.lowercased().first
-  if letter?.isASCII != true { letter = (4...29).contains(key) ? Character(UnicodeScalar(UInt8(97 + key - 4))) : nil }
-  return picks(live: live).first { $0.key == letter }?.pick
+  let l = letter(typed: typed, key: key)
+  return picks(live: live).first { $0.key == l }?.pick
 }
+
+/// The letter of a key. `key` is the key's place on the keyboard (its USB number, A is 4), which counts when a keyboard that is
+/// not Latin is on, as after a Hebrew note.
+public func letter(typed: String, key: Int) -> Character? {
+  if let l = typed.lowercased().first, l.isASCII { return l }
+  return (4...29).contains(key) ? Character(UnicodeScalar(UInt8(97 + key - 4))) : nil
+}
+
+/// Starts and stops dictation, in a paper and on a live deck: no tool, so not in `picks`.
+public let dictationKey: Character = "v"
+
+/// A phrase that was heard, as it goes in after `before` (nil: at the start): a space between them, but none before a full stop.
+/// Never a line break, which would send a note.
+public func dictated(_ phrase: String, after before: Character?) -> String {
+  let line = phrase.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  guard let b = before, !b.isWhitespace, let f = line.first, !".,;:!?…)".contains(f) else { return line }
+  return " " + line
+}
+
+/// What a finger's tap on the page does; the Pencil keeps the tool that is picked.
+public enum FingerTap: String, CaseIterable { case bars, dictate, ask, text }
 
 /// The way a pen goes to draw an arrow, a line or a circle in one stroke, from where the drag began to where it ended; `head`:
 /// how long the arrow's two short lines are. Ink runs a smooth curve near its points, so an end or a corner is given three times.

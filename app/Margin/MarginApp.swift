@@ -73,7 +73,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
   func sceneWillEnterForeground(_ scene: UIScene) { reader.reloadAnnotations() }
 
-  func sceneDidEnterBackground(_ scene: UIScene) { reader.texts.end(); reader.savePlace(); reader.marks.flush(); reader.saveRun(); reader.recents.sync() }
+  func sceneDidEnterBackground(_ scene: UIScene) { reader.dictation.leave(); reader.texts.end(); reader.savePlace(); reader.marks.flush(); reader.saveRun(); reader.recents.sync() }
 
   #if DEBUG
   /// For the UI tests. The app starts on the PDF opened last; `-library` keeps it on the library. `-demo` starts afresh and opens a generated PDF as a copy handed over (the Mail path); with
@@ -102,6 +102,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     guard args.contains("-demo") else { return false }
     reader.guide.look = .off
     reader.inkWidth = 2.5
+    reader.fingerTap = args.firstIndex(of: "-tap").flatMap { FingerTap(rawValue: args[$0 + 1]) } ?? .bars
+    Ear.language = "en-US"
     reader.recents.forget()   // no removals noted: they would reach the shared folder at the next normal launch
     for f in (try? fm.contentsOfDirectory(at: ReaderController.documents, includingPropertiesForKeys: nil)) ?? [] {
       try? fm.removeItem(at: f)

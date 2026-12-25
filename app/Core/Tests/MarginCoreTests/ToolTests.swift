@@ -42,6 +42,23 @@ final class ToolTests: XCTestCase {
     XCTAssertNil(pick(typed: "", key: 80, live: false))   // an arrow key
   }
 
+  func testDictationKeyIsFreeAndWorksInHebrew() {
+    for live in [false, true] { XCTAssertNil(picks(live: live).first { $0.key == dictationKey }) }
+    XCTAssertEqual(letter(typed: "V", key: 25), dictationKey)
+    XCTAssertEqual(letter(typed: "ה", key: 25), dictationKey)
+    XCTAssertNil(letter(typed: "", key: 41))
+  }
+
+  func testPhrasesJoin() {
+    XCTAssertEqual(dictated("Why is this", after: nil), "Why is this")
+    XCTAssertEqual(dictated("Why", after: "a"), " Why")
+    XCTAssertEqual(dictated("Why", after: " "), "Why")
+    XCTAssertEqual(dictated("Why", after: "\n"), "Why")
+    XCTAssertEqual(dictated(". The next one", after: "a"), ". The next one")
+    XCTAssertEqual(dictated("one\ntwo\n", after: "a"), " one two")
+    XCTAssertEqual(dictated("", after: "a"), "")
+  }
+
   func testPenPath() {
     let a = CGPoint(x: 10, y: 20), b = CGPoint(x: 110, y: 20)
     let line = penPath(.line, from: a, to: b, head: 14)

@@ -24,6 +24,7 @@ import MarginCore
   }
 
   var typing: Bool { box != nil }
+  var input: UITextView? { field }
 
   static func styled(_ text: String, _ color: String, _ k: CGFloat, rtl: Bool) -> NSAttributedString {
     let p = NSMutableParagraphStyle()
@@ -61,7 +62,7 @@ import MarginCore
     let f = Field()
     f.delegate = self
     f.text = t.text
-    f.onEscape = { [weak self] in self?.end() }
+    f.onEscape = { [weak self] in if self?.reader.dictation.stop() == false { self?.end() } }
     field = f
     reader.view.insertSubview(f, belowSubview: reader.column)
     place()
@@ -71,6 +72,7 @@ import MarginCore
   /// Keeps what was typed. Also called when another tool is picked, on leaving the PDF and in the background.
   func end() {
     guard let t = box, let f = field else { return }
+    reader.dictation.leave(f)
     var new = t
     new.text = f.text.trimmingCharacters(in: .whitespacesAndNewlines)
     let had = f.isFirstResponder

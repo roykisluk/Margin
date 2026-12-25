@@ -84,10 +84,12 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
         ("⌘ Z", "Undo writing, a shape or a highlight"),
         ("⇧ ⌘ Z", "Redo"),
         ("⌘ ?", "Help menu, with this sheet in it"),
-      ]),
+      ] + (Ear.works ? [("⌘ D", "Dictate, or stop: also while you type")] : [])),
       Section(title: "Tools, and their letters on a keyboard", rows: picks(live: false).map { key, p in
         ("\(ReaderController.look(p).name) (\(key.uppercased()))", what(p))
-      } + [("Esc", "Back to the start: Ask Box")] + (mac ? [] : [
+      } + (Ear.works ? [("Dictate (\(dictationKey.uppercased()))",
+                         "Speak instead of typing; the same key, or Esc, stops. \(mac ? "Right-click" : "Hold") the microphone for Hebrew")] : [])
+        + [("Esc", "Back to the start: Ask Box")] + (mac ? [] : [
         ("Pencil double tap", what(UIPencilInteraction.preferredTapAction)),
         ("Pencil squeeze", what(UIPencilInteraction.preferredSqueezeAction)),
       ])),
@@ -95,7 +97,8 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
         ("Two fingers, pinch", "Scroll and zoom"),
       ] : [
         ("Pinch, double tap", "Zoom"),
-        ("Tap the page", "Hide or show the bars"),
+        ("Tap the page", "Hide or show the bars, or what Tools > Finger Tap says"),
+        ("Tap with two fingers", "Hide or show the bars, always"),
         ("Swipe from the right", "This PDF's questions"),
       ]) + [
         ("The chat's edge", "Drag it to resize; \(mac ? "double click" : "double tap") to fill the window"),

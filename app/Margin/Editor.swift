@@ -528,15 +528,16 @@ import MarginCore
   }
 }
 
-/// The card at the page's top right that says what an edit is doing or did. A swipe up, a scroll up or a middle click closes it:
-/// that hides it and does nothing else.
+/// The card at the page's top right that says what an edit is doing or did; dictation has one at the top centre. A swipe up, a
+/// scroll up or a middle click closes it: that hides it and does nothing else, unless `close` says so.
 final class EditBar: UIVisualEffectView {
   private let label = UILabel(), spin = UIActivityIndicatorView(style: .medium)
   private let buttons = [UIButton(configuration: .borderless()), UIButton(configuration: .borderless())], row: UIStackView
   private var presses: [() -> Void] = [], tap = {}, onClose: (() -> Void)?
   private var closed: String?   // the text it was closed on: it stays away until there is another
+  override var isHidden: Bool { didSet { superview?.setNeedsLayout() } }   // the other bar may move
 
-  init() {
+  init(_ id: String = "edit") {
     row = UIStackView(arrangedSubviews: buttons)
     super.init(effect: UIBlurEffect(style: .systemThickMaterial))
     isHidden = true
@@ -544,7 +545,7 @@ final class EditBar: UIVisualEffectView {
     clipsToBounds = true
     label.font = .preferredFont(forTextStyle: .subheadline)
     label.numberOfLines = 12
-    label.accessibilityIdentifier = "edit"
+    label.accessibilityIdentifier = id
     for (i, b) in buttons.enumerated() {
       b.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0)
       b.contentHorizontalAlignment = .leading

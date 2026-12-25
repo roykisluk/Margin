@@ -1,6 +1,6 @@
 // The app's chat panel: one question's chat as a tree (tree.js), set up as reader.js sets it up for a box.
 // Swift calls panel.show({id, page, number, text, turns, running, canAsk}), panel.stream({id, text}) and
-// panel.error({id, message}); id is a user turn's id. The page posts {type: "ask", parent, question, quote},
+// panel.error({id, message}); id is a user turn's id. (panel.dictate: below.) The page posts {type: "ask", parent, question, quote},
 // {type: "retry", id}, {type: "stop"}, {type: "delete"}, {type: "close"} and {type: "wide"} to Swift.
 // With `canEdit: true` (a document that Claude edits) an ask may carry `edit: true`: a change to make. That is what a new box
 // asks for, with a quiet "Only Ask" beside it; in a question already asked, "Change the File" is the quiet one.
@@ -132,6 +132,9 @@
     post({ type: "delete" });
   };
 
+  let said = null;   // the phrase being heard, and the box as it left it
+  const askBox = () => (dock || chat).querySelector("textarea");
+
   window.panel = {
     show(s) {
       const fresh = !S || S.id !== s.id;
@@ -162,6 +165,21 @@
       if (atEnd) scrollTo(0, document.body.scrollHeight);
     },
     error({ id, message }) { errors.set(id, message); if (V) V.redraw(); },
+    // Dictation: what is heard goes in at the ask box's cursor. A phrase comes again and again, longer each time, and takes its own
+    // place, until `done`. `spaced`: the same, for after a word. Posts {type: "typed"} if the person changed the box meanwhile.
+    dictate({ turn, text, spaced, done }) {
+      const ta = askBox();
+      if (said && said.turn !== turn) said = null;
+      if (!ta || (said && (said.ta !== ta || said.value !== ta.value || said.end !== ta.selectionEnd))) {
+        if (done) said = null;
+        return post({ type: "typed" });
+      }
+      const from = said ? said.from : ta.selectionEnd;
+      ta.setRangeText(/\S$/.test(ta.value.slice(0, from)) ? spaced : text, from, ta.selectionEnd, "end");
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      said = done ? null : { turn, ta, from, value: ta.value, end: ta.selectionEnd };
+    },
+    type() { const ta = askBox(); if (ta) ta.focus(); },
     typesetAll() { chat.querySelectorAll(".ans").forEach((el) => typeset(el)); },
   };
 })();

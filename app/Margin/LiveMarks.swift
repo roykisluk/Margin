@@ -130,6 +130,17 @@ struct LiveShown: Equatable {
     openNote()
   }
 
+  /// A note without a drag, about a small box at `p`; or the note of the drawing under way.
+  func note(at p: CGPoint) {
+    if draft == nil {
+      guard let doc = reader.pdfView.document, let page = reader.pdfView.page(for: p, nearest: true) else { return }
+      draft = make(.box, [[fraction(CGPoint(x: p.x - 20, y: p.y - 20), page), fraction(CGPoint(x: p.x + 20, y: p.y + 20), page)]], page, doc)
+    }
+    noteSoon?.cancel()
+    refresh()
+    openNote()
+  }
+
   private func make(_ shape: LiveShape, _ strokes: [[LivePoint]], _ page: PDFPage, _ doc: PDFDocument) -> LiveMark {
     let i = doc.index(for: page), labels = (0..<doc.pageCount).map { doc.page(at: $0)?.label ?? "" }
     return LiveMark(id: Question.newID(), page: i, label: labels[i], click: liveClicks(labels)[i], shape: shape, strokes: strokes,
@@ -180,7 +191,7 @@ struct LiveShown: Equatable {
     guard draft != nil, card == nil else { return }
     let c = LiveCard(note: true)
     c.input.onEnter = { [weak self] in self?.send() }
-    c.input.onEscape = { [weak self] in self?.cancel() }
+    c.input.onEscape = { [weak self] in if self?.reader.dictation.stop() == false { self?.cancel() } }
     put(c)
     c.input.becomeFirstResponder()
   }
@@ -227,7 +238,7 @@ struct LiveShown: Equatable {
       reader.becomeFirstResponder()
       refresh()
     }
-    c.input.onEscape = { [weak self] in self?.closeBubble() }
+    c.input.onEscape = { [weak self] in if self?.reader.dictation.stop() == false { self?.closeBubble() } }
     c.onUndo = { [weak self] in self?.say("Undo this change.") }
     c.onAgain = { [weak self] in self?.say("Send again."); self?.closeBubble() }
     c.onClear = { [weak self] in
@@ -270,6 +281,7 @@ struct LiveShown: Equatable {
 
   private func closeCard() {
     guard let c = card else { return }
+    reader.dictation.leave(c.input)
     card = nil
     let had = c.input.isFirstResponder
     c.removeFromSuperview()

@@ -77,6 +77,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   var inkWidth = inkWidths.first { $0 == UserDefaults.standard.double(forKey: "inkWidth") } ?? 2.5 {
     didSet { UserDefaults.standard.set(inkWidth, forKey: "inkWidth"); toolChanged() }
   }
+  /// What a finger's tap on the page does, kept on this iPad.
+  var fingerTap = UserDefaults.standard.string(forKey: "fingerTap").flatMap(FingerTap.init) ?? .bars {
+    didSet { UserDefaults.standard.set(fingerTap.rawValue, forKey: "fingerTap") }
+  }
+  static let tapNames: [FingerTap: String] = [.bars: "Hide or Show the Bars", .dictate: "Dictate", .ask: "Ask", .text: "Type Text"]
   /// A width as a line that thick.
   static func line(_ width: Double) -> UIImage {
     UIGraphicsImageRenderer(size: CGSize(width: 28, height: 12)).image { _ in
@@ -138,16 +143,24 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   @objc private func keysAfterDrag(_ g: UIGestureRecognizer) { if g.state == .began { texts.end(); takeKeys() } }
 
   override var keyCommands: [UIKeyCommand]? {
+    var all: [UIKeyCommand] = []
+    if Ear.works, pdfView.document != nil, presentedViewController == nil {   // also while a text has the keys
+      all.append(UIKeyCommand(title: "Dictate", action: #selector(dictate), input: "d", modifierFlags: .command))
+    }
     let start = picked == .tool(.ask) && boxMode == Self.mac   // nothing to put away: Esc stays the system's
-    guard keysAreOurs, live != nil || !start else { return super.keyCommands }
+    guard dictation.on || keysAreOurs && (live != nil || !start) else { return all }
     let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapeKey))
     esc.wantsPriorityOverSystemBehavior = true   // or it may mean Back
-    return [esc]
+    return all + [esc]
   }
+  @objc private func dictate() { dictation.toggle(typing: true) }
 
   override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    guard keysAreOurs, !typing, let k = presses.first?.key, k.modifierFlags.isDisjoint(with: [.command, .control, .alternate]),
-          let p = pick(typed: k.charactersIgnoringModifiers, key: k.keyCode.rawValue, live: live != nil) else {
+    guard keysAreOurs, let k = presses.first?.key, k.modifierFlags.isDisjoint(with: [.command, .control, .alternate]) else {
+      return super.pressesBegan(presses, with: event)
+    }
+    if Ear.works, letter(typed: k.charactersIgnoringModifiers, key: k.keyCode.rawValue) == dictationKey { return dictation.toggle(typing: true) }
+    guard !typing, let p = pick(typed: k.charactersIgnoringModifiers, key: k.keyCode.rawValue, live: live != nil) else {
       return super.pressesBegan(presses, with: event)
     }
     picked = p
@@ -167,6 +180,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }
 
   @objc private func escapeKey() {
+    if dictation.stop(typing: true) { return }
     if liveMarks.draft != nil { liveMarks.cancel() } else if !liveMarks.closeBubble() { tool = .ask }
   }
 
@@ -196,8 +210,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
         UIAction(title: name, state: guide.follow == f ? .on : .off) { [weak self] _ in self?.guide.follow = f }
       }),
     ])
+    let taps = UIMenu(title: "Finger Tap", image: UIImage(systemName: "hand.tap"), children: FingerTap.allCases.filter { $0 != .dictate || Ear.works }.map { t in
+      UIAction(title: Self.tapNames[t]!, state: t == fingerTap ? .on : .off) { [weak self] _ in self?.fingerTap = t }
+    })
     return [UIMenu(options: .displayInline, children: tools), UIMenu(options: .displayInline, children: colors),
-            UIMenu(options: .displayInline, children: [widths, roomy, line])]
+            UIMenu(options: .displayInline, children: [widths, roomy, line] + (Self.mac ? [] : [taps]))]
   }
 
   /// The Pencil's double tap and squeeze do what the person chose for them in Settings > Apple Pencil: switch to the
@@ -352,15 +369,21 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     note.accessibilityIdentifier = "note"
     for v in [thumbs, note, editBar] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
     view.insertSubview(editBar, belowSubview: column)   // where the column covers the page, not over the chat's own buttons
+    dictation.bar.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(dictation.bar)   // always in sight, so over the column, but below the chat's buttons
     let g = view.safeAreaLayoutGuide
+    let cardTop = editBar.topAnchor.constraint(equalTo: g.topAnchor, constant: 8)
+    cardTop.priority = .defaultHigh   // `cardBelow` wins
     NSLayoutConstraint.activate([
       thumbs.leadingAnchor.constraint(equalTo: g.leadingAnchor), thumbs.trailingAnchor.constraint(equalTo: g.trailingAnchor),
       thumbs.bottomAnchor.constraint(equalTo: g.bottomAnchor), thumbs.heightAnchor.constraint(equalToConstant: 76),
       note.centerXAnchor.constraint(equalTo: g.centerXAnchor), note.centerYAnchor.constraint(equalTo: g.centerYAnchor),
       note.widthAnchor.constraint(lessThanOrEqualTo: g.widthAnchor, multiplier: 0.7),
-      editBar.trailingAnchor.constraint(equalTo: pdfView.trailingAnchor, constant: -12), editBar.topAnchor.constraint(equalTo: g.topAnchor, constant: 8),
+      editBar.trailingAnchor.constraint(equalTo: pdfView.trailingAnchor, constant: -12), cardTop,
       editBar.leadingAnchor.constraint(greaterThanOrEqualTo: pdfView.leadingAnchor, constant: 12),
       editBar.widthAnchor.constraint(lessThanOrEqualToConstant: 300),
+      dictation.bar.centerXAnchor.constraint(equalTo: pdfView.centerXAnchor), dictation.bar.topAnchor.constraint(equalTo: g.topAnchor, constant: 60),
+      dictation.bar.widthAnchor.constraint(lessThanOrEqualTo: pdfView.widthAnchor, multiplier: 0.8),
     ])
 
     // A tap on the page hides or shows the bars, unless it is the tap that clears a selection; while the column is
@@ -371,7 +394,15 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     for g in [barsTap, click, pageTap] { g.delegate = self; pdfView.addGestureRecognizer(g) }
     barsTap.require(toFail: pageTap)   // a tap on a box opens it and leaves the bars and the column alone
     click.require(toFail: pageTap)
-    if Self.mac { boxMode = true } else {
+    if Self.mac {
+      boxMode = true
+      let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered))
+      hover.delegate = self   // beside the line guide's
+      pdfView.addGestureRecognizer(hover)
+    } else {
+      twoFingerTap.numberOfTouchesRequired = 2
+      twoFingerTap.delegate = self
+      pdfView.addGestureRecognizer(twoFingerTap)
       let pencil = UIPencilInteraction()
       pencil.delegate = self
       view.addInteraction(pencil)
@@ -392,6 +423,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
                       primaryAction: UIAction { [weak self] _ in self?.showPages(self?.thumbs.isHidden == true) }),
       CheatSheet.button(),
     ]
+    if Ear.works { barItems.insert(dictation.item, at: 3) }
     showBarItems()
   }
 
@@ -412,7 +444,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   func showBarItems() {
     let send = editor == nil ? [] : [sendItem]
     navigationItem.rightBarButtonItems = traitCollection.horizontalSizeClass == .compact
-      ? (barItems[..<1] + send + barItems[1...]).reversed() : barItems[..<4] + send + barItems[4...]
+      ? (barItems[..<1] + send + barItems[1...]).reversed() : barItems.dropLast(3) + send + barItems.suffix(3)   // before Find
   }
   /// Kept once made: an edit may still be under way when its document is opened again.
   var editors: [String: Editor] = [:]
@@ -512,6 +544,16 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   static var canBeLive = mac
   lazy var liveMarks = LiveMarks(self)
   lazy var texts = TextTool(self)
+  lazy var dictation = Dictation(self)
+  private lazy var cardBelow = editBar.topAnchor.constraint(equalTo: dictation.bar.bottomAnchor, constant: 8)
+  /// Claude's reply is beside dictation's bar, or below it where both do not fit.
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    cardBelow.isActive = !dictation.bar.isHidden && !editBar.isHidden && editBar.frame.minX < dictation.bar.frame.maxX + 8
+  }
+  /// Where the mouse is over the page: a new box for dictation opens there.
+  private(set) var pointer: CGPoint?
+  @objc private func hovered(_ g: UIHoverGestureRecognizer) { pointer = g.state == .ended ? nil : g.location(in: pdfView) }
 
   func openLive(_ id: String) {
     let folder = LiveFolder(LiveDeck.root.appendingPathComponent(id))
@@ -533,8 +575,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// A live deck that was opened before its first build, and is waited for.
   private var unbuilt: String?
 
-  /// Something is being typed at a mark or on the page: a new build waits, and letters are letters.
-  var typing: Bool { liveMarks.typing || texts.typing }
+  /// Something is being typed at a mark or on the page, or spoken: a new build waits, and letters pick nothing.
+  var typing: Bool { liveMarks.typing || texts.typing || dictation.on }
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
@@ -568,6 +610,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// Back to the library: keep the place, and show nothing of this PDF the next time the reader is pushed.
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
+    dictation.leave()
     texts.end()
     savePlace()
     marks.flush()
@@ -601,12 +644,14 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     if g === columnPan, touch.view?.isDescendant(of: grip) == true { return false }   // the grip moves the edge instead
     if g === texts.pan { return marks.text(at: touch.location(in: pdfView), in: pdfView) != nil }   // elsewhere a finger scrolls
     // in Pen the Pencil writes: a dot over a box or a highlight is ink, not a tap (a finger tap still opens them)
-    if g === pageTap, tool == .pen, touch.type == .pencil || (Self.fingerPencil && touch.type == .direct) { return false }
+    let pencil = touch.type == .pencil || (Self.fingerPencil && touch.type == .direct)
+    if g === pageTap, tool == .pen, pencil { return false }
+    if g === pageTap { finger = touch.type == .direct && !pencil }
     return (g === pageTap || !(touch.view is PageMarks.Mark || touch.view is PageMarks.Shade)) && !(g is UITapGestureRecognizer && (scrollPan?.view as? UIScrollView)?.isDecelerating == true)
   }
 
   func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-    if g === edgePan || g === gripPan || g === texts.pan { return true }
+    if g === edgePan || g === gripPan || g === texts.pan || g === twoFingerTap || g is UIHoverGestureRecognizer { return true }
     if g === pageTap { return tool == .text || texts.typing || marks.hit(at: g.location(in: pdfView), in: pdfView) != nil }
     if g === columnPan {   // only a drag to the right; up and down scroll the list or the chat
       let v = columnPan.velocity(in: view)
@@ -628,8 +673,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   @objc func tapPage(_ g: UITapGestureRecognizer) {
     let p = g.location(in: pdfView), hit = marks.hit(at: p, in: pdfView)
+    if dictation.stop() { return }
     if texts.typing { return texts.end() }   // this click only ends it
-    if tool == .text { return texts.tap(at: p) }
+    if tool == .text { return finger && hit == nil && fingerTap != .bars ? tapFinger(at: p) : texts.tap(at: p) }
     if let v = hit as? PageText {
       if tool == .eraser { changeTexts(remove: [v.box], name: "Erase Text") } else { texts.open(v.box) }
     } else if let b = hit as? LiveBubble {
@@ -638,6 +684,24 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       m.onTap()
     } else if let v = hit as? PageMarks.Shade {
       if tool == .eraser { changeHighlights(remove: [v.highlight], name: "Erase Highlight") } else { v.onTap() }
+    }
+  }
+
+  private var finger = false   // `pageTap`'s touch: not the Pencil or a pointer
+
+  /// A finger's tap beside the marks does what Tools > Finger Tap says, and stops dictation. What is open over the page closes
+  /// first, as ever. Two fingers always hide or show the bars: one finger may do something else, and nothing else here takes them.
+  @objc private func tapBars(_ g: UITapGestureRecognizer) { if !dictation.stop() { tapFinger(at: g.location(in: pdfView)) } }
+  lazy var twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(toggleBars))
+
+  private func tapFinger(at p: CGPoint) {
+    if fingerTap == .bars || columnOpen || liveMarks.openID != nil { return toggleBars() }
+    if let page = pdfView.page(for: p, nearest: false), page.annotation(at: pdfView.convert(p, to: page))?.type == "Link" { return }   // it opens
+    switch fingerTap {
+    case .dictate where Ear.works: dictation.start(at: p)
+    case .ask: ask(at: p)
+    case .text: texts.tap(at: p)
+    default: toggleBars()
     }
   }
 
@@ -981,6 +1045,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     saveSoon = w
     DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
     editor?.moved()
+    dictation.scrolled()
     #if DEBUG
     _ = marksProbe
     _ = answerProbe
@@ -1276,6 +1341,15 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     openChat(Question(page: doc.index(for: page), rect: rect, text: text.trimmingCharacters(in: .whitespacesAndNewlines)))
   }
 
+  /// An Ask box without a drag, around `p`: half as wide as its page and a tenth as high, and wholly on it. On a live deck a note.
+  func ask(at p: CGPoint) {
+    if live != nil { return liveMarks.note(at: p) }
+    guard let page = pdfView.page(for: p, nearest: true) else { return }
+    let f = shownFrame(page), w = f.width / 2, h = f.height / 10
+    let r = CGRect(x: max(f.minX, min(p.x - w / 2, f.maxX - w)), y: max(f.minY, min(p.y - h / 2, f.maxY - h)), width: w, height: h)
+    ask(page, r, text: page.selection(for: pdfView.convert(r, to: page))?.string ?? "")
+  }
+
   /// The relay (a Messages API endpoint on the Claude subscription), from `MARGIN_RELAY` in Local.xcconfig.
   static var relay = (Bundle.main.object(forInfoDictionaryKey: "MarginRelay") as? String).flatMap { URL(string: $0) }
     .flatMap { $0.host == nil ? nil : $0 }
@@ -1283,8 +1357,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   // MARK: the chat panel
 
   let panel = ChatPanel()
-  var chat: Question?              // the question in the panel; saved at its first ask
-  var talk: String?                // or the edit in it (`EditTalk.id`)
+  var chat: Question? { didSet { if chat?.id != oldValue?.id { dictation.leave() } } }   // the question in the panel; saved at its first ask
+  var talk: String? { didSet { if talk != oldValue { dictation.leave() } } }             // or the edit in it (`EditTalk.id`)
   var run: Run?                    // the answer being written: one at a time
   lazy var pdfRight = pdfView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
 
@@ -1369,7 +1443,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   lazy var columnX = column.leadingAnchor.constraint(equalTo: view.trailingAnchor)   // 0 closed, -width open
   lazy var columnW = column.widthAnchor.constraint(equalToConstant: 300)
   lazy var click = UITapGestureRecognizer(target: self, action: #selector(closeColumn))
-  lazy var barsTap = UITapGestureRecognizer(target: self, action: #selector(toggleBars))
+  lazy var barsTap = UITapGestureRecognizer(target: self, action: #selector(tapBars))
   lazy var edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(dragColumn))
   lazy var columnPan = UIPanGestureRecognizer(target: self, action: #selector(dragColumn))
 
@@ -1451,7 +1525,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
   }
 
-  @objc func closeColumn() { if liveMarks.closeBubble() { return }; if columnOpen { setColumn(false) } }
+  @objc func closeColumn() { if dictation.stop() { return }; if liveMarks.closeBubble() { return }; if columnOpen { setColumn(false) } }
 
   /// The column follows the finger: in from the right edge, or out to the right. Let go past halfway, or with a flick,
   /// and it finishes the move; otherwise it goes back.
@@ -1628,6 +1702,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }
 
   func handle(_ m: [String: Any]) {
+    if ["ask", "typed"].contains(m["type"] as? String) { dictation.leave() }
     if let talk { return handleTalk(talk, m) }
     switch m["type"] as? String {
     case "ask" where m["edit"] as? Bool == true: change(parent: m["parent"] as? String, m["question"] as? String ?? "", quote: m["quote"] as? String)

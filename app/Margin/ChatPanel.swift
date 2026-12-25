@@ -58,6 +58,12 @@ final class ChatPanel: UIViewController, WKNavigationDelegate {
     web.callAsyncJavaScript("panel[fn](JSON.parse(arg))", arguments: ["fn": fn, "arg": json], in: nil, in: .page)
   }
 
+  /// The ask box gets the keys.
+  func takeKeys() {
+    web.becomeFirstResponder()
+    call("type", true)
+  }
+
   func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
     ready = true
     for (fn, json) in waiting { web.callAsyncJavaScript("panel[fn](JSON.parse(arg))", arguments: ["fn": fn, "arg": json], in: nil, in: .page) }
