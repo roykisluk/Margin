@@ -24,6 +24,13 @@ final class CallTests: XCTestCase {
       .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: y + 0.02)))
   }
 
+  /// Scrolls down with a pointer (here a finger draws) until the place is as said.
+  func turn(_ place: String) {
+    let p = app.staticTexts["place"], there = NSPredicate(format: place)
+    for _ in 0..<8 where !there.evaluate(with: p) { app.scroll(byDeltaX: 0, deltaY: -500); usleep(500_000) }
+    XCTAssertTrue(there.evaluate(with: p), p.label)
+  }
+
   func wait(_ id: String, _ format: String, _ seconds: TimeInterval = 20) {
     wait(for: [expectation(for: NSPredicate(format: format), evaluatedWith: app.staticTexts[id])], timeout: seconds)
   }
@@ -109,11 +116,49 @@ final class CallTests: XCTestCase {
     wait("edit", "label == 'Edited the page.'")
     wait("ink", "label == ''")
     XCTAssertEqual(app.staticTexts["callSent"].label, "")   // it was no question
-    app.swipeUp()   // the page is turned, the call ends: nothing more goes
+    turn("NOT label BEGINSWITH '0 0 '")   // and the call ends: nothing more goes
     end.tap()
     sleep(3)
     XCTAssertEqual(app.staticTexts["editSent"].label, asked)
   }
+
+  /// Marked without a word, then scrolled on: what is said there is about the page in view, not the marked one.
+  func testAMarkOutOfSightIsLeft() {
+    launch(silence(15) + "Make this shorter.", ["-document", "-long"])
+    call.tap()
+    write(0.25)
+    wait("ink", "label == '0 1'")
+    turn("NOT label BEGINSWITH '0 ' AND NOT label BEGINSWITH '1 '")
+    XCTAssertEqual(app.staticTexts["call"].label, "Listening")   // nothing was said yet
+    wait("editSent", "label CONTAINS 'The author writes: Make this shorter.'", 30)
+    let asked = app.staticTexts["editSent"].label
+    XCTAssertGreaterThan(Int(asked.dropFirst(5).prefix { $0.isNumber })!, 2, asked)
+    XCTAssertTrue(asked.contains(": 0 strokes"), asked)
+  }
+
+  /// Two pages in view: a typed note says which one is meant, as a stroke does, also while it is still being typed.
+  func note(_ finish: () -> Void) {
+    launch("What is this?" + silence(18) + "And this note?", ["-long"])
+    call.tap()
+    wait("callSent", "label CONTAINS 'What is this?'")
+    app.typeKey("t", modifierFlags: [])
+    wait("tool", "label BEGINSWITH 'text'")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.2)).tap()
+    XCTAssertTrue(app.textViews["textBox"].waitForExistence(timeout: 5))
+    app.textViews["textBox"].typeText("why")
+    finish()
+    wait("callSent", "label CONTAINS 'And this note?'", 40)
+    XCTAssertEqual(sent().map { $0.what.prefix(6) }, ["page 2", "page 1"])
+    XCTAssertTrue(app.textViews["textBox"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["texts"].label.hasSuffix("why"))
+  }
+  func testATypedNoteIsAMark() {
+    note {
+      app.buttons["esc"].tap()
+      XCTAssertTrue(app.textViews["textBox"].waitForNonExistence(timeout: 5))
+    }
+  }
+  func testANoteBeingTypedIsAMark() { note {} }
 
   /// What is said about a page that is being edited waits, for all to see.
   func testBusyPageWaits() {
