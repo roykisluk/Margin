@@ -167,7 +167,7 @@ final class EditTests: XCTestCase {
 
   /// Closed in the middle of an edit: the answer is asked for when the document is open again, and the marks go.
   func testClosedDuringAnEdit() {
-    launch(["-document"])
+    launch(["-document", "-slow"])
     wait("tool", "pen yellow")
     type("shorter", 0.3, 0.6)
     app.navigationBars.buttons["Send Marks"].tap()

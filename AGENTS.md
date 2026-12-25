@@ -625,3 +625,9 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   (`Round.request` nil); it remembers its last 200 edits until it restarts. The relay's repository is ClaudeRelay, next to this
   one; its `main` is what runs, so pull it before reading it.
   `-stub` works without `-demo` now, for UI tests that relaunch.
+- 2026-12-25. Symptom: in the middle of a UI test run both iOS simulator runtimes were gone ("runtime is not available"; `simctl list
+  runtimes` empty, no simulator to choose), some minutes after a restart for a macOS update. Cause: the simulators' disk service
+  unmounted them; what asked it to is not known. Fix: with no simulator booted and no test running, `kill` the CoreSimulatorService
+  process; it starts again and mounts them (`launchctl kickstart` did not find it). Until then run no test: the destinations left are
+  the real iPad and the Mac.
+  A UI test that needs an edit still under way starts the stub with `-slow`; two seconds were not enough on a busy Mac.

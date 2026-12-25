@@ -248,7 +248,8 @@ final class StubAnswers: URLProtocol {
   override func stopLoading() { stopped = true }
 
   /// The relay's short answers. It has one document; an edit takes one look ("working") and is then done, and the
-  /// document's pages say "Edited page"; the next one undoes it. With `-unsure` the first edit changes nothing and asks back.
+  /// document's pages say "Edited page"; the next one undoes it. With `-unsure` the first edit changes nothing and asks back; with
+  /// `-slow` none is ever done.
   static let document = "Talks/labor/main.typ"
   static var edited = false, looks = 0, edits = 0
   static var before = Data(), after = Data()   // set by `demo()`
@@ -263,8 +264,9 @@ final class StubAnswers: URLProtocol {
     if Self.edits == 1, CommandLine.arguments.contains("-unsure") {
       return Data(#"{"id":"x","state":"\#(Self.looks < 2 ? "working" : "unchanged")","note":"I changed nothing: which of the two do you mean?"}"#.utf8)
     }
-    if Self.looks == 2 { Self.edited.toggle() }
-    let state = Self.looks < 2 ? "working" : "done"
+    let last = CommandLine.arguments.contains("-slow") ? Int.max : 2
+    if Self.looks == last { Self.edited.toggle() }
+    let state = Self.looks < last ? "working" : "done"
     return Data("{\"id\":\"x\",\"state\":\"\(state)\",\"note\":\"\(Self.edited ? "Edited the page." : "Undone.")\",\"commit\":\"c1\"}".utf8)
   }
 }

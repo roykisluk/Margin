@@ -50,8 +50,16 @@ final class Sidebar: UITableView, UITableViewDataSource, UITableViewDelegate {
     talks.isEmpty || s == 1 && list.isEmpty ? nil : ["Edits", "Questions"][s]
   }
 
-  func tableView(_ t: UITableView, willDisplayHeaderView v: UIView, forSection s: Int) {
-    (v as? UITableViewHeaderFooterView)?.contentView.directionalLayoutMargins.leading = 16   // else flush with the column's edge
+  /// With margins of its own: the table's plain header stood flush with the column's edge.
+  func tableView(_ t: UITableView, viewForHeaderInSection s: Int) -> UIView? {
+    guard let title = tableView(t, titleForHeaderInSection: s) else { return nil }
+    var c = UIListContentConfiguration.header()
+    c.text = title
+    c.axesPreservingSuperviewLayoutMargins = []
+    c.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 4, trailing: 16)
+    let v = UITableViewHeaderFooterView()
+    v.contentConfiguration = c
+    return v
   }
 
   /// "Page 3 · Changed", what was sent, and Claude's last words; Undo while the last edit can be taken back.
