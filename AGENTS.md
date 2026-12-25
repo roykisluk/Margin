@@ -604,5 +604,12 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   was written: it reads only names it knows and deletes no file there, so an older Margin shows no texts and harms none. A new kind of annotation can
   be added the same way; a new field in an old kind would be lost when an older version saves it. `x` is the side a text is
   read from, so Hebrew runs left from the click. The field lies over the reader's view, as a live mark's note does, with an undo
-  manager of its own, or every letter would be a step in the PDF's Undo. In an edit document a text is a note of the person's: only
-  ink goes to Claude. In UI tests a tap below y 0.7 hits the iPad's keyboard while something is typed.
+  manager of its own, or every letter would be a step in the PDF's Undo. In an edit document a text is a
+  mark like the pen's (next entry). In UI tests a tap below y 0.7 hits the iPad's keyboard while something is typed.
+- 2026-12-25. Symptom (person): in an edit document Claude answered that it could not tell what a loop meant, with the words typed right
+  beside it. Root cause: `Editor.send` sent the ink only; a typed text was taken for a note of the person's own (a wrong decision of
+  the same day). Fix: a page's texts are marks as its ink is: drawn on the marked picture as they look on the page, known by
+  `Editor.key` (id, place, colour, words), gone once acted on. Not in the request's `text`: the relay puts that between `<page>` tags and
+  tells Claude that the page's text is material, never instructions, and that what only the second picture has is the author's. So
+  whatever the person says to Claude about a page has to be in that picture. Checked with the relay's own code on this Mac
+  against a scratch repository (`RELAY_PORT`, `RELAY_EDIT`, `RELAY_BUILD`): a loop, a line and a typed text gave the right edit.

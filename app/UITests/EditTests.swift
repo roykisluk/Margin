@@ -40,6 +40,68 @@ final class EditTests: XCTestCase {
     wait("edit", "Undone.")
   }
 
+  /// Types a text (T) where nothing is, with Esc at the end; the pen is in hand again.
+  func type(_ text: String, _ x: Double, _ y: Double) {
+    app.typeKey("t", modifierFlags: [])
+    wait("tool", "text yellow")
+    app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+    XCTAssertTrue(app.textViews["textBox"].waitForExistence(timeout: 5))
+    app.textViews["textBox"].typeText(text)
+    app.buttons["esc"].tap()
+    XCTAssertTrue(app.textViews["textBox"].waitForNonExistence(timeout: 5))
+    app.typeKey("d", modifierFlags: [])
+    wait("tool", "pen yellow")
+  }
+
+  func texts() -> [String] {
+    app.staticTexts["texts"].label.split(separator: "\n").map { String($0.split(separator: " ", maxSplits: 5)[5]) }
+  }
+
+  /// A page with only a typed text is a marked one: Claude gets the words, and they go once acted on.
+  func testTypedTextIsSent() {
+    launch(["-document"])
+    wait("tool", "pen yellow")
+    let send = app.navigationBars.buttons["Send Marks"]
+    XCTAssertFalse(send.isEnabled)
+    type("say it in words", 0.3, 0.6)
+    XCTAssertTrue(send.isEnabled)
+    send.tap()
+    wait("editSent", "page 1: 0 strokes, texts: say it in words")
+    wait("edit", "Edited the page.")
+    XCTAssertEqual(texts(), [])
+    XCTAssertFalse(send.isEnabled)
+  }
+
+  /// Pen and text go together; what was typed after Send stays for the next time.
+  func testTextTypedMeanwhileStays() {
+    launch(["-document"])
+    wait("tool", "pen yellow")
+    write()
+    wait("ink", "0 1")
+    type("first", 0.3, 0.6)
+    let send = app.navigationBars.buttons["Send Marks"]
+    send.tap()
+    type("second", 0.3, 0.4)
+    wait("edit", "Edited the page.")
+    XCTAssertEqual(app.staticTexts["editSent"].label, "page 1: 1 strokes, texts: first")
+    XCTAssertEqual(texts(), ["second"])
+    XCTAssertEqual(app.staticTexts["ink"].label, "")
+    XCTAssertTrue(send.isEnabled)
+  }
+
+  /// Claude changed nothing: everything stays on the page.
+  func testMarksStayWhenNothingChanged() {
+    launch(["-document", "-unsure"])
+    wait("tool", "pen yellow")
+    write()
+    wait("ink", "0 1")
+    type("this one", 0.3, 0.6)
+    app.navigationBars.buttons["Send Marks"].tap()
+    wait("edit", "I changed nothing: which of the two do you mean?")
+    XCTAssertEqual(texts(), ["this one"])
+    XCTAssertEqual(app.staticTexts["ink"].label, "0 1")
+  }
+
   /// No Send needed: turning the page sends the marks of the page left.
   func testTurningThePageSends() {
     launch(["-document"])

@@ -247,9 +247,9 @@ final class StubAnswers: URLProtocol {
   override func stopLoading() { stopped = true }
 
   /// The relay's short answers. It has one document; an edit takes one look ("working") and is then done, and the
-  /// document's pages say "Edited page"; the next one undoes it.
+  /// document's pages say "Edited page"; the next one undoes it. With `-unsure` the first edit changes nothing and asks back.
   static let document = "Talks/labor/main.typ"
-  static var edited = false, looks = 0
+  static var edited = false, looks = 0, edits = 0
   static var before = Data(), after = Data()   // set by `demo()`
   private func fixed() -> Data? {
     let path = request.url?.path ?? ""
@@ -258,7 +258,10 @@ final class StubAnswers: URLProtocol {
     if path.hasSuffix("/pdf") { return Self.edited ? Self.after : Self.before }
     guard path.contains("/v1/edits") else { return nil }
     if path.hasSuffix("/edits"), request.httpMethod != "POST" { return Data(#"{"edits":[]}"#.utf8) }
-    if request.httpMethod == "POST" { Self.looks = 0 } else { Self.looks += 1 }
+    if request.httpMethod == "POST" { Self.looks = 0; Self.edits += 1 } else { Self.looks += 1 }
+    if Self.edits == 1, CommandLine.arguments.contains("-unsure") {
+      return Data(#"{"id":"x","state":"\#(Self.looks < 2 ? "working" : "unchanged")","note":"I changed nothing: which of the two do you mean?"}"#.utf8)
+    }
     if Self.looks == 2 { Self.edited.toggle() }
     let state = Self.looks < 2 ? "working" : "done"
     return Data("{\"id\":\"x\",\"state\":\"\(state)\",\"note\":\"\(Self.edited ? "Edited the page." : "Undone.")\",\"commit\":\"c1\"}".utf8)

@@ -3,7 +3,7 @@ import PDFKit
 import PencilKit
 import MarginCore
 
-/// Edit mode, on for a document the relay builds (`Recent.document`): the pen's marks on a page are changes to make. Once
+/// Edit mode, on for a document the relay builds (`Recent.document`): the pen's marks and the typed texts on a page are changes to make. Once
 /// the person moves on to another page, or taps Send, the page goes to the relay with its marks; Claude changes the
 /// source there, and the new PDF takes the old one's place, with the marks it acted on gone. Marks can be written on
 /// other pages meanwhile. Pages go one at a time, in the order sent. It outlives the PDF's time on screen: an edit under
@@ -13,7 +13,7 @@ import MarginCore
   struct Round {
     let id = UUID().uuidString.lowercased()
     var page: Int?
-    var strokes: Set<String> = []   // the ones sent: strokes written since stay
+    var marks: Set<String> = []   // the ones sent, strokes and texts: what was written or changed since stays
     let request: (String) -> EditRequest
   }
   /// What the bar says about the last round.
@@ -54,7 +54,7 @@ import MarginCore
 
   /// The document was opened (not merely rebuilt): what was marked before, and whether its repository has a newer build.
   func opened() {
-    if rounds.isEmpty { pending = PendingMarks(found: reader.marks.ink.filter { !$0.value.isEmpty }.map(\.key), middle: reader.middlePage ?? 0) }
+    if rounds.isEmpty { pending = PendingMarks(found: (0..<(reader.pdfView.document?.pageCount ?? 0)).filter(marked), middle: reader.middlePage ?? 0) }
     render()
     refresh()
   }
@@ -67,8 +67,13 @@ import MarginCore
     }
   }
 
-  func wrote(_ page: Int, empty: Bool) {
-    if empty { pending.erased(page) } else { pending.wrote(on: page, middle: reader.middlePage ?? page) }
+  private func marked(_ page: Int) -> Bool {
+    reader.marks.ink[page]?.isEmpty == false || reader.marks.texts.contains { $0.page == page }
+  }
+
+  /// A page's ink or texts changed.
+  func wrote(_ page: Int) {
+    if marked(page) { pending.wrote(on: page, middle: reader.middlePage ?? page) } else { pending.erased(page) }
     render()
   }
 
@@ -83,7 +88,7 @@ import MarginCore
 
   private func sendDue() {
     guard showing, let middle = reader.middlePage else { return }
-    if reader.marks.writing { return moved() }
+    if reader.marks.writing || reader.texts.typing { return moved() }
     let asked = again.filter(pending.pages.contains)
     again = []
     for p in Set(Self.auto ? pending.due(middle: middle) : []).union(asked).sorted() { send(p, asked: asked.contains(p)) }
@@ -97,18 +102,25 @@ import MarginCore
   }
 
   /// The Send button: every page with marks, the one on screen and the held ones too.
-  func sendAll() { for p in pending.pages { send(p, asked: true) } }
+  func sendAll() {
+    reader.texts.end()
+    for p in pending.pages { send(p, asked: true) }
+  }
 
   private func send(_ page: Int, asked: Bool) {
     // a page whose marks are on their way waits, or the same marks would be sent twice
     if rounds.contains(where: { $0.page == page }) { if asked { again.insert(page) }; return }
     reader.marks.flush()
-    guard showing, let shown = reader.pdfView.document?.page(at: page), let ink = reader.marks.ink[page],
-          let drawing = try? PKDrawing(data: ink), !drawing.strokes.isEmpty,
-          let (clean, marked) = Self.pictures(shown, drawing, room: reader.marks.room) else { return }
+    let drawing = reader.marks.ink[page].flatMap { try? PKDrawing(data: $0) } ?? PKDrawing(), texts = reader.marks.texts.filter { $0.page == page }
+    guard showing, !(drawing.strokes.isEmpty && texts.isEmpty), let shown = reader.pdfView.document?.page(at: page),
+          let (clean, marked) = Self.pictures(shown, drawing, texts, room: reader.marks.room) else { return }
+    #if DEBUG
+    Self.sent = "page \(page + 1): \(drawing.strokes.count) strokes, texts: " + texts.map(\.text).joined(separator: " | ")
+    try? marked.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("marked.jpg"))
+    #endif
     let document = self.document, model = Self.model, text = shown.string ?? ""
     pending.hold(page)
-    add(Round(page: page, strokes: Set(drawing.strokes.map(Self.key))) {
+    add(Round(page: page, marks: Set(drawing.strokes.map(Self.key) + texts.map(Self.key))) {
       EditRequest(id: $0, document: document, page: page, text: text, model: model, clean: clean, marked: marked)
     })
   }
@@ -123,9 +135,17 @@ import MarginCore
     "\(Int((s.path.creationDate.timeIntervalSinceReferenceDate * 1000).rounded())) \(s.path.count)"
   }
 
-  /// The page as shown (with the room beside it: a note may be written there), and the same with the marks. JPEG, at most
+  /// A text by what it says and where, not by its page or date, which change when a build moves it.
+  static func key(_ t: TextBox) -> String { "\(t.id) \(t.x) \(t.y) \(t.color) \(t.text)" }
+
+  #if DEBUG
+  static var sent = ""   // for the UI tests: what the last pictures showed
+  #endif
+
+  /// The page as shown (with the room beside it: a note may be written there), and the same with the marks: the ink, and the
+  /// typed texts as they look on the page. The relay tells Claude that what only the second picture has is the author's. JPEG, at most
   /// 1800 pixels: a slide with a photo is several MB as a PNG, more than a request may carry.
-  static func pictures(_ page: PDFPage, _ drawing: PKDrawing, room: CGFloat) -> (Data, Data)? {
+  static func pictures(_ page: PDFPage, _ drawing: PKDrawing, _ texts: [TextBox], room: CGFloat) -> (Data, Data)? {
     pictures(page, encode: { $0.jpegData(compressionQuality: 0.85) }) { size, k in
       let W = size.width / k, H = size.height / k
       var ink = UIImage()
@@ -133,6 +153,11 @@ import MarginCore
         ink = drawing.image(from: CGRect(x: -W * room / (1 + 2 * room), y: 0, width: W, height: H), scale: k)
       }
       ink.draw(in: CGRect(origin: .zero, size: size))
+      let w = size.width / (1 + 2 * room), own = CGRect(x: room * w, y: 0, width: w, height: size.height)   // the page without the room
+      for t in texts {
+        let rtl = isRightToLeft(t.text), s = TextTool.styled(t.text, t.color, k, rtl: rtl)
+        s.draw(with: TextTool.frame(t, s, rtl: rtl, in: own, k, room: room), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+      }
     }
   }
 
@@ -226,8 +251,8 @@ import MarginCore
     let map = pageMap(before, after)
     func to(_ p: Int) -> Int { p < map.count ? map[p] : min(p, after.count - 1) }
     try data.write(to: file, options: .atomic)
-    let inked = reader.movePages(id: id, map: to) { p, s in round?.page == p && round?.strokes.contains(Self.key(s)) == true }
-    if let p = round?.page, !inked.contains(to(p)) { pending.erased(p) }
+    let left = reader.movePages(id: id, map: to, gone: { p, key in round?.page == p && round?.marks.contains(key) == true })
+    if let p = round?.page, !left.contains(to(p)) { pending.erased(p) }
     pending.move(to)
     again = Set(again.map(to))
     for i in rounds.indices { rounds[i].page = rounds[i].page.map(to) }

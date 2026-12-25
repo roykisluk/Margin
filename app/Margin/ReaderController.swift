@@ -268,7 +268,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       marks.onOpen(q.id, page)
     }
     marks.onChange = { [weak self] in self?.sidebar.reload() }
-    marks.onWrite = { [weak self] page, empty in self?.editor?.wrote(page, empty: empty); self?.editor?.moved() }
+    marks.onWrite = { [weak self] page in self?.editor?.wrote(page); self?.editor?.moved() }
     marks.onHighlightTap = { [weak self] h, v in self?.editHighlight(h, from: v) }
     marks.onInk = { [weak self] page, data in
       guard let self, let pdf = current?.id else { return }
@@ -428,14 +428,15 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       || sv.map { $0.isTracking || $0.isDecelerating || $0.isZooming } ?? false
   }
 
-  /// What belongs to the pages of a document that was built again moves along with them, in the saved files: its ink (less
-  /// the strokes `gone` says were acted on), highlights, texts and questions. Returns the pages that have ink now.
-  @discardableResult func movePages(id: String, map to: (Int) -> Int, gone: (Int, PKStroke) -> Bool = { _, _ in false }) -> Set<Int> {
+  /// What belongs to the pages of a document that was built again moves along with them, in the saved files: its ink and
+  /// texts (less those `gone` says were acted on, by `Editor.key`), highlights and questions. Returns the pages that have ink or
+  /// texts now.
+  @discardableResult func movePages(id: String, map to: (Int) -> Int, gone: (Int, String) -> Bool = { _, _ in false }) -> Set<Int> {
     let saved = annotations.load(id)
     var ink: [Int: PKDrawing] = [:]
     for (p, i) in saved.ink.sorted(by: { $0.key < $1.key }) {
       guard var d = try? PKDrawing(data: i.data) else { continue }
-      d.strokes.removeAll { gone(p, $0) }
+      d.strokes.removeAll { gone(p, Editor.key($0)) }
       if !d.strokes.isEmpty { ink[to(p)] = ink[to(p)].map { $0.appending(d) } ?? d }
     }
     for p in Set(saved.ink.keys).union(ink.keys) {
@@ -446,7 +447,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       h.page = to(h.page); h.updatedAt = Date()
       try? annotations.save(h, id)
     }
-    for var t in saved.texts where to(t.page) != t.page {
+    var marked = Set(ink.keys)
+    for var t in saved.texts {
+      if gone(t.page, Editor.key(t)) { try? annotations.delete(t, id); continue }
+      marked.insert(to(t.page))
+      if to(t.page) == t.page { continue }
       t.page = to(t.page); t.updatedAt = Date()
       try? annotations.save(t, id)
     }
@@ -454,7 +459,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       q.page = to(q.page); q.updatedAt = Date()
       try? store.save(q, id)
     }
-    return Set(ink.keys)
+    return marked
   }
 
   // MARK: live slides
@@ -1070,6 +1075,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     for t in remove { try? annotations.delete(t, pdf) }
     for t in added { try? annotations.save(t, pdf) }
     marks.texts = annotations.load(pdf).texts
+    for p in Set((add + remove).flatMap { [$0.page, before[$0.id]?.page ?? $0.page] }) { editor?.wrote(p) }
+    editor?.moved()
     let back = remove + added.compactMap { before[$0.id] }, drop = added.filter { before[$0.id] == nil }
     undo.registerUndo(withTarget: self) { [pdf] r in
       guard r.current?.id == pdf else { return }
@@ -1790,6 +1797,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }),
     ("liveLit", { [weak self] in "\(self?.marks.lit.count ?? 0)" }),
     ("liveStrokes", { [weak self] in "\(self?.live?.marks.last?.strokes.count ?? 0)" }),
+    ("editSent", { Editor.sent }),
   ].enumerated().map { i, e in
     let l = Probe(frame: CGRect(x: 0, y: 420 + 20 * i, width: 200, height: 20))
     l.alpha = 0.02

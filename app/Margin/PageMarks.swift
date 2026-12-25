@@ -29,17 +29,17 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
   private var pending: [Int: Data] = [:]
   private var saveSoon: DispatchWorkItem?
 
-  /// Every change to a page's ink made by hand, at once (`onInk` waits a second); `true`: none is left on it.
-  var onWrite: (Int, Bool) -> Void = { _, _ in }
+  /// Every change to a page's ink made by hand, at once (`onInk` waits a second).
+  var onWrite: (Int) -> Void = { _ in }
   /// The Pencil (or the mouse) is on a canvas now, and when it last was: a rebuilt document is not swapped in under it.
   var writing = false
   var lastWrite = Date.distantPast
 
   func inkChanged(_ page: Int, _ data: Data) {
-    onWrite(page, data.isEmpty)
     quiet = true
     ink[page] = data
     quiet = false
+    onWrite(page)
     pending[page] = data
     saveSoon?.cancel()
     let w = DispatchWorkItem { [weak self] in self?.flush() }
