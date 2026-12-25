@@ -28,6 +28,11 @@ steps (`README.md`), and `tools/pack.py`, which rebuilds the packed files the pa
   between the two projects.
 - Carrel's app compiles `app/Margin/*.swift` and `MarginCore` from this repository. After changing them, build Carrel
   too: the command is in Carrel's `AGENTS.md`.
+- The relay is in `relay/` (since 2026-12-25): one file, standard library only, and it must run on macOS's own Python 3.9. Before a
+  commit there, `/usr/bin/python3 relay/test_relay.py` and `relay/test_setup.py` must end with `ok` (stand-ins only: no Claude, no
+  Tailscale, no launchd job). Older entries below call it ClaudeRelay, "outside this repository". In it Claude never writes a figure
+  and nothing in a research clone: it names a figure, and `bring` checks both paths and copies. No machine's address, login or
+  folder goes into it: those are settings, and `setup-mac.sh` finds them where it runs.
 - Tests must not get in the person's way. While they are at the Mac: no copy of the Mac app, no window and no permission
   request; simulator runs only while they open no Device Hub window (`pgrep -f 'DeviceHub.app/Contents/MacOS'` finds
   nothing). Away is 10 minutes without a touch: `ioreg -c IOHIDSystem -d 4 | awk

@@ -11,6 +11,43 @@ It is a page on claude.ai, and you run your own copy of it on your own account. 
 skill and page that tutor you through building an economic model), and both come from the same author as
 Ceteris (a dashboard for an empirical research project).
 
+## Build it yourself (the iPad app)
+
+You need a Mac, an iPad with iPadOS 18 or later, a cable, and an Apple Account (a free one will do). To ask Claude from the iPad you
+also need your own Claude plan and a free Tailscale account; without them, skip steps 3, 4 and 6, and you can still read and mark.
+
+1. Install Xcode from the App Store. Open it once, accept its licence, and choose iOS when it asks which platforms to install.
+2. Install [Homebrew](https://brew.sh), then run `brew install xcodegen typst`.
+3. Install [Claude Code](https://code.claude.com/docs) and run `claude auth login`.
+4. Install [Tailscale](https://tailscale.com/download) on the Mac and on the iPad, sign in to the same account on both, and
+   switch it on.
+5. Get the code. Every command below runs in this folder:
+   ```
+   git clone <this repository's URL> Margin
+   cd Margin
+   ```
+6. Run `relay/setup-mac.sh`. It starts the relay, the program on your Mac that passes the iPad's questions to your Claude Code, and
+   ends with a line that begins with `MARGIN_RELAY`. If something is missing, it says what. More in `relay/README.md`.
+7. Run `cp app/Local.example.xcconfig app/Local.xcconfig` and open the copy in a text editor. Put the line from step 6 in place of the
+   empty `MARGIN_RELAY`, and after `PRODUCT_BUNDLE_IDENTIFIER =` a name nobody else uses, such as `com.example.margin-4821`. Leave
+   `DEVELOPMENT_TEAM` empty for now.
+8. Run `xcodegen -s app/project.yml`, then `open app/Margin.xcodeproj`.
+9. In Xcode, add your Apple Account under Settings > Accounts. Then click the Margin project at the top left, the target Margin,
+   Signing & Capabilities, and choose your team.
+10. Run `grep -m1 "DEVELOPMENT_TEAM = " app/Margin.xcodeproj/project.pbxproj` and copy the ten characters it shows into
+    `app/Local.xcconfig`. Otherwise the next `xcodegen` forgets your team.
+11. Connect the iPad with the cable and tap Trust. On the iPad, switch on Settings > Privacy & Security > Developer Mode; it restarts.
+12. In Xcode, choose the iPad at the top and press Run. The first time the iPad refuses to open the app: allow yourself under
+    Settings > General > VPN & Device Management, and press Run again.
+13. Try it. Open a PDF, select a paragraph and choose Ask Claude. Then, in the library, open Edit a Document > `Example/talk.typ`,
+    strike out a line with the Pencil and tap Send Marks: the page comes back without it.
+
+**With a free Apple Account the app stops opening after 7 days.** Connect the iPad and press Run again; your papers and notes stay.
+`tools/reinstall.sh` can do it on a schedule (its first lines say how), but it installs whatever is newest in the repository you
+cloned, unseen. With a paid developer account an install lasts a year.
+
+For the Mac app, choose My Mac (Mac Catalyst) in step 12. To update: `git pull`, then steps 6, 8 and 12.
+
 ## Live slides (the Mac app)
 
 Mark a Typst deck while you read it, and the Claude Code session open in its repository changes it as you go. You need the Mac
