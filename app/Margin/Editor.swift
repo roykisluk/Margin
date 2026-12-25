@@ -563,7 +563,9 @@ final class EditBar: UIVisualEffectView {
   private let buttons = [UIButton(configuration: .borderless()), UIButton(configuration: .borderless())], row: UIStackView
   private var presses: [() -> Void] = [], tap = {}, onClose: (() -> Void)?
   private var closed: String?   // the text it was closed on: it stays away until there is another
-  override var isHidden: Bool { didSet { superview?.setNeedsLayout() } }   // the other bar may move
+  /// The other bar may move. Only at a change: a live deck hides this one three times a second, and each new layout of the page
+  /// closes the menu of a selection.
+  override var isHidden: Bool { didSet { if isHidden != oldValue { superview?.setNeedsLayout() } } }
 
   init(_ id: String = "edit") {
     row = UIStackView(arrangedSubviews: buttons)

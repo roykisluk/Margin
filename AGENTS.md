@@ -735,3 +735,6 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
 - 2026-12-25. A call on the Mac does not listen while another app is in front; what the microphone hears then is dropped, and a Mute stays as it
   was. `sceneWillResignActive` does not tell: a window that is not in front stays `foregroundActive`. The trait `activeAppearance` does (Apple's
   documentation; not yet tried in a Mac window).
+- 2026-12-25. Symptom: on a live deck the menu of a selection (Ask Claude) closed as soon as it opened. Root cause: `EditBar.isHidden` asked for
+  a new layout even when nothing changed, and a live deck hides that card every 0.3 s; a layout sets the bounds of the PDF view, PDFKit then
+  reports a changed selection, and UIKit closes its menu. Fix: only at a change. Lay out the reader's view only when something moved.
