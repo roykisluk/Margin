@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat</title>
+<style>
+/* The web reader's colours (reader.css, .mr), with system fonts: nothing loads from the network. */
+:root {
+  --ink: #1c2230; --muted: #5b6475; --line: #d3d7df; --accent: #2a52be; --accent-soft: rgba(42, 82, 190, .10);
+  --card: #ffffff; --danger: #b3261e;
+  --ui: -apple-system, system-ui, sans-serif; --prose: ui-serif, Georgia, "Times New Roman", serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #e5e8ef; --muted: #9aa2b3; --line: #2c323d; --accent: #8aa5f7; --accent-soft: rgba(138, 165, 247, .16);
+    --card: #1f242d; --danger: #f07a72; color-scheme: dark; }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; background: var(--card); color: var(--ink); font: 14px/1.45 var(--ui); -webkit-text-size-adjust: 100%; }
+header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 14px;
+  background: var(--card); border-top: 3px solid var(--accent); border-bottom: 1px solid var(--line); }
+header .t { font-weight: 600; font-size: 13px; }
+header .s { color: var(--muted); font-size: 12px; }
+header .grow { flex: 1; }
+.iconbtn { border: 0; background: transparent; padding: 4px 8px; border-radius: 5px; color: var(--muted); font: inherit; font-size: 13px; }
+.iconbtn.warn { color: var(--danger); }
+#chat { padding: 12px 14px 16px; }
+/* The one ask box, kept at the bottom as in any chat app. */
+#dock { position: sticky; bottom: 0; z-index: 2; padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  background: var(--card); border-top: 1px solid var(--line); }
+#dock .tq-row { align-items: flex-end; }
+#dock textarea { flex: 1; min-height: 38px; max-height: 40vh; resize: none; }
+#dock .tq-btn.primary { padding: 8px 14px; }
+#dock .tq-btn:disabled, #dock .alt:disabled { opacity: .45; }
+#dock .alt { display: block; margin: 4px 0 0 auto; padding: 6px 8px; }
+#dock .alt[hidden] { display: none; }
+.tq-target { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.tq-target[hidden] { display: none; }
+.tq-tl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tq-x { border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1; padding: 2px 8px; }
+html, body { min-height: 100%; }
+body { display: flex; flex-direction: column; min-height: 100vh; }
+#chat { flex: 1; }
+.q { font-size: 13px; color: var(--muted); }
+.ans { font: 15px/1.6 var(--prose); overflow-wrap: anywhere; }
+.ans p { margin: 0 0 .7em; max-width: 65ch; }
+.ans p:last-child { margin-bottom: 0; }
+.ans ul, .ans ol { margin: 0 0 .7em; padding-left: 1.3em; }
+.ans li { margin: .2em 0; }
+.ans code { font-size: 13px; background: var(--accent-soft); padding: 0 3px; border-radius: 3px; }
+.ans pre { overflow-x: auto; background: var(--accent-soft); padding: 8px; border-radius: 6px; }
+.ans h1, .ans h2, .ans h3, .ans h4 { font: 600 14px/1.3 var(--ui); margin: .9em 0 .4em; }
+.ans mjx-container[display="true"] { overflow-x: auto; overflow-y: hidden; max-width: 100%; padding: 2px 0; }
+.ans blockquote { margin: 0 0 .7em; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.by { margin-top: 6px; font-size: 11px; color: var(--muted); text-align: right; letter-spacing: .02em; }
+.cut { margin-top: 6px; font-size: 13px; color: var(--muted); font-style: italic; }
+.edit .tq-btn.go, .edit .tq-selask { display: none; }   /* an edit has one line of turns */
+.tq-acts .err { color: var(--danger); font-size: 13px; align-self: center; }
+</style>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [["$", "$"], ["\\(", "\\)"]], displayMath: [["$$", "$$"], ["\\[", "\\]"]], processEscapes: true },
+  svg: { fontCache: "global" },
+  options: { enableMenu: false },
+  startup: { typeset: false, ready() { MathJax.startup.defaultReady(); MathJax.startup.promise.then(() => window.panel && panel.typesetAll()); } }
+};
+</script>
+<script src="marked.min.js"></script>
+<script src="purify.min.js"></script>
+<script src="tex-svg-full.js" async></script>
+<script src="tree.js"></script>
+</head>
+<body>
+<header hidden><button class="iconbtn" type="button" data-x="close" aria-label="Back to questions">‹ Questions</button>
+  <span class="t"></span><span class="s"></span><span class="grow"></span>
+  <button class="iconbtn" type="button" data-x="wide" aria-label="Wider or narrower">⤢</button>
+  <button class="iconbtn" type="button" data-x="del" hidden>Delete</button>
+</header>
+<div id="chat"></div>
+<div id="dock"></div>
+<script src="panel.js"></script>
+</body>
+</html>

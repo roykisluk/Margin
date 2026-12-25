@@ -1,0 +1,668 @@
+# Margin — rules for agents
+
+What this is becoming: an iPad + Mac app for reading any PDF and asking Claude about a selection. The design is
+`docs/plans/2026-12-11-app-design.md` (approved 2026-12-11). Until the app works, the repository also holds the web
+reader it replaces.
+
+The web reader: a claude.ai artifact page (`index.html`, a thin page that mounts the reader in `reader.js` + `reader.css`;
+`tree.js` is the branching chat; `py/worker.js` runs Python in a web worker), its publish
+steps (`README.md`), and `tools/pack.py`, which rebuilds the packed files the page needs.
+
+## Rules
+
+- This repository is public. Nothing personal goes into a file or a commit message: no names, e-mail addresses, home
+  paths, private repositories or machines, artifact links of anyone's own copy, or anyone's papers and notes.
+  `tools/clean-check.sh` checks files and history against a deny-list kept outside the repository; `tools/pre-push`
+  runs it (install: `ln -s ../../tools/pre-push .git/hooks/pre-push`). `tools/clean-check.sh` is a copy of
+  Ceteris's; change it there first.
+- No base64 in git. The packed files (`py/pyodide*`, `py/data/`, `fonts/note-font.json`) are build output: the
+  host serves neither `.whl` nor `.zip`, so `pack.py` writes them as base64 text in JSON strings, and base64 matches
+  deny-list patterns by chance.
+- `tools/expected.sha256` holds the hashes of a published copy that was tested. `pack.py` fails if its output
+  differs. To move to a new Pyodide: change `PYODIDE` and `PACKED` (matplotlib's dependencies in the new lock), run
+  `pack.py`, publish a copy, test it on claude.ai, and only then replace `expected.sha256` with its hashes and note
+  it below.
+- The web page runs only on claude.ai. The app is the version for elsewhere; it has its own design.
+- `reader.js`, `reader.css` and `tree.js` are copies of Carrel's `reader/`, where they are maintained. Fix them there
+  and copy them here. Once the app works only `tree.js` stays, and a change to it or to the prompt is copied by hand
+  between the two projects.
+- Carrel's app compiles `app/Margin/*.swift` and `MarginCore` from this repository. After changing them, build Carrel
+  too: the command is in Carrel's `AGENTS.md`.
+- Tests must not get in the person's way. While they are at the Mac: no copy of the Mac app, no window and no permission
+  request; simulator runs only while they open no Device Hub window (`pgrep -f 'DeviceHub.app/Contents/MacOS'` finds
+  nothing). Away is 10 minutes without a touch: `ioreg -c IOHIDSystem -d 4 | awk
+  '/HIDIdleTime/{print int($NF/60000000000); exit}'` prints the minutes (computer-use's own clicks reset it). Then run what
+  waits in one go.
+- Xcode's MCP server allows folders, and a new one brings a permission request: copy the sources to
+  `~/.local/state/xcode-builds/<project>/` (allowed once for everything in it) and build there.
+- A Mac window for a test comes from a copy with the bundle ID `app.margin.livetest` (Carrel's: `app.margin.carreltest`), never
+  from the installed app: macOS sends those two to the second desktop.
+- `capabilities.json` is the declaration a copy is published with. Changing a storage rule changes who can read
+  people's notes: say so in the commit message.
+
+## Lesson log
+
+Newest at the bottom. Each entry: symptom → root cause → fix.
+
+- 2026-11-13. Symptom: the clean-check failed on the vendored `lib/pdf-lib.min.js` and `lib/fontkit.umd.min.js`.
+  Root cause: a deny-list line matches part of "horizontal". Fix: an allow-list line for `[Hh]orizontal` beside the
+  deny-list (outside the repository); no deny-list line was removed. Superseded by the next entry.
+- 2026-11-13. Symptom: publishing a copy failed: "supporting file lib/fontkit.umd.min.js carries an ESC byte". Root
+  cause: claude.ai refuses text files with raw control bytes; fontkit has 114 inside JS strings, pdf-lib one. The
+  author's own copy was published before that check existed. Fix: the page loads both from jsDelivr at exact
+  versions (pdf-lib 1.17.1, @pdf-lib/fontkit 1.1.1, byte-identical to the files it used), and `lib/` left the
+  repository. Before publishing any other text file, check it for bytes 0x00-0x1F other than tab and newlines.
+- 2026-11-13. Symptom: a full copy is 66.7 MB, over the 64 MB a single publish carries. Root cause: the host's
+  per-publish limit. Fix: the README publishes in two steps to one URL, the numpy and matplotlib parts second.
+- 2026-11-13. Every packed file is byte-identical to an upstream file: Pyodide 0.26.4 from jsDelivr, encoded as
+  `json.dumps` of one-line standard base64, cut every 14,680,064 characters into `<name>.<i>.json`; the manifest is
+  `json.dumps(..., indent=0, sort_keys=True)`; the font is `DejaVuSansCondensed.ttf` from DejaVu 2.37.
+- 2026-11-13. Symptom: the history check flagged the `CLAUDE.md` import line as an e-mail address. Root cause: in a
+  diff the line starts with a plus sign, which is a valid local part right before `@AGENTS.md`. Fix: `CLAUDE.md` puts
+  a word before the import (`See @AGENTS.md`); never write the plus sign and the import side by side.
+- 2026-11-13. Symptom: the clean-check passed, but a fresh read before the first push found the prompt's sample margin
+  note was an equation copied from the author's own paper. Root cause: the deny-list catches names, paths and ids,
+  not borrowed content. Fix: a textbook example (`ρ = 1/β − 1`), folded into the unpushed commit so history has no
+  copy. Before a push, have a fresh reader look for borrowed text and examples too.
+- 2026-11-15. Symptom: a fresh clone was about to commit under the machine's global e-mail, which is personal. Root
+  cause: the history uses the GitHub no-reply address, set nowhere in the repository, and the built-in clean-check
+  patterns let the commit author through (they read files, messages and diffs, not author fields). Fix: after cloning,
+  `git config user.email` to the no-reply address the history uses (`git log -1 --format=%ae`). On a machine without
+  the deny-list the clean-check warns and checks only its built-in patterns.
+- 2026-11-24. The page can now run as a second page inside another artifact and open a PDF published beside it
+  (`#file=…&name=…&page=…&back=…`, parsed by `parseOpenHash`; test: `node --test tools/open-hash.test.mjs`, which loads
+  the function from between the `open-hash` marker comments, so keep them). Checked on claude.ai first with a
+  two-page test artifact: a second HTML page gets `window.claude` and every declared capability, a `key=value` hash
+  arrives when the main page navigates with `location.assign`, and a link back to `index.html` works. An `<iframe>` of
+  the second page got `window.claude` but saved nothing to the database in the 8 seconds watched; not looked into.
+  Such a paper has `file` instead of `assetId` in its `papers` document, and its id is made from the path, so opening
+  it again finds the same notes.
+- 2026-12-03. Carrel became one page that shows PDFs in place, so the reader had to mount inside another page. The
+  script moved from `index.html` into `reader.js` (`MarginReader.mount(element, options)`), its DOM looked up inside
+  the element (`data-r` names, not page-wide ids: Carrel also has an `#app`), its styles scoped under `.mr` (colours set
+  on `.mr`, not `:root`), its page-wide listeners limited to clicks inside it, and its narrow layout switched by the
+  element's width, not the window's. `index.html` is now a thin page; `parseOpenHash` and its markers live in
+  `reader.js`. Behaviour unchanged, checked in a local preview: open by address, box + ask, margin note and its
+  editor, export, edit mode. Python plots were not run locally (the packed files are not in git).
+- 2026-12-03 — Concise is the default. Symptom: answers came long unless the box was ticked. Cause: `mq.concise`
+  defaulted to off, and a stored "off" would keep it off even after a default change. Fix: the setting moved to a
+  new key, `mq.concise2`, which defaults to on. A page that embeds the reader can hide the reader's name with
+  `.brand { display: none }` (Carrel does); the reader itself is unchanged there.
+- 2026-12-11. Symptom: on an iPad two fingers on a page drew boxes and never scrolled. Root cause: `.overlay` has
+  `touch-action: none` (one finger draws), so the browser never scrolls there, and the first finger of any gesture
+  started a box, closed the open cards and dropped a half-typed question. Fix: `reader.js` scrolls and pinches by hand
+  from touch events on the viewer; a second finger cancels the box; for touch, cards and the composer close when the
+  finger lifts, not when it lands. Also, a page zoomed wider than the view had its left side out of reach (a centred
+  flex child overflows both ways): `.pages` is now `max-content` wide. Checked with synthetic touches in headless
+  Chrome at iPad size, not on a real iPad. No momentum after the fingers lift.
+- 2026-12-11. Decision: Margin and Carrel are two projects again, eight days after the fold. Why: the app is written in
+  Swift, runs outside claude.ai and keeps its chats in files, so it shares only `tree.js` and the prompt with Carrel.
+  Carrel keeps its own copy of the reader for course slides, with fixes but no new features.
+- 2026-12-13. Symptom: `swift test` for `app/Core` failed with only the Command Line Tools ("unable to resolve module
+  dependency: 'XCTest'"; Swift Testing's macros missing too). Root cause: the tools ship no test frameworks. Fix: run it
+  with Xcode, `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --package-path app/Core` (no sudo
+  needed to switch). Tasks 2-4 of the plan pass (19 tests; the real-API one skips without `MARGIN_KEY`). The request
+  shape (API version 2026-10-21, `output_config.effort`, `fallbacks: "default"` with the server-side-fallback beta,
+  1-hour cache) was checked against the API docs that day, not yet against the live API.
+- 2026-12-13. First install on the iPad (free Apple account, iPadOS 27.2.1). The team can only be picked in Xcode's
+  Signing & Capabilities (no team exists until then); its ID then goes into the git-ignored `app/Local.xcconfig`, which
+  also holds a bundle ID with a random suffix (free accounts need one nobody else has used). `xcodebuild
+  -allowProvisioningUpdates` then signs; the profile it made expires 7 days later. The first launch is refused
+  ("profile has not been explicitly trusted") until the person trusts the developer on the iPad: Settings > General >
+  VPN & Device Management.
+- 2026-12-13. Symptom: on the iPad the Ask Claude button sat under Apple's selection menu (Copy, Look Up...). Root
+  cause: the button went above the selection, where iPadOS puts that menu. Fix: no floating button; `ReaderController`
+  overrides `buildMenu(with:)` and, for `builder.system == .context`, puts Ask Claude first in Apple's own menu. PDFKit's
+  selection menu takes the item on iPadOS 27.2 (the design feared it might not); Copy and Look Up stay. Checked in the
+  simulator by a UI test, not yet on the iPad.
+- 2026-12-13. Decision, touch model: a finger works as in Preview (scroll, select); the Pencil always draws a box (its
+  type is removed from PDFKit's scroll view's pan); the Box button lets one finger draw the next box while two fingers
+  scroll and pinch (the scroll view's pan then needs 2 touches), and turns itself off after a box. Under 8 points wide
+  or high is a slip: nothing happens and Box stays on. A box and the menu item both make a `Question` (MarkRect in
+  fractions of the page as shown), shown for now with its cropped picture. PDFKit's scroll view is found by type
+  (`ponytail:` comment): recheck after iPadOS updates. The Pencil part is untested: XCUITest cannot make stylus touches.
+- 2026-12-13. Symptom: boxes came out about 14 points short at the corner where the drag began. Root cause: a pan
+  begins only after some movement, and its location and translation then count from there. Fix: `BoxPan` keeps the
+  point where the touch landed (`touchesBegan`).
+- 2026-12-13. UI tests: target `MarginUITests` (`app/UITests`), run with `xcodebuild ... -destination "id=<iPad
+  simulator>" test` and Xcode's `DEVELOPER_DIR`; screenshots come out with `xcrun xcresulttool export attachments`.
+  The app's `-demo` launch argument (Debug only) opens a generated PDF with a red square in the middle of each page,
+  page 2 turned 90 degrees; `-turned` scrolls to it, after a delay (`go(to:)` before the first layout is ignored). The
+  first run asks the Mac to let SimulatorTrampoline read the Downloads folder: allow it, or the app cannot launch.
+- 2026-12-13. The app icon is drawn by `tools/icon.swift` (a page, one passage boxed, its mark in the margin) into
+  `app/Margin/Assets.xcassets/AppIcon.appiconset/icon.png`, one 1024-point universal image; edit the script, not the PNG.
+  A freshly booted simulator draws every home-screen icon blank for a while: check the build with `xcrun assetutil
+  --info Assets.car` instead.
+- 2026-12-13. Folder check, automated: each launch writes to the picked folder silently and appends the result to
+  `Documents/folder-check.log`, read with `xcrun devicectl device copy from --domain-type appDataContainer
+  --domain-identifier <bundle ID> --source Documents/folder-check.log`. Reinstall over the app with `devicectl device
+  install` (never uninstall: that loses the bookmark). `devicectl device process launch` is refused while the iPad is
+  locked ("could not be unlocked"), so someone has to open the app once after a reinstall.
+- 2026-12-13. Checked on the iPad (iPadOS 27.2.1): Ask Claude shows first in the selection menu, uncovered; a Pencil
+  drag draws a box and does not scroll; a finger scrolls and selects; with Box on, one finger draws and two scroll and
+  pinch; the icon shows. A Pencil held still before dragging selects text (PDFKit's long press still takes the
+  Pencil). Kept on purpose: the person likes having both with the Pencil.
+- 2026-12-13. Folder check, reinstall half: passed. After `devicectl device install` over the app, the first launch
+  wrote into the picked iCloud Drive folder with no question to the person. The restart half is still open: "swipe
+  it closed and open it again" gave no second launch in the log (the app was resumed, not started), and
+  `devicectl device process launch --terminate-existing` is refused while the iPad is locked (`RequestDenied`).
+- 2026-12-13. Folder check, restart half: passed. After the app was closed in the app switcher and opened again, it
+  wrote into the folder again (3 check files, no question). So Task 1 check 1 holds: a picked iCloud Drive folder,
+  kept as `bookmarkData()` in UserDefaults, survives restarts and reinstalls over the app. The check code, its button
+  and its log are gone; the iPad still holds the bookmark under `chatsFolderBookmark`, which Settings (Task 7) can
+  reuse. Check 3 (the unattended weekly reinstall) is still to do, in Task 9.
+- 2026-12-13. Task 5 steps 0-3 (reading). `Recent` got an `id` field the plan did not have: the PDF's `pdfID`, so a
+  Mail copy and the same file in Files are one entry with one place, and a second copy of a PDF replaces the first in
+  Documents. Every way in goes through `open(_:inPlace:)`; an in-place file keeps its security-scoped access while it
+  is shown (PDFKit reads pages lazily) and is read through `NSFileCoordinator` off the main thread.
+- 2026-12-13. Symptom: the place came back wrong after a relaunch (a page or two off, or clamped at the end). Root
+  cause: `currentDestination` gave a point near the bottom of the view, while `go(to: PDFDestination)` puts its point at
+  the top, so the two don't round-trip. Fix: `place()` measures the page under the top of the safe area from the
+  page's frame (`convert(page.bounds, from: page)`), in page points as shown; `restore` goes to the page, then moves
+  PDFKit's scroll view by the difference. A new PDF goes through the same path with y 0, which also keeps page 1 from
+  starting under the bar (the document is now set after the first layout, since it loads off the main thread).
+- 2026-12-13. Symptom: in Box mode, a slip (a 30 x 4 point drag) hid the bars and the Box button with them. Root
+  cause: the bars' tap recognizer took it as a tap. Fix: no bar toggling in Box mode.
+- 2026-12-13. UI tests for reading (`ReadingTests`): relaunch keeps page, height and zoom; tap hides and shows the
+  bars, the tap that clears a selection doesn't; a password PDF asks and opens; a deleted file says so. Launch flags
+  (Debug): `-demo` empties Recents and Documents, then opens the generated PDF as a copy handed over (the Mail path);
+  `-zoom` zooms in (XCUITest's `pinch` did not zoom PDFKit in the simulator); `-locked` needs the password "margin"
+  (made with `UIGraphicsPDFRendererFormat.documentInfo`; written as the renderer made it, since
+  `dataRepresentation()` of a locked document is no use); `-gone` deletes the last PDF's own copy first. The place is
+  read from a nearly transparent label, `place` ("page y scale"), in Debug builds only.
+- 2026-12-13. Symptom: a double tap (PDFKit's zoom) also hid the bars. Root cause: the bars' single tap fired on the
+  first tap. Fix: it waits for PDFKit's double-tap recognizers to fail, found by type in PDFView's views
+  (`ponytail:`; `testDoubleTapKeepsBars` catches a change). A PDF with no ID of its own is now hashed off the main
+  thread. For timings on the iPad, install a Release build (`-configuration Release`; free-account signing takes it):
+  Debug also updates the test label on every scroll frame.
+- 2026-12-13. Decision: a password-protected PDF asks for its password again after every restart. The password is
+  not saved (that would mean the Keychain, more code for a rare case). Agreed by the person.
+- 2026-12-13. Decision: the app starts on a library, not on the last PDF (asked for by the person). `Recents` is the
+  library: no 20-entry cap, every PDF opened, with a `folder` label; sorted by last opened (default) or name, saved
+  under `libraryByName`. Rename and folders are labels inside the app, never the file: in-place files live in the
+  person's own Files folders, and the design promises the PDF is never changed. A folder exists while it holds a
+  paper (made from Move to > New Folder…), one level deep. `opened()` keeps the name and folder, so the same PDF coming
+  again from Mail keeps them. Removing a Mail copy deletes Margin's copy, after asking. UI test: `LibraryTests`.
+- 2026-12-13. Asking now works end to end through a relay: a Messages API endpoint that runs `claude -p` on a Claude
+  subscription (a separate tool, ClaudeRelay, kept outside this repository). The app reads its address from
+  `MARGIN_RELAY` in the git-ignored `Local.xcconfig` (write `https:/$()/host`: `//` starts a comment there) and sends
+  it the same request as the API; `ask(body:key:base:)` takes the base URL. For now the Ask sheet takes a question and
+  shows the answer as plain text (no chat panel yet). Checked: `testRealFollowUpUsesCache` with `MARGIN_KEY=relay
+  MARGIN_URL=<relay>` passes (the follow-up reads the cache), and `MarkingTests.testAskThroughRelay` asks from the
+  simulator and gets an answer. The direct API is still untested (no key). The app may not sign in with a claude.ai
+  account itself: Anthropic does not allow third-party apps to offer claude.ai login.
+- 2026-12-13. Questions are saved (plan step "save questions"): `ChatStore` in `Application Support/Chats` (not
+  Documents: `-demo` empties Documents, and the library's copies live there; `-demo` now empties Chats too). The
+  question with its user turn is saved when Ask is tapped, the answer about once a second while it streams with
+  `incomplete: true`, then finished. Turn ids are `Question.newID()`; the PDF key is taken when asking, never read
+  again while streaming (leaving the reader clears `current`). The stand-in sheet asks once: a second ask would have
+  rewritten the same question's turns. Checked: after `testAskThroughRelay` the file holds both turns, linked; killing
+  the app with `simctl terminate` mid-answer left the partial answer marked incomplete.
+- 2026-12-13. Marks (Task 6 Step 3): `PageMarks`, a `PDFPageOverlayViewProvider`. Each overlay is in page points of
+  the page *unturned*, and PDFKit turns the overlay itself for a turned page (a 90-degree transform on page 2 of the
+  demo); a `canvas` subview turns it back, so marks are laid out in `MarkRect` fractions as shown and numbers stay
+  upright. The overlay is also scaled with the page, so outline and tab are drawn at 1 / `scaleFactor` (updated on
+  `PDFViewScaleChanged`) to stay 2 and 20 points on screen. PDFKit hides the overlay's views from accessibility (a mark
+  marked as a button never showed up in XCUITest), so the tests read a Debug probe, `marks`, whose label is computed
+  when asked: one "x y w h [open]" line per mark. `-mark` seeds two questions (page 1's red square; page 2's top left).
+  `MarksTests` checks: a tap reopens the question and the mark is "open" until the sheet goes; zoom doubles it;
+  landscape keeps its shape and place; the turned page; selection and the bars' tap beside a mark. The PDF's
+  modification time stayed at its launch time while chats were written. Not yet checked on the iPad.
+- 2026-12-13. Sidebar (Task 7 Step 0b): `Sidebar`, a plain table on the left (300 points, hidden at first, the list
+  button beside Back shows it; the page keeps its place). Rows as in the web reader's list: by page, then down the
+  page; the mark's number (SF Symbol `N.square.fill`, so up to 50 on a page), the page, the question's first line.
+  Tapping a row goes to the page and opens the question. The Debug `place` label can lag after `go(to:)` (it updates
+  from the scroll view's offset), so `SidebarTests` checks where page 2's mark is instead.
+- 2026-12-13. Symptom: a slow drag that started on a mark did not scroll (`testTouchesOnMark`). Root cause: `Mark` was a
+  `UIControl`, and a scroll view does not take over a touch that began on a control and rested before moving. Fix:
+  `Mark` is a plain view with a tap recognizer. Also: when a UI test assertion fails, XCTest sometimes hangs for good
+  while symbolicating the failure (the runner sat idle 20 minutes, sampled in
+  `XCTInProcessSymbolicationService`); run UI tests under `timeout 500` and treat a timeout as a failure.
+  `testAskThroughRelay` had failed that way: the answer said "rate of time preference", not "discount"; it now checks
+  for "rho".
+- 2026-12-13. Chat panel (Task 7 Steps 0-2). `ChatPanel` is a WKWebView loaded once with `panel.html` (tree.js from the
+  repository root, `panel.js`, marked, DOMPurify, MathJax `tex-svg-full`, all flat in the app bundle), kept as a child
+  column or moved into a sheet in compact width. Swift calls `panel.show/stream/error` with `callAsyncJavaScript` and
+  JSON text; the page posts ask/retry/stop/delete/close. A content rule list blocks every load but `file:`; links open
+  in the browser (neither checked by a test). While an answer is written its reply is left out of `show`'s turns, or
+  tree.js would draw it as finished with no Stop. Stop cancels the Task, which ends the stream's loop without
+  throwing, so `incomplete` is cleared only if `!Task.isCancelled`. Retry reuses the partial answer's id, so follow-ups
+  asked from it keep their parent. The old Ask sheet and its `textViews["answer"]` are gone; tests read the Debug
+  probes `question` (in the panel) and `answer` ("writing", or the newest saved answer).
+- 2026-12-13. Symptom: the clean-check flagged MathJax's `tex-svg-full.js` (font path data matched a deny-list line).
+  Fix: the three web libraries are not in git; `tools/web-libs.sh` fetches them at pinned versions into the ignored
+  `app/Margin/Web/lib/` and checks `tools/web-libs.sha256`; `project.yml` runs it as `preGenCommand`. `tex-svg-full`
+  rather than `tex-svg`, so TeX extensions (`\boldsymbol`…) never try to autoload from the network.
+- 2026-12-13. tree.js's Ask button is `type="button"` with no handler, so only Enter sends a question (in Carrel too).
+  `panel.js` works around it (a capture-phase click calls `requestSubmit`) and fills an empty first question with
+  "Explain this in plain words"; tree.js is unchanged. Fix it in Carrel when convenient, then drop the workaround.
+- 2026-12-13. Symptom: a UI test hung for good on any query of the web view once it held tree.js's `<details>` branch
+  rows (iOS 27.2 simulator). Fix: `PanelTests` reads nothing from the web view after branching; the screenshot shows
+  it. Also: with two ask boxes open, `buttons["Ask"]` matches twice and XCTest hangs on the failure; use `firstMatch`.
+  `PanelTests` answers through the Debug `-stub` launch flag (`StubAnswers`, a URLProtocol; `-offline` fails the
+  first ask), so Stop, Retry and offline run without the relay. "In full" asks "Answer in full this time: the whole
+  argument, step by step." (wording chosen here; the plan named only the button).
+- 2026-12-13. Symptom (found in review, before use): a Retry that failed lost the partial answer it was to replace, and
+  follow-ups asked from it lost their parent. Root cause: `retry` removed the old turn before the new one had text.
+  Fix: `Run.previous` is saved in its place until the new reply has text. Test: `testFailedRetryKeepsPartial`
+  (`-offline2` fails the second ask). The branch test reads the saved turns through the Debug probe `branches`.
+- 2026-12-13. Settings (Task 7 Step 3), the chats folder only: the library's gear menu has "Chats Folder…" (subtitle:
+  the folder's name, "on this device only" or "not found"), a folder picker. `ReaderController.share` keeps the folder
+  as `bookmarkData()` under `chatsFolderBookmark` (the key the iPad already holds from the folder check) and rebuilds
+  `store` with it as `shared`; at launch `shared` resolves the bookmark and holds the security-scoped access while the
+  app runs (`ChatStore` itself never asks for access). No API key setting: asking goes through the relay. `-demo` never
+  uses a picked folder; `-shared` gives a fresh one where "another device" saved a question (`SharedTests`: its mark
+  shows, and still shows after a relaunch with no shared folder, so it was copied into the app's own folder; the test
+  fails when the folder is not passed). Open, for the iPad and Mac: (a) `store.load` runs on the main thread and
+  coordinated reads of iCloud may stall while files download: time it on a Release build; (b) iCloud may list the
+  other device's files as `.<id>.json.icloud` placeholders, which `read` skips (`pathExtension == "json"`), and `load`
+  would then write this device's older copy beside the placeholder: look at the raw listing on the two-device check
+  and, if they appear, `startDownloadingUbiquitousItem` them and skip those ids; (c) a question reaches the shared
+  folder when its PDF is next opened (the copy happens in `load`); (d) the picked iPad folder still holds the folder
+  check's `margin-check-*.txt` files.
+- 2026-12-13. Task 8 Step 1, the Mac: `xcodebuild ... -destination 'platform=macOS,variant=Mac Catalyst' -configuration
+  Release -allowProvisioningUpdates -derivedDataPath app/build build` succeeds, signed with the team from
+  `Local.xcconfig`, and the app starts (opened in the background, then quit). The Keychain question of the plan no
+  longer arises (no API key). Not yet copied to Applications, and Step 2's checks need the person.
+- 2026-12-13. Decision (approved by the person): "In full" keeps its wording, and the sidebar and the panel take turns
+  where both would leave under 420 points of PDF (the one opened last stays; nothing floats over the page).
+- 2026-12-13. Wireless install, first try: failed. With the iPad paired (`manualPairing`, transport wired) and then
+  unplugged, same Wi-Fi, `devicectl list devices` showed it `unavailable` for the 2 minutes watched, so no install was
+  tried. Nothing was changed in Xcode before unplugging (its Devices window was not opened). Cause not known.
+- 2026-12-13. Wireless install, second try: failed again. Xcode 27.2 has no Devices window and no "Connect via network"
+  setting (devices are in a separate app, Device Hub, whose only network item is File > Pair Nearby Device…). With the
+  cable out, the iPad unlocked and both on the same Wi-Fi, `devicectl list devices` showed it `unavailable` for 5
+  minutes. On that network a Bonjour browse (`dns-sd -B _remotepairing._tcp`, `_apple-mobdev2._tcp`,
+  `_companion-link._tcp`) found no other device, only the Mac itself, so the Mac could not see the iPad there at all.
+  Not yet tried: a home network, and Pair Nearby Device…. Installing with the cable works (about 1 s).
+- 2026-12-13. Why the iPad was not seen on that network: Tailscale reached it directly (`tailscale ping`), and the
+  address it came from was on a different subnet of the same network than the Mac, so Bonjour (link-local) never
+  crosses between them. Tailscale itself cannot carry the install: `devicectl` finds devices only through Bonjour, and
+  `devicectl manage pair` takes only a device "discovered by CoreDevice", with no connect-by-address option. A
+  third-party route (pymobiledevice3's network tunnel) was not tried.
+- 2026-12-13. Task 9, the weekly reinstall: `tools/reinstall.sh`, run daily at 11:00 by a launchd agent. Symptom: the
+  job, run from the repository, failed with "Operation not permitted" (exit 126). Root cause: launchd's processes may
+  not read the Downloads folder (macOS privacy), where the repository lives. Fix: `reinstall.sh --install` copies the
+  script, `app/Local.xcconfig` and a clone of the repository (from GitHub, so only pushed work is built) to
+  `~/.local/state/margin/`, and the job runs that copy; run `--install` again after changing either file. Checked
+  through launchd: iPad away, it fails quietly (6 days left); iPad on the cable, it built main and installed (exit
+  0). With the expiry set to tomorrow and the iPad away, the notification showed on screen (confirmed by the person). Not
+  yet exercised: the branch that deletes a profile with under 6 days left and builds again.
+- 2026-12-13. The sidebar closes when swiped to the left, or on a tap (finger) or click (pointer) on the page; that
+  tap then leaves the bars alone. Asked for by the person. Test: `SidebarTests.testSidebarCloses`. A trackpad's
+  two-finger swipe does not close it (a swipe recognizer sees only touches).
+- 2026-12-13. Symptom: Alfred (and Spotlight) listed seven "Margin" apps: every build product in `app/build`. Fix: the
+  build folder is `app/build.noindex` (Spotlight skips a folder whose name ends in `.noindex`); use
+  `-derivedDataPath app/build.noindex` everywhere. The installed copy is `/Applications/Margin.app`.
+- 2026-12-13. Decision (asked for by the person): one column on the right holds this PDF's questions, and a question's
+  chat slides in over the list ("‹ Questions" goes back). It opens with a swipe in from the right edge and follows the
+  finger; a swipe to the right, a tap or click on the page, or the list button (now rightmost in the bar) closes it.
+  The left edge stays iOS's swipe back to the library. One width, 38% of the window; it sits beside the page, which
+  narrows once when the column is in (during a drag the column lies over the page: reflowing PDFKit on every frame
+  would stutter); in compact width it covers the page. This replaces the left sidebar, the right chat column, the
+  compact-width sheet and the 420-point rule. The column's pans make the page's and the list's own pans wait for them
+  to fail (`shouldBeRequiredToFailBy`), and begin only for a horizontal drag. Test: `testColumnSwipesAndCloses` (an
+  XCUITest drag from x 0.999 counts as an edge swipe). One full run stalled 250 s inside XCUITest before a drag and then
+  failed on a screenshot timeout; the same tests alone and a second full run passed (27 of 27).
+- 2026-12-13. Wireless install works: on a network where the two see each other (here a phone's hotspot), Bonjour
+  showed the iPad, `devicectl list devices` said `available`, and the first `devicectl` call to it connected it
+  (`Transport Type: localNetwork`). The launchd job then built main and installed it over Wi-Fi (exit 0). The job now
+  accepts `available` as well as `connected`. So the weekly reinstall needs the iPad on the cable or on such a
+  network once a week; the earlier failures were the other network's subnets, not the setup.
+- 2026-12-13. The iPad checklist passed, as reported by the person (Task 6 Step 4 and Task 7 Step 4): the chats
+  folder in the gear menu; select and ask, an equation drawn as maths, a branch, "Ask about this" in an answer, a link
+  opening in the browser; flight mode then Retry; closing the app mid-answer keeps the partial answer with Retry;
+  marks through zoom and rotation, selecting beside a mark, a slow drag starting on a mark; the column; a narrow
+  window; the shared folder's files, with nothing reported as slow. Xcode itself need not be open: every build and
+  install runs from the command line.
+- 2026-12-13. Symptom: on the Mac, Box seemed to do nothing: a click and drag selected text. Root cause: on Mac
+  Catalyst PDFKit's text selection (UITextInteraction's recognizers on `PDFDocumentView`) took the mouse drag before
+  the box pan. Fix: `BoxPan.wins` (the finger pan only) makes every recognizer inside the PDF view except the scroll
+  view's own wait for the box pan to fail (`shouldBeRequiredToFail(by:)`). On the Mac, Box is on at launch and stays
+  on after a box (asked for by the person): click and drag draws, the trackpad or wheel scrolls; Box off gives back
+  click and drag to select. A click on the page still closes the column in Box mode. Box now has an icon
+  (`square.dashed`). Checked with real mouse events (cmux-cua): drag draws and opens the chat, a second drag draws
+  again, the wheel scrolls in Box mode, Box off selects text. XCUITest on Mac Catalyst cannot check this: its
+  `press(forDuration:thenDragTo:)` reached the app as no touch at all; `tap()` on the old title-only Box did nothing,
+  `click()` on the icon one worked (not sorted out which change mattered). cmux-cua clicks on the toolbar were
+  unreliable too, while its drags on the page always landed. Logging from the app: `Logger().notice("\(s, privacy: .public)")` read with `/usr/bin/log show`
+  (zsh has its own `log` builtin); `NSLog` from a Catalyst app launched by `open` did not show up.
+- 2026-12-13. Library pins (asked for by the person): Pin / Unpin in a paper's menu; pinned papers come first, above
+  the folders, in either sort, with a pin at the right of the row. `Recent.pinned` is a `Bool?` so data saved before
+  it still decodes; `opened()` keeps it. Papers only: a folder is a label on its papers and has nowhere to keep a pin.
+  Test: `LibraryTests.testPin`. In the same run `ReadingTests.testRelaunchKeepsPlace` failed ("0 -0 0.00", a y just
+  under 0, where "0 0 0.00" is expected) on the iPad Pro 13-inch (M5) simulator, and fails the same way without these
+  changes: open, not looked into.
+- 2026-12-13. Library mirror (asked for by the person, who chose: every PDF copied, place synced, removals on both).
+  The chats folder also holds `library.json` and `PDFs/<pdfID>.pdf`. `Recents.sync()` reads the file through a
+  coordinator, merges (`Recents.merge`: per paper the later `changedAt` wins, this device keeps its own `bookmark` and
+  `ownFile`, which the file leaves out; a removal is kept as id and time in `removed`, and drops a paper changed
+  before it) and writes both. It runs on every library reload, when the app goes to the background, and after a
+  folder is picked; not while reading, so a place reaches the other device once this one goes back to the library or
+  to the background. `ReaderController.mirror` writes a PDF's copy once, after it opens; `mirrorAll` copies the rest
+  at launch and when a folder is picked. `open(_ r:)` falls back to the copy (or iCloud's `.<name>.icloud`
+  placeholder; a coordinated read downloads it); a failure there removes nothing, and a paper with no file here and
+  no copy yet says so instead of being removed (a removal would reach both devices). Tests: `RecentsTests` (two
+  `Recents` on one temporary folder), `SharedTests.testPaperFromSharedFolder` (`-shared` now also writes "From the
+  iPad", another device's paper, with its copy). Danger found on the way: the Mac's Debug UI tests share the real
+  Mac app's settings (same bundle ID, no sandbox), so `-demo` empties the real library there. It now does so with
+  `forget()`, which notes no removals; `remove` in a loop would have removed every paper on both devices at the next
+  normal launch. The mirror is set only after `demo()` returns false. Not yet tried on the two devices: whether a
+  coordinated read of the other device's `library.json` or a placeholder PDF downloads it from a picked iCloud Drive
+  folder, and how long `sync()` holds the main thread there.
+- 2026-12-14. Three hooks for Carrel's app, which compiles this app's Swift files around its own first screen.
+  `SceneDelegate` is no longer `final` and builds `nav` on `home()` (Carrel overrides it). `ReaderController.adjust`
+  changes the entry of the next PDF opened before it is shown (Carrel opens a lecture at a slide's page); `load` takes
+  it and clears it at its start, so a failed open (missing file, cancelled password) does not carry it over to the
+  next PDF. The library's Remove alert names the app from `CFBundleDisplayName`. Behaviour of Margin itself unchanged.
+- 2026-12-15. Symptom (on the iPad): "jumps when scrolling a PDF", and a finger drag down also moved the page sideways.
+  Found with a Debug logger of the scroll view's offset (removed after) and XCUITest drags, iPadOS 27.2 simulators. (1)
+  Root cause of the big jumps: the hidden Pages strip (`PDFThumbnailView`) was tied to the PDF view from the start, and
+  its layout called `PDFIconsView _updateScrubberForPageIndex:goToPage:`, which sent the PDF a page at a time, 4 to 6
+  pages in 0.3 s, just after opening and in the middle of a drag (every such jump's stack went through it, with 40
+  wide pages; not with the 3-page demo, nor 40 tall pages on an iPad Air 11). Fix: `showPages` ties the strip to the
+  PDF only while it shows, and `show` closes it, so a strip left open does not move the next PDF. Test:
+  `ReadingTests.testLongPDFStaysPut` (`-long`: 40 wide pages; it opened at "1 15" before the fix). Still open: opening
+  the strip itself moves the PDF a page or more (`keepingPlace` around it did not help: the moves come in later
+  layout passes). (2) A tap that hid or showed the bars moved the page by
+  the bars' height (86 points): the PDF view lies under the bars, and the scroll view's offset followed its top
+  inset. Fix: `holdY` keeps the offset for 0.5 s after the tap (clamped at the document's ends; at the very top it
+  still moves). Also, a tap that stops a gliding scroll no longer toggles the bars (`shouldReceive`); untested, since
+  XCUITest's tap comes too late to land in the glide. (3) PDFKit already sets `isDirectionalLockEnabled`; UIKit's lock
+  held drags 20 degrees off vertical but not 30, on a page zoomed 5% past the width. At fit width the content is
+  exactly as wide as the view in every simulator tried, and the iPad's saved places were at fit, so where the iPad's
+  sideways room comes from is not known. Fix: `lockAxis` decides when a drag begins (more down than across, by its
+  velocity; the translation is still zero then) and `keepAxes` holds x while tracking and gliding; a pinch drops the
+  lock. The price: on a zoomed page, a drag that starts under 45 degrees from vertical stays vertical to its end, so
+  a slanted pan has to start more across than down. Not tried on the Mac (trackpad scrolling goes through the same
+  pan). Tests: `MarksTests.testBarsLeaveThePageStill`, `testSlantedDragScrollsOnlyVertically` (both fail without the
+  fix).
+- 2026-12-15. Annotation (plan `docs/plans/2026-12-15-annotation-plan.md`, Tasks 2-7). A Tools menu in the bar (Ask
+  Box, Highlight, Pen, Eraser; four colours; a wide pen) sets what the Pencil and the Mac's mouse do; a finger scrolls
+  and selects in every tool. `ToolHistory` (MarginCore) keeps the tool before, for the Pencil's double tap; a squeeze
+  shows the four tools where the Pencil hovers. Highlights: "Highlight" beside "Ask Claude" in the selection menu, or a
+  Pencil (Mac: mouse) drag over text; one `Highlight` per page, one `MarkRect` per line, drawn as `Shade` views
+  (multiply blend) under the marks; a tap offers the other colours and Delete; the Eraser's drag deletes those it
+  passes. Ink: a `PKCanvasView` per page inside the overlay's `canvas` (page points as shown, so zoom and turned pages
+  work as for marks), interactive only in Pen and Eraser (`.pencilOnly` on the iPad, `.anyInput` on the Mac), saved per
+  page 1 s after the last stroke (`PageMarks.flush()` also on leaving the reader, on another PDF and in the
+  background); an erased page is saved as empty data. Stored by `AnnotationStore` under `Annotations/<pdfID>/` beside
+  the chats and merged with the shared folder the same way. Debug probes `tool`, `highlights` ("x y w h colour
+  page"), `ink` ("page strokes"); launch flags `-spanning` (a highlight from page 1 into page 2), `-ink` (a stroke on
+  pages 1 and 2), `-clearink`; `-shared` now also seeds a highlight and ink. Tests: `AnnotationTests.swift` (tools,
+  highlights, ink), `SharedTests.testAnnotationsFromSharedFolder`. Symptom on the way: the double tap hid the bars.
+  Root cause: the bars' tap was found as the first PDF-view recognizer whose delegate is the reader, and `inkPan`
+  (delegate set, so it runs alongside the canvas) came first. Fix: `barsTap` is kept as a property. Also: Carrel's own
+  UI tests were running on the booted iPad Pro 11 simulator at the same time and broke this repository's taps
+  ("Activation point invalid", the app put in the background); run on a simulator nobody else uses (here the iPad Air
+  11). Ink sharpness when zoomed: setting the canvas's `contentScaleFactor` from the zoom made no measurable
+  difference in a simulator screenshot (edge ramp unchanged), so it was left out. Only the iPad can confirm: Pencil ink
+  and pressure, palm rejection, a Pencil drag highlighting, the Eraser on strokes and highlights, double tap and
+  squeeze, a Pencil held still still selecting text in Ask Box, no scroll jumps with the canvases present, and whether
+  ink is crisp enough zoomed in. Only the Mac can confirm: the mouse drawing in Pen, erasing in Eraser and highlighting
+  in Highlight (XCUITest cannot drag there).
+- 2026-12-15. Review fixes for annotation. (1) In Pen and Eraser a question's box takes no touches (`Mark` user
+  interaction off while `PageMarks.pen` is set), so the Pencil writes over it; questions open from the column then
+  (`AnnotationTests.testMarksIgnoreTouchesInPen`). (2) On the Mac the scroll pan needs two touches in every tool but
+  Ask, as in Box mode, so a mouse drag annotates without also scrolling (untested: XCUITest cannot drag on Mac
+  Catalyst). (3) Back from the background the open PDF's questions and annotations are read again
+  (`reloadAnnotations`), so a stroke here does not save a stale page over ink the other device added meanwhile
+  (untested). Trap met while testing: at the very top of a document hiding and showing the bars still moves the page by
+  their height (known since `holdY`), so a test that taps a mark after toggling the bars must read its place again.
+  Also: never start a second `xcodebuild test` on a simulator while another is running there, this session's own
+  included; the two runs broke each other.
+- 2026-12-17. Line guide (asked for by the person: "track the line I read, like a finger on a page"). `LineGuide`, a
+  view over the PDF set from Tools > Line Guide: a look (Off, Ruler: a band on the line with a rule under it, Dim Around
+  Line: the rest of the page dimmed) and a way to move (Drag It: drag the band; Follow the Pencil / the Mouse: it
+  follows the hover, and stays put when the Pencil lifts). Both are the person's choice, kept in UserDefaults
+  (`lineGuide`, `lineGuideFollow`). It snaps to the text line under the point (`PDFPage.selectionForLine(at:)`; a
+  12-point band where there is no text or the "line" is over 40 points tall), keeps its line in page points, so it
+  moves with scrolling and zoom. Only the band takes touches, and the PDF view's own recognizers wait for its drag.
+  `-demo` turns it off. Test: `LineGuideTests` (drag moves it and not the page; a scroll carries it; Off hides it).
+  Not yet seen on the iPad: Pencil hover, and how the two looks read on a real paper.
+- 2026-12-17. Symptom: the annotation work never reached the iPad: the daily 11:00 run found it unreachable two days in
+  a row, and nothing tried again. Fix (asked for by the person: "auto try next time"): launchd runs `reinstall.sh` every
+  15 minutes; it fetches main and exits at once when the iPad already has it (`~/.local/state/margin/installed`) and
+  the profile has 6 days or more, so a new push reaches the iPad the first time the Mac can see it. A failure is logged,
+  and notified (2 days or less left), once a day per message (`failed`); the other tries are quiet.
+- 2026-12-17. Pencil double tap and squeeze. Symptom (person): the squeeze showed a bare list of four tool names, and a
+  picked tool seemed not to work. Root cause found: both gestures ignored Settings > Apple Pencil; with the default
+  ("Switch between current tool and eraser") a double tap went to the tool before instead, so the Pencil then did
+  something other than what the person expected. Fix: `pencil(_:at:)` follows `preferredTapAction` /
+  `preferredSqueezeAction` (eraser and back, the tool before, or the palette; ignore and system shortcut do nothing), and
+  the palette is `ToolPalette`, a popover where the Pencil hovers: the four tools (current one filled; a pick closes it),
+  the colours, Wide, the line guide. A second squeeze closes it. Emulation for the UI tests (Debug): `-fingerPencil`
+  makes a finger act as the Pencil (two fingers scroll); the buttons `squeeze`, `eraserTap`, `previousTap` do what each
+  gesture would do with that setting. `ToolSwitchTests` drives every tool after a switch from another (Highlight after
+  Ask and after Eraser, Pen after Highlight, Eraser after Pen, Ask after Pen) and found no tool that failed in
+  emulation; real Pencil touches can still differ (PDFKit's text selection takes a Pencil differently from a finger).
+  A box with Ask opens the chat; the question (and its mark) is saved only when it is asked, so test the `question`
+  probe, not `marks`.
+- 2026-12-17. Laser pointer (asked for by the person): `Tool.laser`, in the Tools menu and the palette. The Pencil (Mac:
+  the mouse) shows a red glowing dot with a trail that fades in 0.5 s (`Laser`, a view over the reader that takes no
+  touches); nothing is saved. Its pan `wins` on the iPad too, so a Pencil held still points instead of selecting text.
+  Test: `ToolSwitchTests.testLaser` (Debug probe `laser`: how many times it moved). The palette is 480 points wide, so
+  "Highlight" is not hyphenated with five tools in a row.
+- 2026-12-19. The person's handwritten list of fixes, done in one session **with no Mac: nothing was compiled or run in
+  a simulator**; only the panel's JavaScript was run (headless Chromium, with tree.js and with Carrel's older copy). The
+  UI tests were updated for the new behaviour but have not run. Decisions and causes: (1) The chat has one ask box,
+  docked at the bottom (`tree.js` `dock` option, off for Carrel's web page): it asks a follow-up to the newest answer;
+  "Branch here" under another answer (or "New question" at the top) points it there, and a line over the box says so.
+  The old layout put an ask box under the answer in focus, so asking about the box itself sat above the whole chat.
+  Carrel's app bundles this panel with its own `reader/tree.js`, so `panel.js` keeps the old ask boxes and their
+  workaround while `MarginTree.dock` is missing: copy `tree.js` to Carrel to give Carrel the new box. (2) Question
+  numbers count through the whole document in reading order (page, down, across); the column's list is in the same
+  order and draws its own badge (SF Symbols' numbered squares stop at 50). (3) Boxes and highlights take no touches; one
+  tap recognizer on the PDF view (`pageTap`) finds what is under the tap. Before, a box took no touches in Pen and
+  Eraser (by design) and a highlight under the ink canvas none either, which read as "tapping a box does nothing" and
+  "a highlight can't be deleted". In Pen, a Pencil tap is ink, so only a finger opens a box there. PDFKit's own single
+  taps wait for `pageTap` to fail (a box over a link). (4) Undo: the reader owns an `UndoManager` and each page's
+  overlay returns it as its `undoManager`, so PencilKit's strokes and the highlights (`changeHighlights`) share one list
+  (bar button; Redo on a long press). The Eraser deletes every highlight its path crosses (sampled between touches).
+  (5) The column's width is the person's (grip on its left edge, 25-75%, kept); past 85% or a double tap on the grip
+  or ⤢ in the chat, it covers the window. Chosen over a floating panel: a floating chat covers the page being asked
+  about. (6) "Room to Write Beside Pages" (Tools) widens each page in memory (crop and media boxes, 30% each side), so
+  the canvas, the boxes and the highlights grow with it; fractions and ink stay in the page's own terms, shifted only
+  in `PageMarks.Overlay`. Writing outside the page is otherwise impossible: the overlay is the page's size and PDFKit's
+  page view stops touches at its edge. (7) Ink was blurred because the canvas drew at page points and PDFKit magnified
+  it; it is now drawn at the page's scale (`zoomScale`, as PencilKit's own zoom), capped at 2 for memory. (8) The app
+  starts on the PDF opened last (`SceneDelegate.reopen`; Carrel's first screen is left alone; a launch-time failure
+  goes back to the library and removes nothing). UI tests that need the library pass `-library`.
+- 2026-12-20. The 2026-12-19 branch compiled at once on a Mac (iPad simulator, Carrel, Mac Catalyst Release) and passed
+  `swift test` (39) and `tree.test.mjs` (11). UI tests found two things. (1) Symptom: `testTouchesOnMark` failed: a
+  finger resting on a box, then dragging, no longer scrolled. Root cause: boxes took no touches (point 3 above), so the
+  finger landed on PDFKit's page and its text selection took the resting touch (on bare page too, a rest then drag
+  selects a word, as in Preview). Fix: a box takes touches again outside Pen and Eraser, still with no recognizer of
+  its own; `pageTap` is let through on it (`shouldReceive`), so a tap opens it in every tool as before. A `markHold`
+  that PDFKit's presses waited on did not help: the scroll pan never began either way. (2) Symptom: typing into the
+  docked ask box failed in XCUITest ("no keyboard focus"). `box.tap()` brought up no keyboard, twice in a row, while a
+  tap at the box's point did, and so did a real tap in the simulator. Fix in the tests (`PanelTests.type`,
+  `testAskThroughRelay`): tap the point, wait for the keyboard. Seen, not fixed: while the keyboard is up the chat
+  above the docked box goes blank (the web view scrolls its content out of sight). `LibraryTests.testRenameAndFolder
+  SurviveRelaunch` passed, then failed three times in a row after the simulator's keyboard had been used by hand: the
+  alert's Save tap did nothing; the same rename by hand works. Run UI tests throttled on a shared Mac: `taskpolicy -b
+  nice -n 15`, `-jobs 2`, `-parallel-testing-enabled NO`, one simulator, one run at a time.
+- 2026-12-21. Asking with a repository (asked for by the person: a page made in a repository needs its code to be
+  explained). A paper's menu in the library has Repository: the names come from the relay (`GET /v1/repositories`,
+  asked when the menu opens), the choice is `Recent.repository` (synced in `library.json`, shown in the row as "reads
+  <name>") and goes with each question as the header `X-Relay-Repository`. The relay does the rest: it runs Claude
+  inside its own clone with read-only tools, adds what Claude must know to the prompt and sends only the final answer, so
+  `Request.swift` and the stream parser are unchanged, and the answer arrives at once instead of word by word (17-22 s
+  when it searched). Names never go into this repository: they live on the relay's machine. Decision: Margin still
+  opens only PDFs; an HTML page is printed to PDF by whatever builds it (headless Chrome, `<details>` opened first), as
+  marks, ink and place all hang on PDF pages. Tests: `PanelTests.testRepository` (the stub knows "Model code"),
+  `ClaudeStreamTests.testRepository`.
+  Also: with Margin's and Carrel's projects both open in Xcode's MCP server, Carrel's build failed with "Missing package
+  product 'MarginCore'"; closing Margin's and opening Carrel's again fixed it (a local package belongs to one at a time).
+- 2026-12-21. Edit mode (asked for by the person: mark a document with the pen, and Claude changes its source), done **with no
+  Mac: nothing was compiled**; only the syntax was parsed (tree-sitter), and the relay's half was run. Before relying on it:
+  `swift test`, the UI tests (`EditTests` is new), Carrel's build (`Editor.swift` is a new file in `app/Margin`). How it
+  works: the library's Edit a Document menu lists the Typst and LaTeX documents the relay may edit (its `RELAY_EDIT`
+  folder; its README has the calls); the relay builds the PDF, so what is shown always matches the source. Such an entry has
+  `Recent.document` and a `documentID` as its key, since a `pdfID` changes with every build; it is not mirrored to the
+  shared folder (each device gets it from the relay). Decisions: (1) On a document all pen ink is marks for Claude, and the
+  marks an edit acted on are erased with it. Strokes written meanwhile stay (`Editor.key`: a stroke's date and point count).
+  (2) A page is sent 1 s after the middle of the view has moved on from the page it was on at the last stroke
+  (`PendingMarks`), or on Send, or on going back to the library. Marks that led to nothing (unreadable, failed, no
+  connection) stay and wait for a new stroke or Send, or they would go again at every page turn. (3) The new build is put in
+  only when the Pencil has rested 1.5 s and nothing scrolls. An edit can add or remove a page, so ink, highlights,
+  questions and the place move by `pageMap`. (4) Claude gets the whole page twice, without and with the marks, the room
+  beside it included. (5) Edits are asked about, not streamed: they run on while the iPad sleeps. Undo of an edit is on the bar
+  for 10 s and under a long press of Send; the ink's own Undo steps end when a new build comes in. Only the iPad can
+  confirm: how well handwriting is read, whether the swap flickers, whether `creationDate` survives saving a drawing.
+  Seen, not fixed: with Room to Write Beside Pages on, `start` crops the picture for a question from the widened page while
+  the box is in fractions of the page itself, so Claude gets a picture of the wrong part.
+- 2026-12-23. First Mac build of edit mode (the 2026-12-21 entry): nothing had to be fixed. It built without errors for the
+  iPad simulator, iOS Release (unsigned) and Mac Catalyst (Debug and Release), and Carrel built against it. Passed:
+  `swift test` (47, the real-API one skipped), the node tests (15), and every UI test (53, iPad Air 11-inch simulator, iOS
+  27.2), two of them new: turning the page sends its marks without Send, and so does going back to the library, where the
+  edit is finished (`testTurningThePageSends`, `testLeavingSends`). Checked by running `Editor.pictures` on the demo PDF:
+  marks land where they were drawn, also on the turned page and in the room beside it; `Editor.key` (`creationDate` and
+  point count) is unchanged after a drawing is saved and read three times. The relay answers `GET /v1/documents`; no real
+  edit was sent. Left for the iPad: real handwriting being read, the wait and the flicker of the swap on a real document,
+  the swap holding off under a real Pencil. The wrong crop with Room to Write Beside Pages on is still there (seen in the
+  code, not reproduced).
+- 2026-12-23. Symptom: a run of the UI tests "by class" (`-only-testing:MarginUITests/<file name>`) was all green with 14
+  tests never run. Root cause: some files hold more than one class (`BoxTests` in `MarkingTests.swift`, `HighlightTests` and
+  `InkTests` in `AnnotationTests.swift`, `SidebarTests` in `MarksTests.swift`). Fix: take the class names from the
+  `XCTestCase` lines, and compare the number of passed tests with the number of `func test`. In parts, one after another,
+  with `build-for-testing` once and then `test-without-building`, the whole set takes about 17 minutes.
+- 2026-12-23. The Xcode MCP server's `RunCodeSnippet` fails with `Editor.swift` as its context ("missing return in instance
+  method expected to return 'T'"): its instrumentation breaks `insist`'s endless loop, which compiles normally. Give it
+  another file of the target (`PageMarks.swift` worked).
+- 2026-12-23. Symptom: with Room to Write Beside Pages on, a question about a box sent Claude a picture of the wrong part of
+  the page (noted on 12-21). Root cause: a question's box is in fractions of the page itself, while `crop` measures the page
+  as shown, which the room widens. Fix: `MarkRect.shown(room:)` converts the box in `start`; saved boxes are unchanged. Test:
+  `PaperTests.testCropWithRoom`, also on a turned page. `Editor.pictures` sends the whole shown page, so it was right already.
+  With `main` merged in, everything passed again: `swift test` (47, one skipped), the simulator and Mac Catalyst builds,
+  Carrel's build, and all 53 UI tests.
+- 2026-12-23. Live slides (plan `docs/plans/2026-12-23-live-slides-plan.md`): on the Mac, a Typst deck is marked with one-key
+  shapes and typed notes, and the Claude Code session open in its repository changes it. The two sides share a folder,
+  `~/Library/Application Support/Margin/Live/<documentID of the main file's path>/` (formats: `Live.swift` in MarginCore; the
+  other half: `plugin/`, tests `claude plugin test plugin`). Decisions: (1) typst writes `build.pdf` and the plugin renames a
+  finished copy to `deck.pdf`, so Margin never reads half a build. (2) Dates carry milliseconds, as JavaScript writes them;
+  Foundation's `.iso8601` strategy refuses those, so `LiveFolder` has its own. (3) A mark fails only when the turn it entered ends without an answer;
+  one the session refused (after Escape a Stop stands until the person writes) stays waiting and is tried again. (4) Note and
+  bubble are one card over the reader's view, not in the PDF view (its recognizers would take the touches) and not a popover
+  (a build replaces the views it hangs on). (5) Every mark moves with its page, done ones too, for their dots.
+- 2026-12-23. One real round on a copy of a real deck (153 pages, several files): six marks, seven messages with an Undo, all
+  right, none lost, one with a new slide put in before the page in view. From Enter to the new PDF 3.5 to 7.8 s, median 6.1 s: the prompt reaches
+  Claude after 0.3 to 1.8 s, Claude has changed the source 3 to 6 s after that, Typst takes 0.1 to 0.5 s, and Margin looks every
+  0.3 s and reads 153 pages in 0.1 s. A question took 15 s to answer. Finding the source is a small part of Claude's few seconds, so a source-line lookup is not worth building.
+- 2026-12-23. Symptom: the plugin's `/live` prompt never arrived. Root cause: a `command.run` hook may not call
+  `$.prompt.submit` (its own turn would wait on it; the refusal shows only where the promise is caught). Fix: submit from
+  `$.clock.after(100)`.
+- 2026-12-23. XCUITest in the iPad simulator: `typeKey` with a letter reaches the app's key commands, and so does "\n" (with Shift
+  too), but its `.return`, `.enter` and `.escape` keys reach nothing. `LiveTests` uses "\n" and a hidden button that runs the
+  Esc command of whatever has the keys. Not checked by a tool: the real Esc key on the Mac.
+- 2026-12-23. Checking the Mac app with real events without touching the real library: copy the Debug Catalyst build, give the
+  copy another `CFBundleIdentifier`, sign it ad hoc (`codesign -f --deep -s -`), and seed its `recents` with `defaults write`.
+  Never run `-demo` on the Mac, in a copy either: the chats folder is found by its path, so it would be emptied for real. A Debug
+  build has hidden test buttons on the left edge (x under 120): start a drag right of them. Symptom found this way: on the
+  Mac the bubble cut off the last line of an answer. Root cause: a text view's own height was taken before it had its width.
+  Fix: `LiveCard` sets the height itself.
+- 2026-12-23. Fixes after the review of live slides. (1) A build made while the deck was closed left marks, ink and place on the old
+  page numbers: Margin keeps the pages it last showed in `shown.json` and moves everything over on opening (`catchUp`). (2) An
+  answer could be filed under a message still on its way to Claude (`sending` beside `newest` in the plugin). (3) A reply typed
+  and not sent comes back when its bubble opens again; a written note is sent on leaving the deck. (4) `livePageMap` compared the
+  words of every pair of pages again and again; a footer with the slide number makes every later page a changed one, which took
+  seconds on 150 pages. It also let "pair every page" beat matching text, so one slide in and another out left all pages in
+  their old places. (5) Follow-ups carry the whole mark, since after `/clear` or a compaction the session has lost it. (6) On a
+  Hebrew keyboard the shape letters type Hebrew: then the key's place counts (`liveShape(typed:key:)`), read in `pressesBegan`,
+  since a `UIKeyCommand` knows only the letter. Checked on the Mac with the Hebrew layout on.
+- 2026-12-23. The clean-check prints what it finds and exits 1: chain the commit to it with `&&`. A made-up home path in a test
+  counts as one.
+- 2026-12-24. Live slides, three gaps closed. (1) `/live stop` with marks at Claude ends live mode only when the turn that has them
+  ends, so the last change is still built and shown; new marks are not taken meanwhile, and a second `/live stop` ends it at
+  once. In the terminal the command, typed during a turn, runs only after it anyway. (2) A live deck with no build yet shows its
+  error from `live.json` and opens by itself at its first build. (3) A mark that cannot be saved is kept for the whole app
+  (`LiveDeck.unsaved`), tried again twice a second also with its deck closed; quitting Margin while the disk still refuses it
+  loses it. Test trap: a stand-in folder left locked by a failed test makes the next launch's cleanup fail, so it is unlocked first.
+- 2026-12-24. Symptom: `PanelTests.testAskFollowUpAndBranch` failed twice in a row ("keyboard" not there) after its simulator had been
+  shut down and booted again, on the code that passed the day before too. Root cause: the simulator took the Mac's keyboard for a
+  hardware one and showed only the small bar; the box had the cursor all along. Fix: the tests wait for `hasKeyboardFocus`.
+- 2026-12-24. Symptom (person): "pen's marks disappear immediately". On the Mac, in an edit document, a stroke was drawn and gone a
+  moment later, and it was not saved. Root cause: `inkPan`, which on the Mac keeps PDFKit's text selection from taking the mouse, makes
+  other recognizers wait (`BoxPan.wins`); PencilKit's drawing recognizer sits on a view *inside* the canvas (`PKTiledCanvasView`), not
+  on the canvas, so it waited too, and was cancelled when the pan began. Fix: `shouldBeRequiredToFail` leaves out everything inside a
+  `PKCanvasView`. Test: `ToolSwitchTests.testStrokesStay` (`-fingerPencil` now takes the Mac's way). A race: computer-use's drag
+  comes all at once and mostly kept its stroke; the bug showed only when a test copy held those events back and passed them on over
+  a second (a local `NSEvent` monitor).
+- 2026-12-24. The letters (`picks` in MarginCore) work in every PDF, so the reader takes the keys when it appears and after a drag on the
+  page. A shape in a paper is one `PKStroke`. Symptom: a stroke written before a shape could not be undone. Root cause:
+  PencilKit drops its undo steps when a canvas's drawing is replaced. Fix: Margin keeps the steps (`PageMarks.step`: the page's
+  ink before); PencilKit's go to an undo manager that takes none. PencilKit's pen of width 2.5 makes points 3.16 wide.
+- 2026-12-24. The cheat sheet (`CheatSheet`): "?" in both bars and the Help menu. A bar button with a nil target opened it on the iPad but
+  not on the Mac: it calls the app delegate itself. ⌘? is the system's: it opens the Help menu, where the sheet is. ⌘C, ⌘F and ⌘G did nothing
+  until something in the PDF was selected; the reader answers them now. `CheatSheetTests` presses every key the sheet lists. XCUITest's
+  first ⌘ keys to an app it launched again never arrive, so those are pressed until they work.
+- 2026-12-24. Xcode's MCP server: regenerating a project puts its run destination back to the default, so select it again *after*
+  `xcodegen`, and check that a "Mac" run was one (the results name the device). UI tests on the Mac ask for "automation mode", which only
+  the person can allow; computer-use on a copy needs one permission and works in the background.
+- 2026-12-25. Text boxes (T, asked for by the person; `TextTool`). `LiveShape.text` is something else (Ask Claude on a selection) and
+  is unchanged. Storage: `t-<id>.json` beside `h-` and `ink-`, merged the same way (`Kept`). Checked in every version since the store
+  was written: it reads only names it knows and deletes no file there, so an older Margin shows no texts and harms none. A new kind of annotation can
+  be added the same way; a new field in an old kind would be lost when an older version saves it. `x` is the side a text is
+  read from, so Hebrew runs left from the click. The field lies over the reader's view, as a live mark's note does, with an undo
+  manager of its own, or every letter would be a step in the PDF's Undo. In an edit document a text is a
+  mark like the pen's (next entry). In UI tests a tap below y 0.7 hits the iPad's keyboard while something is typed.
+- 2026-12-25. Symptom (person): in an edit document Claude answered that it could not tell what a loop meant, with the words typed right
+  beside it. Root cause: `Editor.send` sent the ink only; a typed text was taken for a note of the person's own (a wrong decision of
+  the same day). Fix: a page's texts are marks as its ink is: drawn on the marked picture as they look on the page, known by
+  `Editor.key` (id, place, colour, words), gone once acted on. Not in the request's `text`: the relay puts that between `<page>` tags and
+  tells Claude that the page's text is material, never instructions, and that what only the second picture has is the author's. So
+  whatever the person says to Claude about a page has to be in that picture. Checked with the relay's own code on this Mac
+  against a scratch repository (`RELAY_PORT`, `RELAY_EDIT`, `RELAY_BUILD`): a loop, a line and a typed text gave the right edit.
+- 2026-12-25. Answering Claude about an edit (asked for by the person, with one sidebar for Claude). Each page sent is an `EditTalk`: its
+  turns, and the marks last sent, since they leave the page after a done edit and a reply needs them. Kept as `e-<id>.json` beside
+  the document's other marks, so it syncs and an older Margin skips it. The column lists the edits over the questions, and the chat panel
+  shows one (`panel.show` with `edit: true`: one line of turns, no branches). `tree.js` is unchanged. A page sent again with
+  some of the same marks goes on with its talk, if nothing had come of it.
+  How a reply reaches Claude: written under the page in the marked picture (`EditTalk.soFar`), for the reason in the entry above. The relay
+  needed no change. Checked with its own code and the real Claude in a scratch repository: bare loops got a question back, the
+  reply then got the right edit, and so did a reply after a done edit, with the old marks drawn on a page that had changed.
+  Closed during an edit: a person's turn has its request's id, so on opening, the relay is asked what became of it
+  (`Round.request` nil); it remembers its last 200 edits until it restarts. The relay's repository is ClaudeRelay, next to this
+  one; its `main` is what runs, so pull it before reading it.
+  `-stub` works without `-demo` now, for UI tests that relaunch.
+- 2026-12-25. Symptom: in the middle of a UI test run both iOS simulator runtimes were gone ("runtime is not available"; `simctl list
+  runtimes` empty, no simulator to choose), some minutes after a restart for a macOS update. Cause: the simulators' disk service
+  unmounted them; what asked it to is not known. Fix: with no simulator booted and no test running, `kill` the CoreSimulatorService
+  process; it starts again and mounts them (`launchctl kickstart` did not find it). Until then run no test: the destinations left are
+  the real iPad and the Mac.
+  A UI test that needs an edit still under way starts the stub with `-slow`; two seconds were not enough on a busy Mac.
+- 2026-12-25. Symptom: on the iPad with the keyboard on the screen the chat went blank and the ask box was cut off (seen on 12-20, not
+  fixed then). Root cause: the web view kept its full height and scrolled itself to reach the box. Fix: the panel ends at
+  `view.keyboardLayoutGuide`. Found by the column tests (`EditTests.column`: landscape, portrait, and `-compact`, a window 375 points wide),
+  with two faults of the narrow window: UIKit had put the button that opens the column behind "…" (`showBarItems` puts it
+  first there), and the line about the last edit covered the chat's Back (it lies under the column now).
+  These tests need the whole keyboard: `simctl spawn <id> defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool NO`.
+  With it, XCUITest's typing counts as a hardware keyboard, so the one on the screen leaves and comes back for a second and a tap
+  on a button that moves with it misses: `sleep(1)` after typing. That was also why the rename test failed on 12-20.
+- 2026-12-25. The highlighter has its own colour (yellow); pen, shapes and texts share one, blue at the start (asked for by the person). Five pen
+  widths, kept on the device (`inkWidth`); the arrow's head grows with them. The bar's Undo after an edit stays 20 seconds.
+- 2026-12-25. Open: the person's three-finger undo does nothing on the iPad. Not found in 45 minutes. In the simulator (iOS 27.2) the
+  system's three-finger swipes and double tap undo and redo ink and highlights: with no tool, with the pen in hand, after a stroke, after a
+  new build, with the column open and closed, back from the home screen, after the library. In all of these the first responder's `undoManager`
+  is the reader's, so the canvases' empty one is not asked. Only while the chat has the keyboard does the gesture do nothing on the page,
+  as undo is the typed text's then. Not tried: fingers that land one after another, as a hand's do. XCTest's private
+  event records (`XCPointerEventPath`) make three fingers only when all land in the same instant; with any delay a finger is dropped, which looks
+  like a pinch winning, and is no evidence. Next: log the recognizers' states on the iPad itself while the person does it.
+- 2026-12-25. Xcode's MCP server puts the run destination back by itself: choose it before every run. A new test is found only after
+  `BuildProject` with `buildForTesting`, and in a new file only after the project is closed and opened again. If the simulator's
+  runtime vanishes in a run: `xcrun simctl runtime scan-and-mount` brings it back without restarting the service.
+- 2026-12-25. In a document that Claude edits, the ask box changes the file (asked for by the person). A new box or selection sends an edit
+  ("Send"), and "Only Ask" under it asks as in any paper; in a question already asked it is the other way round, with "Change the
+  File", which takes the last question and answer along. Such an `EditTalk` has a `box` (fractions of the page itself) and `about` (the text the
+  box held) and never ink or texts: marks waiting on the page are neither sent nor held back. The words go under the page
+  in the marked picture from the first sending, so the relay needed no change. The pictures are made when the edit's turn comes, from
+  the file, not when it is asked: an edit before it may have changed or moved the page, and Room to Write does not matter then. An
+  edit that failed keeps its words, for Send Again. `tree.js` is unchanged: the second button submits the dock's form with a flag
+  set (`other` in `panel.js`). Checked by eye in the simulator: the box in the picture with Room to Write on, also on a turned page. Not
+  checked: a real edit through the relay.
+- 2026-12-25. Symptom: `tools/reinstall.sh` logged "Installing failed: unlock the iPad" again and again, also with the iPad unlocked.
+  Root cause: that text was a guess printed for any install error. The real ones, in `build.log`, were lost connections (timed out,
+  tunnel failed, `0xE8000003` "Failed to allocate RSD device"), and the link was dropping half of its packets; the script tried once per
+  run. Fix: up to 6 tries a run, and the message says what it is. The lock does not matter: with the iPad locked (`devicectl device info
+  lockState`: `passcodeRequired: true` before and after) the install took 3 s, first try. Per Apple, a locked iPad does not rejoin
+  Wi-Fi after a restart until it is unlocked once. Measure the link with `ping` before blaming anything else.

@@ -1,0 +1,203 @@
+import XCTest
+
+/// A question's box on the page (`-mark`: one asked before, boxed on page 1's red square, which sits at the page's
+/// centre). The marks are read from the Debug probe "marks": PDFKit hides them from accessibility.
+final class MarksTests: XCTestCase {
+  var app: XCUIApplication!
+
+  override func setUp() {
+    continueAfterFailure = false
+    app = XCUIApplication()
+  }
+
+  override func tearDown() { XCUIDevice.shared.orientation = .portrait }
+
+  /// Each mark on screen: its frame, and whether its chat is open.
+  func marks() -> [(frame: CGRect, open: Bool)] {
+    app.staticTexts["marks"].label.split(separator: "\n").map { line in
+      let p = line.split(separator: " ")
+      let n = p.prefix(4).compactMap { Double($0) }
+      return (CGRect(x: n[0], y: n[1], width: n[2], height: n[3]), p.last == "open")
+    }
+  }
+
+  /// Page 1's mark, around the red square.
+  func square() -> CGRect {
+    let s = marks().map(\.frame).filter { abs($0.width / $0.height - 1) < 0.1 }
+    XCTAssertEqual(s.count, 1)
+    return s[0]
+  }
+
+  func launch(_ args: [String]) -> CGRect {
+    app.launchArguments = ["-demo", "-mark"] + args
+    app.launch()
+    XCTAssertTrue(app.staticTexts["marks"].waitForExistence(timeout: 5))
+    sleep(2)
+    return square()
+  }
+
+  func shot(_ name: String) {
+    let a = XCTAttachment(screenshot: app.screenshot())
+    a.name = name
+    a.lifetime = .keepAlways
+    add(a)
+  }
+
+  func tap(_ r: CGRect) {
+    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: r.midX, dy: r.midY)).tap()
+  }
+
+  func testMarkReopensItsQuestion() {
+    let mark = launch([])
+    shot("mark")
+    XCTAssertEqual(mark.midX, app.frame.midX, accuracy: 4)   // on the square, at the page's centre
+    tap(mark)
+    XCTAssertTrue(app.webViews.staticTexts["A red square."].waitForExistence(timeout: 5))   // drawn by the panel
+    XCTAssertTrue(marks().contains { $0.open })
+    shot("reopened")
+    app.webViews.buttons["Back to questions"].tap()   // back to the list; the mark is no longer open
+    sleep(2)
+    XCTAssertFalse(marks().contains { $0.open })
+  }
+
+  /// On the turned page, a box in the top left corner of the page as shown, twice as wide as tall, is drawn there.
+  func testMarkOnTurnedPage() {
+    app.launchArguments = ["-demo", "-mark", "-turned"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["marks"].waitForExistence(timeout: 5))
+    sleep(2)
+    shot("turned")
+    let wide = marks().map(\.frame).filter { $0.width > $0.height }
+    XCTAssertEqual(wide.count, 1)
+    XCTAssertEqual(wide[0].width / wide[0].height, (0.4 * 792) / (0.2 * 612), accuracy: 0.1)
+    XCTAssertLessThan(wide[0].maxX, app.frame.midX)
+    XCTAssertLessThan(wide[0].maxY, app.frame.midY)
+  }
+
+  /// Zoomed in twice, the mark is twice as wide; turned to landscape, it keeps its shape and stays on the square.
+  func testMarkFollowsZoomAndRotation() {
+    let fit = launch([])
+    XCUIDevice.shared.orientation = .landscapeLeft
+    sleep(2)
+    let turned = square()
+    shot("landscape")
+    XCTAssertEqual(turned.width / turned.height, fit.width / fit.height, accuracy: 0.05)
+    XCTAssertEqual(turned.midX, app.frame.midX, accuracy: 4)
+    XCUIDevice.shared.orientation = .portrait
+    app.terminate()
+    let zoomed = launch(["-zoom"])
+    shot("zoomed")
+    XCTAssertEqual(zoomed.width / fit.width, 2, accuracy: 0.1)
+  }
+
+  /// Back to the library and in again: the saved questions come back from the store.
+  func testMarksComeBackOnReopen() {
+    _ = launch([])
+    app.navigationBars.buttons["Library"].tap()
+    app.staticTexts["Demo"].tap()
+    XCTAssertTrue(app.staticTexts["marks"].waitForExistence(timeout: 5))
+    sleep(2)
+    XCTAssertEqual(app.staticTexts["marks"].label.split(separator: "\n").count, 2)
+  }
+
+  /// A slow drag that starts on a mark scrolls the page; a long press on it still selects text under it.
+  func testTouchesOnMark() {
+    let mark = launch([])
+    let place = app.staticTexts["place"].label
+    let c = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: mark.midX, dy: mark.midY))
+    c.press(forDuration: 0.5, thenDragTo: c.withOffset(CGVector(dx: 0, dy: -300)))
+    sleep(2)
+    XCTAssertNotEqual(app.staticTexts["place"].label, place)
+  }
+
+  /// Hiding and showing the bars leaves the page where it is (it used to jump by the bars' height).
+  func testBarsLeaveThePageStill() {
+    _ = launch([])
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
+    sleep(2)
+    let before = square()
+    for _ in 0..<2 {
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+      sleep(2)
+      XCTAssertEqual(square().minY, before.minY, accuracy: 1)
+    }
+  }
+
+  /// A drag 35 degrees off vertical on a zoomed page scrolls only up and down (UIKit's own lock let it go sideways).
+  func testSlantedDragScrollsOnlyVertically() {
+    let before = launch(["-zoom"])
+    let size = app.windows.firstMatch.frame.size, dy = 0.25 * size.height
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.75))
+      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4 + dy * tan(35 * .pi / 180) / size.width, dy: 0.5)))
+    sleep(2)
+    let after = square()
+    XCTAssertEqual(after.minX, before.minX, accuracy: 1)
+    XCTAssertLessThan(after.minY, before.minY - 100)
+  }
+
+  /// Text beside a mark still selects, and a tap on the page outside it still hides the bars.
+  func testPageWorksAroundMark() {
+    _ = launch([])
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.16)).press(forDuration: 1.0)
+    let ask = app.menuItems["Ask Claude"].firstMatch.exists ? app.menuItems["Ask Claude"].firstMatch : app.buttons["Ask Claude"].firstMatch
+    XCTAssertTrue(ask.waitForExistence(timeout: 3))
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()   // clears the selection
+    sleep(1)
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+    XCTAssertFalse(app.navigationBars.firstMatch.waitForExistence(timeout: 2))
+  }
+}
+
+/// The sidebar of this PDF's questions (`-mark`: page 1's, asked "What is the square?", and page 2's, never asked).
+final class SidebarTests: XCTestCase {
+  func testSidebarListsAndOpens() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-demo", "-mark"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["place"].waitForExistence(timeout: 5))
+    sleep(2)
+    XCTAssertFalse(app.tables["sidebar"].exists)   // hidden at first
+    app.buttons["Questions"].tap()
+    let side = app.tables["sidebar"]
+    XCTAssertTrue(side.waitForExistence(timeout: 2))
+    XCTAssertEqual(side.cells.count, 2)
+    XCTAssertTrue(side.cells.element(boundBy: 0).staticTexts["What is the square?"].exists)
+    XCTAssertTrue(side.cells.element(boundBy: 1).staticTexts["Page 2"].exists)
+    let a = XCTAttachment(screenshot: app.screenshot())
+    a.name = "sidebar"
+    a.lifetime = .keepAlways
+    add(a)
+    side.cells.element(boundBy: 1).tap()   // goes to page 2 and opens its question
+    XCTAssertTrue(app.webViews.staticTexts["The marked area on p. 2"].waitForExistence(timeout: 5))
+    sleep(1)
+    let marks = app.staticTexts["marks"].label.split(separator: "\n").map { $0.split(separator: " ").compactMap { Double($0) } }
+    let wide = marks.filter { $0[2] > $0[3] }   // page 2's mark (x y w h), now near the top of the view
+    XCTAssertEqual(wide.count, 1)
+    XCTAssertLessThan(wide[0][1], app.frame.height / 3)
+  }
+
+  /// The column opens with a swipe in from the right edge and closes with a swipe to the right; a tap on the page also
+  /// closes it, and then leaves the bars alone.
+  func testColumnSwipesAndCloses() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-demo", "-mark"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["place"].waitForExistence(timeout: 5))
+    sleep(2)
+    let side = app.tables["sidebar"]
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.999, dy: 0.5))
+      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)))
+    XCTAssertTrue(side.waitForExistence(timeout: 2))
+    sleep(1)
+    XCTAssertGreaterThan(side.frame.minX, app.frame.width / 2)   // on the right
+    side.swipeRight()
+    XCTAssertTrue(side.waitForNonExistence(timeout: 2))
+
+    app.buttons["Questions"].tap()
+    XCTAssertTrue(side.waitForExistence(timeout: 2))
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.85)).tap()   // the page, away from the marks
+    XCTAssertTrue(side.waitForNonExistence(timeout: 2))
+    XCTAssertTrue(app.buttons["Questions"].isHittable)   // the bars stayed
+  }
+}

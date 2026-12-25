@@ -1,0 +1,1960 @@
+import UIKit
+import UIKit.UIGestureRecognizerSubclass
+import PDFKit
+import PencilKit
+import UniformTypeIdentifiers
+import MarginCore
+
+/// The PDF, its opening and place, and the two ways to mark a question: Ask Claude in the selection's menu, or a box
+/// (the Pencil always draws one; a finger draws one after the Box button). On the Mac, Box is on from the start and stays
+/// on: a click and drag draws a box, two fingers on the trackpad scroll; Box off gives back click and drag to select.
+final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIPencilInteractionDelegate {
+  let pdfView = PDFView()
+  let thumbs = PDFThumbnailView()
+  let note = UILabel()
+  let recents = Recents()
+  var current: Recent?
+  var scoped: URL?                 // an in-place file: its access stays open while it is shown (PDFKit reads lazily)
+  var scrolling: NSKeyValueObservation?
+  var saveSoon: DispatchWorkItem?
+  let pencilPan = BoxPan()
+  let fingerPan = BoxPan()
+  let highlightPan = BoxPan()   // the Highlight tool: the Pencil, or the Mac's mouse, drags over text
+  /// Pen and Eraser: alongside the page's canvas. The Eraser's drag also removes the highlights it passes over; on the Mac
+  /// it keeps PDFKit's text selection from taking the mouse (the canvas's own drawing is not made to wait: `BoxPan`).
+  let inkPan = BoxPan()
+  let laserPan = BoxPan()
+  lazy var laser = Laser()
+  let boxView = UIView()
+  lazy var guide = LineGuide(pdfView)
+  let marks = PageMarks()
+  lazy var sidebar = Sidebar(marks: marks)
+  static let mac = ProcessInfo.processInfo.isMacCatalystApp
+  /// Debug `-fingerPencil`: a finger works as the Pencil (two fingers scroll), so UI tests can drive the tools.
+  #if DEBUG
+  static let fingerPencil = CommandLine.arguments.contains("-fingerPencil")
+  #else
+  static let fingerPencil = false
+  #endif
+  static let pencilTypes: [UITouch.TouchType] = fingerPencil ? [.pencil, .direct] : [.pencil]
+  lazy var boxItem = UIBarButtonItem(title: "Box", image: UIImage(systemName: "square.dashed"), primaryAction: UIAction { [weak self] _ in
+    guard let self else { return }
+    if live != nil { liveShape = liveShape == .box ? nil : .box } else if picked == .tool(.ask) { boxMode.toggle() } else { tool = .ask; boxMode = true }
+  })
+
+  // MARK: tools
+
+  /// What the Pencil (and the Mac's mouse) does: Ask draws a question box, as before; the others annotate. A finger
+  /// scrolls and selects in every tool.
+  var history = ToolHistory()
+  var tool: Tool {
+    get { history.current }
+    set {
+      history.pick(newValue)
+      if liveShape != nil { liveShape = nil } else { toolChanged() }
+    }
+  }
+  /// The shape a drag draws: on a live deck a mark for Claude, elsewhere ink. nil: a drag does what the tool says.
+  var liveShape: LiveShape? {
+    didSet {
+      if liveShape != nil { history.pick(.ask) }
+      toolChanged()
+    }
+  }
+  static let colors = ["yellow", "green", "pink", "blue"]
+  /// The colour of the tool in hand. The highlighter has its own; the pen, the shapes and the texts share one.
+  var color: String {
+    get { tool == .highlight ? highlightColor : inkColor }
+    set {
+      if tool == .highlight { highlightColor = newValue } else { inkColor = newValue }
+      toolChanged()
+      texts.recolor()
+    }
+  }
+  private var inkColor = "blue", highlightColor = "yellow"
+  static let inkWidths: [Double] = [1.5, 2.5, 4, 6, 9]
+  /// The pen's width in page points, kept on this device.
+  var inkWidth = inkWidths.first { $0 == UserDefaults.standard.double(forKey: "inkWidth") } ?? 2.5 {
+    didSet { UserDefaults.standard.set(inkWidth, forKey: "inkWidth"); toolChanged() }
+  }
+  /// A width as a line that thick.
+  static func line(_ width: Double) -> UIImage {
+    UIGraphicsImageRenderer(size: CGSize(width: 28, height: 12)).image { _ in
+      UIBezierPath(roundedRect: CGRect(x: 0, y: 6 - width / 2, width: 28, height: width), cornerRadius: width / 2).fill()
+    }.withRenderingMode(.alwaysTemplate)
+  }
+  /// Built each time it opens, so its checkmarks are current (a menu replaced while it closed lost its next pick).
+  lazy var toolsItem = UIBarButtonItem(title: "Tools", image: UIImage(systemName: "pencil.tip.crop.circle"), menu: UIMenu(children: [
+    UIDeferredMenuElement.uncached { [weak self] done in done(self?.toolsMenu() ?? []) },
+  ]))
+
+  func toolChanged() {
+    if picked != .tool(.text) { texts.end() }
+    texts.pan.isEnabled = tool == .text
+    pencilPan.isEnabled = picked == .tool(.ask) && live == nil
+    liveMarks.pan.isEnabled = liveShape != nil
+    liveMarks.pan.allowedTouchTypes = (live != nil ? fingerPan : highlightPan).allowedTouchTypes   // in a paper a finger scrolls
+    highlightPan.isEnabled = tool == .highlight
+    inkPan.isEnabled = tool == .pen || tool == .eraser
+    laserPan.isEnabled = tool == .laser
+    boxMode = picked == .tool(.ask) && Self.mac && live == nil   // also sets the scroll pan's touches for the tool
+    switch tool {
+    case .pen: marks.pen = PKInkingTool(.pen, color: Self.uiColor(color, ink: true), width: inkWidth)
+    case .eraser: marks.pen = PKEraserTool(.vector)
+    default: marks.pen = nil
+    }
+  }
+
+  static let toolNames: [Tool: (String, String)] = [.ask: ("Ask Box", "square.dashed"), .highlight: ("Highlight", "highlighter"),
+                                                    .pen: ("Pen", "pencil.tip"), .text: ("Text", "character.cursor.ibeam"), .eraser: ("Eraser", "eraser"),
+                                                    .laser: ("Laser", "light.max")]
+
+  static let shapeIcons: [LiveShape: String] = [.arrow: "arrow.up.right", .line: "line.diagonal", .draw: "scribble",
+                                                .circle: "circle", .box: "square.dashed"]
+  static func look(_ p: Pick) -> (name: String, icon: String) {
+    switch p {
+    case .tool(let t): toolNames[t]!
+    case .shape(let s): (s.rawValue.capitalized, shapeIcons[s]!)
+    }
+  }
+
+  /// The tool or the shape in use.
+  var picked: Pick {
+    get { liveShape.map(Pick.shape) ?? .tool(tool) }
+    set { switch newValue { case .tool(let t): tool = t; case .shape(let s): liveShape = s } }
+  }
+
+  // MARK: the letters
+
+  /// One letter picks a tool or a shape (`picks`), Esc goes back to where a PDF starts: only while no text has the keys. The
+  /// letters are read as presses, not as key commands, which know what was typed and not which key it was.
+  override var canBecomeFirstResponder: Bool { true }
+  private var keysAreOurs: Bool {
+    pdfView.document != nil && liveMarks.card?.input.isFirstResponder != true && presentedViewController == nil && !textHasKeys
+  }
+
+  /// The letters are the reader's again: after a drag on the page, and when the chat closes.
+  func takeKeys() { if !typing, presentedViewController == nil, !isFirstResponder { becomeFirstResponder() } }
+  @objc private func keysAfterDrag(_ g: UIGestureRecognizer) { if g.state == .began { texts.end(); takeKeys() } }
+
+  override var keyCommands: [UIKeyCommand]? {
+    let start = picked == .tool(.ask) && boxMode == Self.mac   // nothing to put away: Esc stays the system's
+    guard keysAreOurs, live != nil || !start else { return super.keyCommands }
+    let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapeKey))
+    esc.wantsPriorityOverSystemBehavior = true   // or it may mean Back
+    return [esc]
+  }
+
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    guard keysAreOurs, !typing, let k = presses.first?.key, k.modifierFlags.isDisjoint(with: [.command, .control, .alternate]),
+          let p = pick(typed: k.charactersIgnoringModifiers, key: k.keyCode.rawValue, live: live != nil) else {
+      return super.pressesBegan(presses, with: event)
+    }
+    picked = p
+    if p == .tool(.ask) { boxMode = true }   // on an iPad a finger draws the box too, as after the Box button
+  }
+
+  /// ⌘C, ⌘F and ⌘G (the Edit menu's): the PDF view answers them only while something in it has the keys.
+  override func copy(_ sender: Any?) { pdfView.copy(sender) }
+  override func find(_ sender: Any?) { pdfView.findInteraction.presentFindNavigator(showingReplace: false) }
+  override func findNext(_ sender: Any?) { pdfView.findInteraction.findNext() }
+  override func findPrevious(_ sender: Any?) { pdfView.findInteraction.findPrevious() }
+
+  /// The search field, or the chat. The PDF's own view counts as text too, but nothing is typed there.
+  private var textHasKeys: Bool {
+    guard let v = UIResponder.first as? UIView, v is UITextInput else { return false }
+    return !v.isDescendant(of: pdfView)
+  }
+
+  @objc private func escapeKey() {
+    if liveMarks.draft != nil { liveMarks.cancel() } else if !liveMarks.closeBubble() { tool = .ask }
+  }
+
+  func toolsMenu() -> [UIMenuElement] {
+    let tools = picks(live: live != nil).map { key, p in
+      let (name, icon) = Self.look(p)
+      return UIAction(title: "\(name) (\(key.uppercased()))", image: UIImage(systemName: icon), state: p == picked ? .on : .off) { [weak self] _ in
+        self?.picked = p
+      }
+    }
+    let colors = Self.colors.map { c in
+      UIAction(title: c.capitalized, image: UIImage(systemName: "circle.fill")?.withTintColor(Self.uiColor(c), renderingMode: .alwaysOriginal),
+               state: c == color ? .on : .off) { [weak self] _ in self?.color = c }
+    }
+    let widths = UIMenu(title: "Pen Width", image: UIImage(systemName: "lineweight"), children: Self.inkWidths.map { w in
+      UIAction(title: w.formatted(), image: Self.line(w), state: w == inkWidth ? .on : .off) { [weak self] _ in self?.inkWidth = w }
+    })
+    let roomy = UIAction(title: "Room to Write Beside Pages", image: UIImage(systemName: "arrow.left.and.right.square"),
+                         state: room ? .on : .off) { [weak self] _ in self?.room.toggle() }
+    let looks: [(LineGuide.Look, String)] = [(.off, "Off"), (.ruler, "Ruler"), (.window, "Dim Around Line")]
+    let follows: [(LineGuide.Follow, String)] = [(.drag, "Drag It"), (.hover, Self.mac ? "Follow the Mouse" : "Follow the Pencil")]
+    let line = UIMenu(title: "Line Guide", image: UIImage(systemName: "text.line.first.and.arrowtriangle.forward"), children: [
+      UIMenu(options: .displayInline, children: looks.map { l, name in
+        UIAction(title: name, state: guide.look == l ? .on : .off) { [weak self] _ in self?.guide.look = l }
+      }),
+      UIMenu(options: .displayInline, children: follows.map { f, name in
+        UIAction(title: name, state: guide.follow == f ? .on : .off) { [weak self] _ in self?.guide.follow = f }
+      }),
+    ])
+    return [UIMenu(options: .displayInline, children: tools), UIMenu(options: .displayInline, children: colors),
+            UIMenu(options: .displayInline, children: [widths, roomy, line])]
+  }
+
+  /// The Pencil's double tap and squeeze do what the person chose for them in Settings > Apple Pencil: switch to the
+  /// Eraser and back, go back to the tool before, or show the palette (where the Pencil hovers, else under Tools).
+  func pencilInteraction(_ i: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
+    pencil(UIPencilInteraction.preferredTapAction, at: tap.hoverPose?.location)
+  }
+
+  func pencilInteraction(_ i: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+    guard squeeze.phase == .ended else { return }
+    pencil(UIPencilInteraction.preferredSqueezeAction, at: squeeze.hoverPose?.location)
+  }
+
+  func pencil(_ action: UIPencilPreferredAction, at p: CGPoint?) {
+    if let open = presentedViewController as? ToolPalette { return open.dismiss(animated: true) }   // a second squeeze closes it
+    switch action {
+    case .ignore, .runSystemShortcut: return   // the system runs the shortcut itself
+    case .switchEraser: if tool == .eraser { history.back(); toolChanged() } else { tool = .eraser }
+    case .switchPrevious: history.back(); toolChanged()
+    default: showPalette(at: p)   // the contextual palette, the colours, the ink's attributes: all in the palette
+    }
+  }
+
+  func showPalette(at p: CGPoint?) {
+    guard presentedViewController == nil else { return }
+    let palette = ToolPalette(self)
+    if let p {
+      palette.popoverPresentationController?.sourceView = view
+      palette.popoverPresentationController?.sourceRect = CGRect(origin: p, size: .zero)
+    } else {
+      palette.popoverPresentationController?.sourceItem = toolsItem
+    }
+    present(palette, animated: true)
+  }
+
+  /// A highlighter's colour; `ink`: the pen's, darker, so writing reads on white.
+  static func uiColor(_ name: String, ink: Bool = false) -> UIColor {
+    let k = ink ? 0.6 : 1.0
+    switch name {
+    case "green": return UIColor(red: 0.45 * k, green: 0.85 * k, blue: 0.4 * k, alpha: 1)
+    case "pink": return UIColor(red: 1 * k, green: 0.5 * k, blue: 0.7 * k, alpha: 1)
+    case "blue": return UIColor(red: 0.4 * k, green: 0.65 * k, blue: 1 * k, alpha: 1)
+    default: return UIColor(red: 1 * k, green: 0.85 * k, blue: 0.2 * k, alpha: 1)
+    }
+  }
+
+  /// Box mode: one finger draws the next box, two fingers scroll and pinch. It turns itself off after a box, except
+  /// on the Mac.
+  var boxMode = false {
+    didSet {
+      assert(scrollPan != nil, "PDFKit's scroll view moved: two fingers would not scroll in Box mode")
+      fingerPan.isEnabled = boxMode
+      // on the Mac a mouse drag annotates in the other tools, so there too it must not also scroll
+      scrollPan?.minimumNumberOfTouches = boxMode || (live != nil && liveShape != nil) || (Self.mac && picked != .tool(.ask)) || Self.fingerPencil ? 2 : 1
+      boxItem.isSelected = boxMode || liveShape == .box
+    }
+  }
+
+  // ponytail: PDFKit's own scroll view, found by type; PDFView has no API for it. Recheck after each iPadOS update.
+  var scrollPan: UIPanGestureRecognizer? {
+    (pdfView.subviews.first { $0 is UIScrollView } as? UIScrollView)?.panGestureRecognizer
+  }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = .systemBackground
+    pdfView.autoScales = true
+    pdfView.displayMode = .singlePageContinuous
+    pdfView.isFindInteractionEnabled = true
+    pdfView.pageOverlayViewProvider = marks
+    marks.undo = undo
+    NotificationCenter.default.addObserver(forName: .PDFViewScaleChanged, object: pdfView, queue: .main) { [weak self] _ in
+      guard let self else { return }
+      marks.scale = pdfView.scaleFactor
+      guide.update()
+      liveMarks.place()
+      texts.place()
+    }
+    marks.onOpen = { [weak self] id, _ in
+      guard let self, let pdf = current?.id, let q = store.load(pdf).first(where: { $0.id == id }) else { return }
+      openChat(q)
+    }
+    sidebar.onPick = { [weak self] q in
+      guard let self, let page = pdfView.document?.page(at: q.page) else { return }
+      pdfView.go(to: page)
+      marks.onOpen(q.id, page)
+    }
+    sidebar.edits = { [weak self] in self?.editor?.talks ?? [] }
+    sidebar.onEdit = { [weak self] in self?.openTalk($0.id) }
+    sidebar.onUndo = { [weak self] in self?.editor?.undo($0) }
+    marks.onChange = { [weak self] in self?.sidebar.reload() }
+    marks.onWrite = { [weak self] page in self?.editor?.wrote(page); self?.editor?.moved() }
+    marks.onHighlightTap = { [weak self] h, v in self?.editHighlight(h, from: v) }
+    marks.onInk = { [weak self] page, data in
+      guard let self, let pdf = current?.id else { return }
+      try? annotations.saveInk(PageInk(page: page, data: data), pdf)
+    }
+    marks.onLiveTap = { [weak self] id in self?.liveMarks.tapped(id) }
+    panel.onMessage = { [weak self] in self?.handle($0) }
+    setUpColumn()
+
+    for (g, types) in [(pencilPan, Self.pencilTypes), (fingerPan, [.direct, .indirectPointer])] {
+      g.allowedTouchTypes = types.map { $0.rawValue as NSNumber }
+      g.maximumNumberOfTouches = 1
+      g.addTarget(self, action: #selector(drawBox))
+      pdfView.addGestureRecognizer(g)
+    }
+    fingerPan.isEnabled = false
+    fingerPan.wins = true
+    highlightPan.allowedTouchTypes = (Self.pencilTypes + [.indirectPointer]).map { $0.rawValue as NSNumber }
+    highlightPan.maximumNumberOfTouches = 1
+    highlightPan.wins = true   // else PDFKit's own text selection (handles, loupe, menu) took over the drag as well
+    highlightPan.isEnabled = false
+    highlightPan.addTarget(self, action: #selector(dragHighlight))
+    pdfView.addGestureRecognizer(highlightPan)
+    inkPan.allowedTouchTypes = highlightPan.allowedTouchTypes
+    inkPan.wins = Self.mac || Self.fingerPencil   // so the UI tests draw the way the Mac's mouse does
+    inkPan.isEnabled = false
+    inkPan.delegate = self   // with the canvas's own drawing, not instead of it
+    inkPan.addTarget(self, action: #selector(eraseHighlights))
+    pdfView.addGestureRecognizer(inkPan)
+    laserPan.allowedTouchTypes = highlightPan.allowedTouchTypes
+    laserPan.maximumNumberOfTouches = 1
+    laserPan.wins = true   // the laser only points: it never selects text, even with the Pencil held still
+    laserPan.isEnabled = false
+    laserPan.addTarget(self, action: #selector(pointLaser))
+    pdfView.addGestureRecognizer(laserPan)
+    liveMarks.pan.maximumNumberOfTouches = 1
+    liveMarks.pan.wins = true
+    liveMarks.pan.isEnabled = false
+    pdfView.addGestureRecognizer(liveMarks.pan)
+    texts.pan.allowedTouchTypes = (Self.pencilTypes + [.direct, .indirectPointer]).map { $0.rawValue as NSNumber }
+    texts.pan.delegate = self
+    pdfView.addGestureRecognizer(texts.pan)
+    for g in [pencilPan, fingerPan, highlightPan, inkPan, laserPan, liveMarks.pan] { g.addTarget(self, action: #selector(keysAfterDrag)) }
+    view.addSubview(laser)
+    boxView.layer.borderColor = UIColor.systemBlue.cgColor
+    boxView.layer.borderWidth = 2
+    boxView.backgroundColor = .systemBlue.withAlphaComponent(0.08)
+    boxView.isUserInteractionEnabled = false
+    boxView.isHidden = true
+    pdfView.addSubview(boxView)
+    pdfView.addSubview(guide)
+
+    thumbs.layoutMode = .horizontal
+    thumbs.thumbnailSize = CGSize(width: 44, height: 58)
+    thumbs.backgroundColor = .secondarySystemBackground
+    thumbs.isHidden = true
+    note.numberOfLines = 0
+    note.textAlignment = .center
+    note.textColor = .secondaryLabel
+    note.accessibilityIdentifier = "note"
+    for v in [thumbs, note, editBar] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+    view.insertSubview(editBar, belowSubview: column)   // where the column covers the page, not over the chat's own buttons
+    let g = view.safeAreaLayoutGuide
+    NSLayoutConstraint.activate([
+      thumbs.leadingAnchor.constraint(equalTo: g.leadingAnchor), thumbs.trailingAnchor.constraint(equalTo: g.trailingAnchor),
+      thumbs.bottomAnchor.constraint(equalTo: g.bottomAnchor), thumbs.heightAnchor.constraint(equalToConstant: 76),
+      note.centerXAnchor.constraint(equalTo: g.centerXAnchor), note.centerYAnchor.constraint(equalTo: g.centerYAnchor),
+      note.widthAnchor.constraint(lessThanOrEqualTo: g.widthAnchor, multiplier: 0.7),
+      editBar.centerXAnchor.constraint(equalTo: pdfView.centerXAnchor), editBar.topAnchor.constraint(equalTo: g.topAnchor, constant: 8),
+      editBar.widthAnchor.constraint(lessThanOrEqualTo: pdfView.widthAnchor, multiplier: 0.8),
+    ])
+
+    // A tap on the page hides or shows the bars, unless it is the tap that clears a selection; while the column is
+    // open, a tap or a click on the page closes it instead.
+    barsTap.allowedTouchTypes = [UITouch.TouchType.direct.rawValue as NSNumber]
+    click.allowedTouchTypes = [UITouch.TouchType.indirectPointer.rawValue as NSNumber]
+    pageTap.allowedTouchTypes = [UITouch.TouchType.direct, .pencil, .indirectPointer].map { $0.rawValue as NSNumber }
+    for g in [barsTap, click, pageTap] { g.delegate = self; pdfView.addGestureRecognizer(g) }
+    barsTap.require(toFail: pageTap)   // a tap on a box opens it and leaves the bars and the column alone
+    click.require(toFail: pageTap)
+    if Self.mac { boxMode = true } else {
+      let pencil = UIPencilInteraction()
+      pencil.delegate = self
+      view.addInteraction(pencil)
+    }
+
+    barItems = [   // the first is the rightmost, above the column
+      UIBarButtonItem(title: "Questions", image: UIImage(systemName: "list.bullet"), primaryAction: UIAction { [weak self] _ in
+        guard let self else { return }
+        setColumn(!columnOpen)
+      }),
+      boxItem,
+      toolsItem,
+      undoItem,
+      UIBarButtonItem(title: "Find", image: UIImage(systemName: "magnifyingglass"), primaryAction: UIAction { [weak self] _ in
+        self?.pdfView.findInteraction.presentFindNavigator(showingReplace: false)
+      }),
+      UIBarButtonItem(title: "Pages", image: UIImage(systemName: "square.grid.3x1.below.line.grid.1x2"),
+                      primaryAction: UIAction { [weak self] _ in self?.showPages(self?.thumbs.isHidden == true) }),
+      CheatSheet.button(),
+    ]
+    showBarItems()
+  }
+
+  // MARK: edit mode
+
+  var barItems: [UIBarButtonItem] = []
+  let editBar = EditBar()
+  /// Set while a document the relay builds is shown: the pen's marks on it are edits (`Editor`).
+  var editor: Editor? {
+    didSet {
+      guard editor !== oldValue else { return }
+      editBar.isHidden = true
+      showBarItems()
+    }
+  }
+  /// In a narrow window UIKit puts what does not fit behind "…", from the right: there the list button and Send come first, on
+  /// the left.
+  func showBarItems() {
+    let send = editor == nil ? [] : [sendItem]
+    navigationItem.rightBarButtonItems = traitCollection.horizontalSizeClass == .compact
+      ? (barItems[..<1] + send + barItems[1...]).reversed() : barItems[..<4] + send + barItems[4...]
+  }
+  /// Kept once made: an edit may still be under way when its document is opened again.
+  var editors: [String: Editor] = [:]
+  lazy var sendItem = UIBarButtonItem(title: "Send Marks", image: UIImage(systemName: "paperplane"), primaryAction: UIAction { [weak self] _ in
+    self?.editor?.sendAll()
+  }, menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in done(self?.editor?.menu() ?? []) }]))
+
+  func findEditor(_ document: String) -> Editor? {
+    if let e = editors[document] { return e }
+    guard let relay = Self.relay else { return nil }
+    let e = Editor(document, reader: self, relay: EditRelay(base: relay, session: Self.session))
+    editors[document] = e
+    return e
+  }
+
+  /// Opens a document the relay builds: the last build at once if there is one here (`Editor.opened` then asks for a newer
+  /// one), else after the relay has sent it.
+  func openDocument(_ document: String, name: String? = nil) {
+    let id = documentID(document), file = Editor.file(id), name = name ?? documentName(document)
+    func go() { load(file, name: name, bookmark: nil, ownFile: file.lastPathComponent, scoped: false, document: document) }
+    if FileManager.default.fileExists(atPath: file.path) { return go() }
+    guard let relay = Self.relay else { return say("Editing needs the relay (MARGIN_RELAY).") }
+    say("Building \(name)…")
+    Task {
+      do {
+        try await EditRelay(base: relay, session: Self.session).pdf(document).write(to: file, options: .atomic)
+        if navigationController != nil, current == nil { go() }   // still waiting for it, not back in the library or reading
+      } catch { say(error is AskError ? Self.plain(error) : "Could not open \(name): \(error.localizedDescription)") }
+    }
+  }
+
+  /// The page in the middle of the view, from 0.
+  var middlePage: Int? {
+    guard let doc = pdfView.document, let p = pdfView.page(for: CGPoint(x: pdfView.bounds.midX, y: pdfView.bounds.midY), nearest: true)
+    else { return nil }
+    return doc.index(for: p)
+  }
+
+  /// The person is writing (or has just stopped), scrolling or zooming.
+  var busy: Bool {
+    let sv = scrollPan?.view as? UIScrollView
+    return marks.writing || texts.typing || liveMarks.drawing || Date().timeIntervalSince(marks.lastWrite) < 1.5
+      || sv.map { $0.isTracking || $0.isDecelerating || $0.isZooming } ?? false
+  }
+
+  /// What belongs to the pages of a document that was built again moves along with them, in the saved files: its ink and
+  /// texts (less those `gone` says were acted on, by `Editor.key`), highlights and questions. Returns the pages that have ink or
+  /// texts now.
+  @discardableResult func movePages(id: String, map to: (Int) -> Int, gone: (Int, String) -> Bool = { _, _ in false }) -> Set<Int> {
+    let saved = annotations.load(id)
+    var ink: [Int: PKDrawing] = [:]
+    for (p, i) in saved.ink.sorted(by: { $0.key < $1.key }) {
+      guard var d = try? PKDrawing(data: i.data) else { continue }
+      d.strokes.removeAll { gone(p, Editor.key($0)) }
+      if !d.strokes.isEmpty { ink[to(p)] = ink[to(p)].map { $0.appending(d) } ?? d }
+    }
+    for p in Set(saved.ink.keys).union(ink.keys) {
+      let d = ink[p]?.dataRepresentation() ?? Data()
+      if d != (saved.ink[p]?.data ?? Data()) { try? annotations.saveInk(PageInk(page: p, data: d), id) }
+    }
+    for var h in saved.highlights where to(h.page) != h.page {
+      h.page = to(h.page); h.updatedAt = Date()
+      try? annotations.save(h, id)
+    }
+    var marked = Set(ink.keys)
+    for var t in saved.texts {
+      if gone(t.page, Editor.key(t)) { try? annotations.delete(t, id); continue }
+      marked.insert(to(t.page))
+      if to(t.page) == t.page { continue }
+      t.page = to(t.page); t.updatedAt = Date()
+      try? annotations.save(t, id)
+    }
+    for var e in saved.edits where to(e.page) != e.page {
+      e.page = to(e.page); e.updatedAt = Date()
+      try? annotations.save(e, id)
+    }
+    for var q in store.load(id) where to(q.page) != q.page {
+      q.page = to(q.page); q.updatedAt = Date()
+      try? store.save(q, id)
+    }
+    return marked
+  }
+
+  // MARK: live slides
+
+  /// Set while a deck that a Claude Code session on this Mac rebuilds is shown (`LiveDeck`).
+  var live: LiveDeck? {
+    didSet {
+      guard live !== oldValue else { return }
+      oldValue?.close()
+      editBar.isHidden = true
+      liveShape = nil
+      liveMarks.reset()
+    }
+  }
+  /// On the Mac only, where the session is; the UI tests' `-live` turns it on in the simulator.
+  static var canBeLive = mac
+  lazy var liveMarks = LiveMarks(self)
+  lazy var texts = TextTool(self)
+
+  func openLive(_ id: String) {
+    let folder = LiveFolder(LiveDeck.root.appendingPathComponent(id))
+    let name = recents.list.first { $0.id == id }?.name ?? folder.info().map { documentName($0.main) } ?? "Slides"
+    guard !FileManager.default.fileExists(atPath: folder.pdf.path) else {
+      return load(folder.pdf, name: name, bookmark: nil, ownFile: nil, scoped: false, live: id)
+    }
+    unbuilt = id
+    Task {   // until its first build, or until the person goes back
+      while unbuilt == id, !FileManager.default.fileExists(atPath: folder.pdf.path) {
+        let info = folder.info()
+        say("\(name) has not been built yet." + (info?.error.map { "\n\nThe deck does not build:\n\($0.prefix(800))" }
+          ?? (LiveDeck.hears(info) ? "" : " No Claude Code session is building it: type /live there.")))
+        try? await Task.sleep(for: .milliseconds(500))
+      }
+      if unbuilt == id { unbuilt = nil; openLive(id) }
+    }
+  }
+  /// A live deck that was opened before its first build, and is waited for.
+  private var unbuilt: String?
+
+  /// Something is being typed at a mark or on the page: a new build waits, and letters are letters.
+  var typing: Bool { liveMarks.typing || texts.typing }
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    becomeFirstResponder()   // the letters pick tools
+  }
+
+  /// A new build of the shown document takes its place, at the same place; `page`: where each old page is now. The open
+  /// question and an answer being written move along.
+  func replace(_ doc: PDFDocument, page: (Int) -> Int) {
+    guard let id = current?.id else { return }
+    show(doc, title: title ?? "")
+    recents.update(id) { $0.page = page($0.page) }
+    if let c = chat { chat?.page = page(c.page) }
+    if let r = run, r.pdf == id { r.q.page = page(r.q.page) }
+    if let r = recents.list.first(where: { $0.id == id }) { fill(r) }
+  }
+
+  /// What was saved for the PDF just shown: its questions, highlights, ink and place.
+  func fill(_ r: Recent) {
+    current = r
+    marks.questions = store.load(r.id)
+    let a = annotations.load(r.id)
+    marks.highlights = a.highlights
+    marks.texts = a.texts
+    marks.ink = a.ink.mapValues(\.data)
+    restore(r)
+    editor = r.document.flatMap { findEditor($0) }
+    if live?.id != r.live { live = r.live.map { LiveDeck($0, folder: LiveFolder(LiveDeck.root.appendingPathComponent($0)), reader: self) } }
+  }
+
+  /// Back to the library: keep the place, and show nothing of this PDF the next time the reader is pushed.
+  override func viewWillDisappear(_ animated: Bool) {
+    super.viewWillDisappear(animated)
+    texts.end()
+    savePlace()
+    marks.flush()
+    if isMovingFromParent { editor?.leave(); liveMarks.leave() }
+  }
+
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    guard isMovingFromParent else { return }
+    setColumn(false, animated: false)
+    if editor != nil { editor = nil; tool = .ask }   // the pen was edit mode's choice
+    live = nil
+    unbuilt = nil
+    current = nil
+    marks.questions = []
+    marks.highlights = []
+    marks.texts = []
+    marks.ink = [:]
+    pdfView.document = nil
+    title = nil
+  }
+
+  // MARK: bars
+
+  func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+    g !== edgePan && g !== columnPan && g !== gripPan
+  }
+
+  /// A tap that stops a gliding scroll only stops it: it neither toggles the bars nor closes the column.
+  func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    if g === columnPan, touch.view?.isDescendant(of: grip) == true { return false }   // the grip moves the edge instead
+    if g === texts.pan { return marks.text(at: touch.location(in: pdfView), in: pdfView) != nil }   // elsewhere a finger scrolls
+    // in Pen the Pencil writes: a dot over a box or a highlight is ink, not a tap (a finger tap still opens them)
+    if g === pageTap, tool == .pen, touch.type == .pencil || (Self.fingerPencil && touch.type == .direct) { return false }
+    return (g === pageTap || !(touch.view is PageMarks.Mark || touch.view is PageMarks.Shade)) && !(g is UITapGestureRecognizer && (scrollPan?.view as? UIScrollView)?.isDecelerating == true)
+  }
+
+  func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+    if g === edgePan || g === gripPan || g === texts.pan { return true }
+    if g === pageTap { return tool == .text || texts.typing || marks.hit(at: g.location(in: pdfView), in: pdfView) != nil }
+    if g === columnPan {   // only a drag to the right; up and down scroll the list or the chat
+      let v = columnPan.velocity(in: view)
+      return v.x > abs(v.y)
+    }
+    return (!(boxMode || (live != nil && liveShape != nil)) || g === click) && (pdfView.currentSelection?.string ?? "").isEmpty
+  }
+
+  /// The page's and the column's own scrolling wait until a drag is known not to move the column, or a text.
+  func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+    (g === texts.pan && other === scrollPan) || (g === edgePan || g === columnPan) && other is UIPanGestureRecognizer && other !== edgePan && other !== columnPan
+      && other !== gripPan
+  }
+
+  /// A tap on a question's box opens it, in every tool and with a finger, the Pencil or the pointer (in Pen, not the
+  /// Pencil: there it writes). A tap on a highlight offers its colours and Delete; with the Eraser it deletes it at
+  /// once. PDFKit's own single taps (links) wait until it fails, so a tap on a box over a link only opens the box.
+  lazy var pageTap = UITapGestureRecognizer(target: self, action: #selector(tapPage))
+
+  @objc func tapPage(_ g: UITapGestureRecognizer) {
+    let p = g.location(in: pdfView), hit = marks.hit(at: p, in: pdfView)
+    if texts.typing { return texts.end() }   // this click only ends it
+    if tool == .text { return texts.tap(at: p) }
+    if let v = hit as? PageText {
+      if tool == .eraser { changeTexts(remove: [v.box], name: "Erase Text") } else { texts.open(v.box) }
+    } else if let b = hit as? LiveBubble {
+      b.onTap()
+    } else if let m = hit as? PageMarks.Mark {
+      m.onTap()
+    } else if let v = hit as? PageMarks.Shade {
+      if tool == .eraser { changeHighlights(remove: [v.highlight], name: "Erase Highlight") } else { v.onTap() }
+    }
+  }
+
+  @objc func toggleBars() {
+    if liveMarks.closeBubble() { return }
+    if columnOpen { return setColumn(false) }
+    guard let nav = navigationController else { return }
+    let hide = !nav.isNavigationBarHidden
+    holdY = (scrollPan?.view as? UIScrollView)?.contentOffset.y
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.holdY = nil }
+    nav.setNavigationBarHidden(hide, animated: true)
+    if hide { showPages(false) }
+    setNeedsStatusBarAppearanceUpdate()
+  }
+
+  /// The strip of page thumbnails is tied to the PDF only while it shows. Hidden but tied, its layout went to the page
+  /// its scrubber held, and the PDF jumped a page at a time, several pages in a row, while scrolling and just after
+  /// opening (PDFKit's `PDFIconsView _updateScrubberForPageIndex:goToPage:`; iPadOS 27.2 simulator).
+  func showPages(_ on: Bool) {
+    thumbs.pdfView = on ? pdfView : nil
+    thumbs.isHidden = !on
+  }
+
+  override var prefersStatusBarHidden: Bool { navigationController?.isNavigationBarHidden ?? false }
+
+  // MARK: opening
+
+  static var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
+
+  /// Every way in ends here. A copy handed over (Mail; `inPlace` false) moves into the app's documents; a file opened
+  /// in place is remembered by bookmark.
+  func open(_ url: URL, inPlace: Bool) {
+    if inPlace {
+      let ok = url.startAccessingSecurityScopedResource()
+      load(url, name: Self.name(url), bookmark: try? url.bookmarkData(), ownFile: nil, scoped: ok)
+    } else {
+      let fm = FileManager.default
+      var dest = Self.documents.appendingPathComponent(url.lastPathComponent)
+      var n = 2
+      while fm.fileExists(atPath: dest.path) {
+        dest = Self.documents.appendingPathComponent("\(Self.name(url)) \(n).pdf"); n += 1
+      }
+      do { try fm.moveItem(at: url, to: dest) } catch {
+        do { try fm.copyItem(at: url, to: dest) } catch { return say("Could not keep a copy of \(Self.name(url)).") }
+      }
+      load(dest, name: Self.name(dest), bookmark: nil, ownFile: dest.lastPathComponent, scoped: false)
+    }
+  }
+
+  /// From this device's own file if it is there, else from the shared folder's copy (a paper from the other device, or
+  /// one whose file went away here).
+  func open(_ r: Recent) {
+    let quiet = reopening
+    reopening = false
+    if let d = r.document { return openDocument(d, name: r.name) }
+    if let l = r.live { return openLive(l) }
+    if let f = r.ownFile, FileManager.default.fileExists(atPath: Self.documents.appendingPathComponent(f).path) {
+      load(Self.documents.appendingPathComponent(f), name: r.name, bookmark: nil, ownFile: f, scoped: false, from: r, quiet: quiet)
+    } else if let b = r.bookmark, case var stale = false, let url = try? URL(resolvingBookmarkData: b, bookmarkDataIsStale: &stale) {
+      let ok = url.startAccessingSecurityScopedResource()
+      load(url, name: r.name, bookmark: stale ? (try? url.bookmarkData()) ?? b : b, ownFile: nil, scoped: ok, from: r, quiet: quiet)
+    } else if let m = mirrored(r.id) {
+      load(m, name: r.name, bookmark: nil, ownFile: nil, scoped: false)   // a failure here removes nothing
+    } else if r.ownFile != nil || r.bookmark != nil {
+      gone(r, quiet: quiet)
+    } else {
+      say("\(r.name) is not in the shared folder yet. Open it once on the device that has it.")
+    }
+  }
+
+  // MARK: the shared folder's copies of the PDFs
+
+  /// `<shared folder>/PDFs/<pdfID>.pdf`: a copy of every PDF in the library, so the other device can open it.
+  func mirrorURL(_ id: String) -> URL? { store.shared?.appendingPathComponent("PDFs/\(id).pdf") }
+
+  /// The copy, if it is there, or iCloud's placeholder for it (reading it through a coordinator downloads it).
+  func mirrored(_ id: String) -> URL? {
+    guard let m = mirrorURL(id) else { return nil }
+    let placeholder = m.deletingLastPathComponent().appendingPathComponent(".\(m.lastPathComponent).icloud")
+    let fm = FileManager.default
+    return fm.fileExists(atPath: m.path) || fm.fileExists(atPath: placeholder.path) ? m : nil
+  }
+
+  /// Writes the copy once, off the main thread; a PDF is never changed, so a copy there is never written again. A
+  /// shared folder that is gone is not made.
+  func mirror(_ id: String, _ data: Data) {
+    guard let shared = store.shared, let dest = mirrorURL(id), mirrored(id) == nil else { return }
+    DispatchQueue.global(qos: .utility).async {
+      let fm = FileManager.default
+      guard fm.fileExists(atPath: shared.path) else { return }
+      try? fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+      var err: NSError?
+      NSFileCoordinator().coordinate(writingItemAt: dest, options: [], error: &err) { u in try? data.write(to: u) }
+    }
+  }
+
+  /// Copies every paper of the library that has no copy there yet: at launch, and when a folder is picked.
+  func mirrorAll() {
+    guard store.shared != nil else { return }
+    // a document comes from the relay on every device, and a live deck stays on this Mac
+    for r in recents.list where r.document == nil && r.live == nil && mirrored(r.id) == nil {
+      var url: URL?
+      if let f = r.ownFile { url = Self.documents.appendingPathComponent(f) }
+      else if let b = r.bookmark, case var stale = false { url = try? URL(resolvingBookmarkData: b, bookmarkDataIsStale: &stale) }
+      guard let url else { continue }
+      let ok = r.bookmark != nil && url.startAccessingSecurityScopedResource()
+      DispatchQueue.global(qos: .utility).async { [self] in
+        var data: Data?, err: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &err) { u in data = try? Data(contentsOf: u) }
+        if ok { url.stopAccessingSecurityScopedResource() }
+        DispatchQueue.main.async { [self] in if let data { mirror(r.id, data) } }
+      }
+    }
+  }
+
+  static func name(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent }
+
+  /// A change to the entry of the next PDF opened, made before it is shown (Carrel opens a slide's page). Used once:
+  /// taken by the next `load`, even one that fails.
+  var adjust: ((inout Recent) -> Void)?
+
+  /// Reads through `NSFileCoordinator`, off the main thread: a file still in iCloud downloads first.
+  /// `document`: it is that document's build, so its key is the document's, not the PDF's own. `live`: a live deck's, by its folder.
+  func load(_ url: URL, name: String, bookmark: Data?, ownFile: String?, scoped ok: Bool, from: Recent? = nil, quiet: Bool = false,
+            document: String? = nil, live folder: String? = nil) {
+    let adjust = self.adjust
+    self.adjust = nil
+    unbuilt = nil
+    let downloading = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?
+      .ubiquitousItemDownloadingStatus.map { $0 != .current } ?? false
+    if downloading { say("Downloading \(name)…") }
+    DispatchQueue.global(qos: .userInitiated).async {
+      var doc: PDFDocument?, data: Data?, err: NSError?, id: String?, pages: [LiveDeck.Page] = []
+      NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &err) { u in
+        doc = PDFDocument(url: u)
+        data = try? Data(contentsOf: u, options: .mappedIfSafe)
+        // A PDF without its own ID is hashed: here, not on the main thread. A locked one waits for its password.
+        if let doc, let data, !doc.isLocked { id = pdfID(doc.documentRef!, data: data) }
+        if folder != nil, let data { pages = LiveDeck.pages(data) ?? [] }
+      }
+      DispatchQueue.main.async { [self] in
+        guard let doc, let data else {
+          if ok { url.stopAccessingSecurityScopedResource() }
+          if let from { return gone(from, quiet: quiet) }
+          return say("Could not open \(name).")
+        }
+        unlock(doc, name: name) { [self] in
+          let id = folder ?? document.map(documentID) ?? id ?? pdfID(doc.documentRef!, data: data)
+          if let old = recents.list.first(where: { $0.id == id })?.ownFile, old != ownFile {   // one copy is enough
+            try? FileManager.default.removeItem(at: Self.documents.appendingPathComponent(old))
+          }
+          if let s = scoped, s != url { s.stopAccessingSecurityScopedResource() }
+          scoped = ok ? url : nil
+          var new = Recent(id: id, name: name, bookmark: bookmark, ownFile: ownFile)
+          new.document = document
+          new.live = folder
+          var r = recents.opened(new)
+          if let adjust {
+            recents.update(id, adjust)
+            r = recents.list.first { $0.id == id } ?? r
+          }
+          if folder != nil, !pages.isEmpty {   // built again while it was closed: its marks and place follow
+            if live?.id == id { liveMarks.leave(); savePlace(); marks.flush(); live = nil }
+            let to = LiveDeck.catchUp(id, pages, self)
+            recents.update(id) { $0.page = to($0.page) }
+            r = recents.list.first { $0.id == id } ?? r
+          }
+          if document == nil, folder == nil { mirror(id, data) }
+          show(doc, title: r.name)
+          fill(r)
+          if let editor {
+            tool = .pen
+            editor.opened()
+          }
+          if let live {
+            tool = .ask
+            live.opened(data, pages)
+            becomeFirstResponder()
+          }
+        }
+      }
+    }
+  }
+
+  /// A password-protected PDF asks until it opens or the person cancels.
+  func unlock(_ doc: PDFDocument, name: String, then: @escaping () -> Void) {
+    guard doc.isLocked else { return then() }
+    let a = UIAlertController(title: "\(name) is locked", message: "Enter its password.", preferredStyle: .alert)
+    a.addTextField { $0.isSecureTextEntry = true; $0.accessibilityIdentifier = "password" }
+    a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [self] _ in say("\(name) is locked.") })
+    a.addAction(UIAlertAction(title: "Open", style: .default) { [self] _ in
+      doc.unlock(withPassword: a.textFields?.first?.text ?? "")
+      unlock(doc, name: name, then: then)
+    })
+    present(a, animated: true)
+  }
+
+  /// Set just before the PDF opened last is opened at launch: if it cannot be read then (offline, not downloaded), the
+  /// app goes back to the library and removes nothing the person did not open by hand (a removal reaches every device).
+  var reopening = false
+
+  /// A file that is gone: say so, drop it from the library and go back there.
+  func gone(_ r: Recent, quiet: Bool = false) {
+    if quiet {   // after the push that follows the launch's open
+      DispatchQueue.main.async { [self] in navigationController?.popToRootViewController(animated: false) }
+      return
+    }
+    recents.remove(r.id)
+    let a = UIAlertController(title: "\(r.name) was moved or deleted", message: nil, preferredStyle: .alert)
+    a.addAction(UIAlertAction(title: "OK", style: .default) { [self] _ in navigationController?.popViewController(animated: true) })
+    DispatchQueue.main.async { [self] in present(a, animated: true) }
+  }
+
+  func say(_ text: String) {
+    note.text = text
+    note.isHidden = false
+  }
+
+  func show(_ doc: PDFDocument, title: String) {
+    liveMarks.leave()
+    texts.end()   // while `current` still names its PDF
+    savePlace()
+    marks.flush()   // to the PDF it was drawn on: `current` still names it
+    showPages(false)   // a strip left open from the last PDF would move this one as it opens
+    current = nil
+    note.isHidden = true
+    undo.removeAllActions()   // its steps belong to the last PDF's pages
+    undoChanged()
+    boxes = [:]
+    setRoom(doc, room)
+    pdfView.document = doc
+    marks.scale = pdfView.scaleFactor
+    self.title = title
+    // The Pencil draws boxes; it never scrolls.
+    scrollPan?.allowedTouchTypes = [UITouch.TouchType.direct, .indirect, .indirectPointer].map { $0.rawValue as NSNumber }
+    // ponytail: PDFKit's double tap (zoom), found by type in its views; it would also hide the bars. Recheck after
+    // iPadOS updates (`testDoubleTapKeepsBars`).
+    func doubleTaps(_ v: UIView) -> [UIGestureRecognizer] {
+      (v.gestureRecognizers ?? []).filter { ($0 as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 }
+        + v.subviews.flatMap(doubleTaps)
+    }
+    doubleTaps(pdfView).forEach { barsTap.require(toFail: $0) }
+    func singleTaps(_ v: UIView) -> [UIGestureRecognizer] {
+      (v.gestureRecognizers ?? []).filter { ($0 as? UITapGestureRecognizer)?.numberOfTapsRequired == 1 }
+        + v.subviews.flatMap(singleTaps)
+    }
+    singleTaps(pdfView).filter { $0 !== barsTap && $0 !== click && $0 !== pageTap }.forEach { $0.require(toFail: pageTap) }
+    scrollPan?.removeTarget(self, action: #selector(lockAxis))
+    scrollPan?.addTarget(self, action: #selector(lockAxis))
+    scrolling = (pdfView.subviews.first { $0 is UIScrollView } as? UIScrollView)?.observe(\.contentOffset) { [weak self] sv, _ in
+      self?.keepAxes(sv)
+      self?.guide.update()
+      self?.liveMarks.place()
+      self?.texts.place()
+      DispatchQueue.main.async { self?.placeChanged() }
+    }
+  }
+
+  // MARK: scrolling
+
+  /// The x a mostly vertical drag started at, kept while the finger is down and while the scroll glides on afterwards.
+  /// PDFKit's scroll view has UIKit's directional lock on already, but a drag that starts about 30 degrees off
+  /// vertical still moved sideways on a page zoomed only a little past the width.
+  var lockedX: CGFloat?
+  /// The y the page stays at while the bars slide in or out. Without it the page jumped by the bars' height: the
+  /// scroll view's top inset follows the bars, and its offset moved with it.
+  var holdY: CGFloat?
+
+  /// Decided once, when a drag begins: more down than across locks it to vertical; anything else pans freely.
+  @objc func lockAxis(_ g: UIPanGestureRecognizer) {
+    guard g.state == .began, let sv = g.view as? UIScrollView else { return }
+    let v = g.velocity(in: sv)   // the translation is still zero here
+    lockedX = abs(v.y) > abs(v.x) ? sv.contentOffset.x : nil
+    holdY = nil
+  }
+
+  /// Called on every change of the scroll view's offset. A pinch drops the lock (zooming moves x on purpose).
+  func keepAxes(_ sv: UIScrollView) {
+    if sv.isZooming { lockedX = nil }
+    if let x = lockedX, sv.isTracking || sv.isDecelerating, sv.contentOffset.x != x { sv.contentOffset.x = x }
+    if let y = holdY, !sv.isTracking {
+      let top = -sv.adjustedContentInset.top
+      let y = min(max(y, top), max(top, sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height))
+      if sv.contentOffset.y != y { sv.contentOffset.y = y }
+    }
+  }
+
+  // MARK: room beside the pages
+
+  /// Room to write beside the pages (Tools menu, kept for next time): each page is shown wider by `roomShare` of its
+  /// width on both sides, white like the page, so the Pencil can write in the margin of a PDF that has none. Only the
+  /// PDF in memory changes (its pages' crop and media boxes); the file is never written. Off by default: it makes the
+  /// page smaller at fit width.
+  static let roomShare: CGFloat = 0.3
+  var room: Bool {
+    get { UserDefaults.standard.bool(forKey: "writingRoom") }
+    set {
+      UserDefaults.standard.set(newValue, forKey: "writingRoom")
+      guard let doc = pdfView.document else { return }
+      marks.flush()   // ink still waiting is in the old room's points
+      keepingPlace {
+        setRoom(doc, newValue)
+        pdfView.layoutDocumentView()
+      }
+      undo.removeAllActions()   // the canvases' steps are in the old room's points
+      undoChanged()
+    }
+  }
+  /// Each page's own crop and media boxes, from before any room was added.
+  var boxes: [Int: (crop: CGRect, media: CGRect)] = [:]
+
+  func setRoom(_ doc: PDFDocument, _ on: Bool) {
+    for i in 0..<doc.pageCount {
+      guard let p = doc.page(at: i) else { continue }
+      let o = boxes[i] ?? (crop: p.bounds(for: .cropBox), media: p.bounds(for: .mediaBox))
+      boxes[i] = o
+      var crop = o.crop
+      if on {   // across the page as shown: a turned page grows along its own height
+        let k = Self.roomShare
+        crop = p.rotation % 180 == 0 ? crop.insetBy(dx: -crop.width * k, dy: 0) : crop.insetBy(dx: 0, dy: -crop.height * k)
+      }
+      p.setBounds(o.media.union(crop), for: .mediaBox)
+      p.setBounds(crop, for: .cropBox)
+    }
+    marks.room = on ? Self.roomShare : 0
+  }
+
+  /// The page itself (without the room) in the PDF view's points: questions and highlights are fractions of it.
+  func shownFrame(_ page: PDFPage) -> CGRect {
+    let crop = pdfView.document.flatMap { boxes[$0.index(for: page)]?.crop } ?? page.bounds(for: .cropBox)
+    return pdfView.convert(crop, from: page)
+  }
+
+  // MARK: place
+
+  /// Saved 1 s after scrolling stops, and when the app goes to the background.
+  func placeChanged() {
+    saveSoon?.cancel()
+    let w = DispatchWorkItem { [weak self] in self?.savePlace() }
+    saveSoon = w
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
+    editor?.moved()
+    #if DEBUG
+    _ = marksProbe
+    _ = answerProbe
+    _ = branchProbe
+    _ = toolProbe
+    _ = pencilProbes
+    _ = laserProbe
+    _ = highlightsProbe
+    _ = textsProbe
+    _ = inkProbe
+    _ = liveProbes
+    placeLabel.text = place().map { String(format: "%d %.0f %.2f", $0.page, $0.y, $0.scale) }
+    #endif
+  }
+
+  /// The page under the top of the view (below the bars) and how far down it the view starts, in the page's points as
+  /// shown, so a turned page works too. Measured from the page's frame, not with `currentDestination` and
+  /// `go(to: PDFDestination)`: those two did not give back the same place.
+  func place() -> (page: Int, y: Double, scale: Double)? {
+    let top = pdfView.safeAreaInsets.top
+    guard let doc = pdfView.document, let page = pdfView.page(for: CGPoint(x: pdfView.bounds.midX, y: top), nearest: true)
+    else { return nil }
+    let frame = pdfView.convert(page.bounds(for: pdfView.displayBox), from: page)
+    let fit = abs(pdfView.scaleFactor - pdfView.scaleFactorForSizeToFit) < 0.01
+    return (doc.index(for: page), Double((top - frame.minY) / pdfView.scaleFactor), fit ? 0 : Double(pdfView.scaleFactor))
+  }
+
+  func savePlace() {
+    guard let id = current?.id, let p = place() else { return }
+    recents.update(id) { $0.page = p.page; $0.y = p.y; $0.scale = p.scale }
+  }
+
+  /// The scale first: changing it moves the page. Fit (0) keeps `autoScales`, so a rotation still fits the width.
+  func restore(_ r: Recent) {
+    guard let page = pdfView.document?.page(at: r.page), let sv = scrollPan?.view as? UIScrollView else { return }
+    view.layoutIfNeeded()
+    if r.scale > 0 { pdfView.scaleFactor = CGFloat(r.scale) } else { pdfView.autoScales = true }
+    pdfView.go(to: page)
+    pdfView.layoutIfNeeded()
+    let frame = pdfView.convert(page.bounds(for: pdfView.displayBox), from: page)
+    sv.contentOffset.y += frame.minY + CGFloat(r.y) * pdfView.scaleFactor - pdfView.safeAreaInsets.top
+  }
+
+  // MARK: Ask Claude in the selection's menu
+
+  override func buildMenu(with builder: UIMenuBuilder) {
+    super.buildMenu(with: builder)
+    guard builder.system == .context else { return }
+    builder.insertChild(UIMenu(options: .displayInline, children: [
+      UICommand(title: "Ask Claude", image: UIImage(systemName: "sparkles"), action: #selector(askSelection)),
+      UICommand(title: "Highlight", image: UIImage(systemName: "highlighter"), action: #selector(highlightSelection)),
+    ]), atStartOfMenu: .root)
+  }
+
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    if [#selector(askSelection), #selector(highlightSelection), #selector(copy(_:))].contains(action) {
+      return !(pdfView.currentSelection?.string ?? "").isEmpty
+    }
+    return super.canPerformAction(action, withSender: sender)
+  }
+
+  @objc func askSelection() {
+    guard let sel = pdfView.currentSelection, let page = sel.pages.first else { return }
+    if live != nil { return liveMarks.ask(sel) }
+    ask(page, pdfView.convert(sel.bounds(for: page), from: page), text: sel.string ?? "")
+  }
+
+  // MARK: highlights
+
+  @objc func highlightSelection() {
+    if let sel = pdfView.currentSelection { highlight(sel, color: highlightColor) }
+  }
+
+  /// One highlight per page the selection touches, one rect per line, in fractions of the page as shown (as `ask`).
+  func highlight(_ sel: PDFSelection, color: String) {
+    guard let doc = pdfView.document else { return }
+    let lines = sel.selectionsByLine()
+    var made: [Highlight] = []
+    for page in sel.pages {
+      let pr = shownFrame(page)
+      let rects = lines.filter { $0.pages.contains(page) }.compactMap { line -> MarkRect? in
+        let c = pdfView.convert(line.bounds(for: page), from: page).intersection(pr)
+        guard !c.isNull, c.width > 0, c.height > 0 else { return nil }
+        return MarkRect(x: (c.minX - pr.minX) / pr.width, y: (c.minY - pr.minY) / pr.height, w: c.width / pr.width, h: c.height / pr.height)
+      }
+      if !rects.isEmpty { made.append(Highlight(page: doc.index(for: page), color: color, rects: rects)) }
+    }
+    changeHighlights(add: made, name: "Highlight")
+    pdfView.clearSelection()
+  }
+
+  /// Every change to highlights goes through here, so each can be undone (and redone) as one step, with the ink's
+  /// strokes in the same list.
+  func changeHighlights(add: [Highlight] = [], remove: [Highlight] = [], name: String) {
+    guard let pdf = current?.id, !(add.isEmpty && remove.isEmpty) else { return }
+    let before = Dictionary(marks.highlights.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    let now = Date()
+    // a later stamp than any copy before, so a highlight brought back wins over its own tombstone everywhere
+    let added = add.map { h -> Highlight in
+      var h = h
+      h.updatedAt = max(now, h.updatedAt.addingTimeInterval(0.002))
+      h.deleted = nil
+      return h
+    }
+    for h in remove { try? annotations.delete(h, pdf) }
+    for h in added { try? annotations.save(h, pdf) }
+    marks.highlights = annotations.load(pdf).highlights
+    // the step back: what was removed or replaced comes back, what is new goes
+    let back = remove + added.compactMap { before[$0.id] }, drop = added.filter { before[$0.id] == nil }
+    undo.registerUndo(withTarget: self) { [pdf] r in
+      guard r.current?.id == pdf else { return }
+      r.changeHighlights(add: back, remove: drop, name: name)
+    }
+    undo.setActionName(name)
+  }
+
+  /// The same for typed texts.
+  func changeTexts(add: [TextBox] = [], remove: [TextBox] = [], name: String) {
+    guard let pdf = current?.id, !(add.isEmpty && remove.isEmpty) else { return }
+    let before = Dictionary(marks.texts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    let added = add.map { t -> TextBox in
+      var t = t
+      t.updatedAt = max(Date(), t.updatedAt.addingTimeInterval(0.002))
+      t.deleted = nil
+      return t
+    }
+    for t in remove { try? annotations.delete(t, pdf) }
+    for t in added { try? annotations.save(t, pdf) }
+    marks.texts = annotations.load(pdf).texts
+    for p in Set((add + remove).flatMap { [$0.page, before[$0.id]?.page ?? $0.page] }) { editor?.wrote(p) }
+    editor?.moved()
+    let back = remove + added.compactMap { before[$0.id] }, drop = added.filter { before[$0.id] == nil }
+    undo.registerUndo(withTarget: self) { [pdf] r in
+      guard r.current?.id == pdf else { return }
+      r.changeTexts(add: back, remove: drop, name: name)
+    }
+    undo.setActionName(name)
+  }
+
+  /// One list of steps for this PDF's annotations: highlights, texts, recolours, deletions and the ink (`PageMarks.step`). The bar's Undo button (Redo on a long press) uses it,
+  /// and so does the system's own Undo wherever it reaches the reader. Emptied when another PDF is shown.
+  let undo = UndoManager()
+  override var undoManager: UndoManager? { undo }
+
+  lazy var undoItem: UIBarButtonItem = {
+    let i = UIBarButtonItem(title: "Undo", image: UIImage(systemName: "arrow.uturn.backward"), primaryAction: UIAction { [weak self] _ in
+      self?.undo.undo()
+    }, menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+      guard let self else { return done([]) }
+      let redo = UIAction(title: undo.canRedo ? "Redo \(undo.redoActionName)" : "Redo", image: UIImage(systemName: "arrow.uturn.forward"),
+                          attributes: undo.canRedo ? [] : .disabled) { [weak self] _ in self?.undo.redo() }
+      done([redo])
+    }]))
+    i.isEnabled = false
+    for n in [Notification.Name.NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange,
+              .NSUndoManagerCheckpoint] {
+      NotificationCenter.default.addObserver(forName: n, object: undo, queue: .main) { [weak self] _ in self?.undoChanged() }
+    }
+    return i
+  }()
+
+  func undoChanged() { undoItem.isEnabled = undo.canUndo || undo.canRedo }
+
+  /// The text between where the drag began and where it is now is selected as it moves, and highlighted when it ends.
+  /// Under 8 points is a slip.
+  @objc func dragHighlight(_ g: BoxPan) {
+    let p = g.location(in: pdfView), s = g.start
+    guard let doc = pdfView.document, let a = pdfView.page(for: s, nearest: true), let b = pdfView.page(for: p, nearest: true)
+    else { return }
+    let sel = doc.selection(from: a, at: pdfView.convert(s, to: a), to: b, at: pdfView.convert(p, to: b))
+    switch g.state {
+    case .began, .changed: pdfView.setCurrentSelection(sel, animate: false)
+    case .ended:
+      if hypot(p.x - s.x, p.y - s.y) >= 8, let sel, !(sel.string ?? "").isEmpty { highlight(sel, color: color) }
+      else { pdfView.clearSelection() }
+    default: pdfView.clearSelection()
+    }
+  }
+
+  /// An arrow, a line or a circle in a paper: one stroke of the pen, in its colour and width, so that saving, Undo, the
+  /// Eraser and the other device treat it as writing. `a` and `b` are in the PDF view's points.
+  func drawShape(_ s: LiveShape, from a: CGPoint, to b: CGPoint) {
+    guard let doc = pdfView.document, let page = pdfView.page(for: a, nearest: true) else { return }
+    let f = shownFrame(page), k = pdfView.scaleFactor   // ink is in the page's own points
+    let ends = [a, b].map { liveMarks.fraction($0, page) }.map { CGPoint(x: $0.x * f.width / k, y: $0.y * f.height / k) }
+    let points = penPath(s, from: ends[0], to: ends[1], head: inkHead).enumerated().map { i, p in
+      PKStrokePoint(location: p, timeOffset: Double(i) * 0.01, size: CGSize(width: shapeWidth, height: shapeWidth), opacity: 1, force: 1,
+                    azimuth: 0, altitude: .pi / 2)
+    }
+    marks.add(PKStroke(ink: PKInk(.pen, color: Self.uiColor(color, ink: true)), path: PKStrokePath(controlPoints: points, creationDate: Date())),
+              page: doc.index(for: page))
+  }
+  var inkHead: CGFloat { 8 + inkWidth * 2.4 }
+  /// PencilKit's pen of width 2.5 makes points 3.16 wide (measured): a shape's line is as thick as the pen's.
+  var shapeWidth: CGFloat { inkWidth * 1.27 }
+
+  @objc func pointLaser(_ g: BoxPan) {
+    if g.state == .began { laser.move(to: pdfView.convert(g.start, to: view)) }
+    if g.state == .began || g.state == .changed { laser.move(to: g.location(in: view)) } else { laser.lift() }
+  }
+
+  /// The Eraser's drag deletes every highlight and text it passes over: the whole path from the last point to this one is
+  /// checked (a quick stroke skips over a thin line between two samples), with a few points of slack.
+  var eraseFrom: CGPoint?
+  @objc func eraseHighlights(_ g: BoxPan) {
+    guard tool == .eraser else { return }
+    let p = g.location(in: pdfView)
+    if g.state == .began { eraseFrom = g.start }
+    defer { eraseFrom = g.state == .began || g.state == .changed ? p : nil }
+    let a = eraseFrom ?? p
+    func crossed(_ v: UIView) -> Bool {
+      let r = v.convert(v.bounds, to: pdfView).insetBy(dx: -3, dy: -3)
+      return (0...8).contains { i in
+        let t = CGFloat(i) / 8
+        return r.contains(CGPoint(x: a.x + (p.x - a.x) * t, y: a.y + (p.y - a.y) * t))
+      }
+    }
+    changeTexts(remove: marks.shownTexts.filter(crossed).map(\.box), name: "Erase Text")
+    let hit = Set(marks.shownShades.filter(crossed).map(\.highlight.id))
+    guard !hit.isEmpty else { return }
+    changeHighlights(remove: marks.highlights.filter { hit.contains($0.id) }, name: "Erase Highlight")
+  }
+
+  /// A tapped highlight: another colour, or Delete.
+  func editHighlight(_ h: Highlight, from v: UIView) {
+    guard presentedViewController == nil else { return }
+    let a = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+    for c in Self.colors where c != h.color {
+      a.addAction(UIAlertAction(title: c.capitalized, style: .default) { [self] _ in
+        var n = h
+        n.color = c
+        changeHighlights(add: [n], name: "Highlight Colour")
+      })
+    }
+    a.addAction(UIAlertAction(title: "Delete", style: .destructive) { [self] _ in
+      changeHighlights(remove: [h], name: "Delete Highlight")
+    })
+    a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+    a.popoverPresentationController?.sourceView = v
+    a.popoverPresentationController?.sourceRect = v.bounds
+    present(a, animated: true)
+  }
+
+  // MARK: a box, by Pencil or (in Box mode) by finger
+
+  /// A pan that remembers where the touch landed: a pan begins only after some movement, and its translation then
+  /// counts from there, so the box would lose its first 10 points or so.
+  final class BoxPan: UIPanGestureRecognizer {
+    var start = CGPoint.zero
+    /// PDFKit's own text selection waits until this pan fails, but not its scrolling and zooming. Without it, a mouse
+    /// drag on the Mac selected text even in Box mode. Not for the Pencil: holding it still still selects text.
+    var wins = false
+    override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
+      // not the line guide's own drag, which waits for every recognizer of the PDF view (both would wait for good)
+      guard wins, !(other is LineGuide.Drag), let v = other.view, v.isDescendant(of: view!), !(v is UIScrollView) else { return false }
+      // nor the ink canvas's own drawing: PencilKit keeps its recognizer on a view inside the canvas. Made to wait, it drew
+      // the stroke and took it away again as soon as this pan began, so on the Mac the Pen left nothing
+      return !sequence(first: v, next: \.superview).contains { $0 is PKCanvasView }
+    }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+      if numberOfTouches == 0, let t = touches.first { start = t.location(in: view) }
+      super.touchesBegan(touches, with: event)
+    }
+  }
+
+  @objc func drawBox(_ g: BoxPan) {
+    let p = g.location(in: pdfView), s = g.start
+    switch g.state {
+    case .began:
+      boxView.isHidden = false
+      fallthrough
+    case .changed:
+      boxView.frame = CGRect(x: min(p.x, s.x), y: min(p.y, s.y), width: abs(p.x - s.x), height: abs(p.y - s.y))
+    case .ended:
+      boxView.isHidden = true
+      let r = boxView.frame
+      guard r.width >= 8, r.height >= 8, let page = pdfView.page(for: s, nearest: true) else { return }   // a slip
+      if !Self.mac { boxMode = false }
+      ask(page, r, text: page.selection(for: pdfView.convert(r, to: page))?.string ?? "")
+    default:
+      boxView.isHidden = true
+    }
+  }
+
+  /// `r` is in the PDF view's points; the question keeps it as fractions of the page as shown.
+  func ask(_ page: PDFPage, _ r: CGRect, text: String) {
+    guard let doc = pdfView.document else { return }
+    let pr = shownFrame(page)
+    let c = r.intersection(pr)
+    guard !c.isNull else { return }
+    let rect = MarkRect(x: (c.minX - pr.minX) / pr.width, y: (c.minY - pr.minY) / pr.height,
+                        w: c.width / pr.width, h: c.height / pr.height)
+    openChat(Question(page: doc.index(for: page), rect: rect, text: text.trimmingCharacters(in: .whitespacesAndNewlines)))
+  }
+
+  /// The relay (a Messages API endpoint on the Claude subscription), from `MARGIN_RELAY` in Local.xcconfig.
+  static var relay = (Bundle.main.object(forInfoDictionaryKey: "MarginRelay") as? String).flatMap { URL(string: $0) }
+    .flatMap { $0.host == nil ? nil : $0 }
+
+  // MARK: the chat panel
+
+  let panel = ChatPanel()
+  var chat: Question?              // the question in the panel; saved at its first ask
+  var talk: String?                // or the edit in it (`EditTalk.id`)
+  var run: Run?                    // the answer being written: one at a time
+  lazy var pdfRight = pdfView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+
+  static var session = URLSession.shared   // the UI tests' `-stub` swaps it
+
+  /// Questions and their chats, one file each, in the app's own folder and, once picked in the library's menu, in a
+  /// shared one (the same iCloud Drive folder on each device).
+  lazy var store = ChatStore(local: Self.chatsFolder, shared: shared)
+  /// Highlights and handwriting, beside the questions (`Annotations/<pdfID>/`) and shared the same way.
+  lazy var annotations = AnnotationStore(local: Self.chatsFolder, shared: shared)
+  static var chatsFolder: URL {
+    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Chats")
+  }
+
+  /// The picked folder, kept as `bookmarkData()` (checked on the iPad to survive restarts and reinstalls). Its
+  /// security-scoped access stays open while the app runs. nil: none picked, or it can't be reached.
+  lazy var shared: URL? = {
+    guard let data = UserDefaults.standard.data(forKey: Self.bookmarkKey) else { return nil }
+    var stale = false
+    guard let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale),
+          url.startAccessingSecurityScopedResource() else { return nil }
+    if stale, let fresh = try? url.bookmarkData() { UserDefaults.standard.set(fresh, forKey: Self.bookmarkKey) }
+    return url
+  }()
+  static let bookmarkKey = "chatsFolderBookmark"
+
+  /// A folder just picked: kept, and used from now on. The open PDF's questions are merged with it at once.
+  func share(_ url: URL) throws {
+    guard url.startAccessingSecurityScopedResource() else { throw CocoaError(.fileReadNoPermission) }
+    do { UserDefaults.standard.set(try url.bookmarkData(), forKey: Self.bookmarkKey) } catch {
+      url.stopAccessingSecurityScopedResource()
+      throw error
+    }
+    shared?.stopAccessingSecurityScopedResource()
+    shared = url
+    store = ChatStore(local: Self.chatsFolder, shared: url)
+    annotations = AnnotationStore(local: Self.chatsFolder, shared: url)
+    recents.mirror = url
+    recents.sync()
+    mirrorAll()
+    reloadAnnotations()
+  }
+
+  /// The open PDF's questions and annotations, read again: after a folder is picked, and back from the background,
+  /// where the other device may have changed them (a stroke here would otherwise save a stale page over its ink).
+  func reloadAnnotations() {
+    if let id = current?.id {
+      marks.flush()
+      marks.questions = store.load(id)
+      let a = annotations.load(id)
+      marks.highlights = a.highlights
+      marks.texts = a.texts
+      editor?.reloadTalks()
+      let ink = a.ink.mapValues(\.data)
+      if ink != marks.ink { undo.removeAllActions(); undoChanged() }   // the other device wrote: a step back would take that away
+      marks.ink = ink
+    }
+  }
+
+  // MARK: the column
+
+  /// On the right: this PDF's questions, and a question's chat over them. It slides in from the right edge with a
+  /// swipe (the left edge stays iOS's way back to the library) and out with a swipe to the right, a tap on the page or
+  /// the list button. It sits beside the page, which narrows once the column is in; in compact width it covers the
+  /// page. Its width is the person's: the grip on its left edge drags it wider or narrower (25% to 75% of the window,
+  /// kept for next time); dragged past 85%, or a double tap on the grip, or the chat's ⤢ button, and it covers the
+  /// whole window ("full"), until dragged or tapped back.
+  let column = UIView()
+  let grip = UIView()
+  lazy var gripPan = UIPanGestureRecognizer(target: self, action: #selector(dragGrip))
+  var gripStart: CGFloat = 0
+  var columnShare: CGFloat {
+    get { CGFloat(UserDefaults.standard.object(forKey: "columnShare") as? Double ?? 0.38) }
+    set { UserDefaults.standard.set(Double(min(0.75, max(0.25, newValue))), forKey: "columnShare") }
+  }
+  var columnFull: Bool {
+    get { UserDefaults.standard.bool(forKey: "columnFull") }
+    set { UserDefaults.standard.set(newValue, forKey: "columnFull") }
+  }
+  var columnOpen = false
+  var dragging = false
+  lazy var columnX = column.leadingAnchor.constraint(equalTo: view.trailingAnchor)   // 0 closed, -width open
+  lazy var columnW = column.widthAnchor.constraint(equalToConstant: 300)
+  lazy var click = UITapGestureRecognizer(target: self, action: #selector(closeColumn))
+  lazy var barsTap = UITapGestureRecognizer(target: self, action: #selector(toggleBars))
+  lazy var edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(dragColumn))
+  lazy var columnPan = UIPanGestureRecognizer(target: self, action: #selector(dragColumn))
+
+  func setUpColumn() {
+    column.isHidden = true
+    column.backgroundColor = .secondarySystemBackground
+    for v in [pdfView, column] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+    addChild(panel)
+    let line = UIView()   // the column's edge against the page
+    line.backgroundColor = .separator
+    for v in [sidebar, panel.view!, line] { v.translatesAutoresizingMaskIntoConstraints = false; column.addSubview(v) }
+    panel.didMove(toParent: self)
+    panel.view.isHidden = true
+    NSLayoutConstraint.activate([
+      pdfView.leadingAnchor.constraint(equalTo: view.leadingAnchor), pdfRight,
+      pdfView.topAnchor.constraint(equalTo: view.topAnchor), pdfView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      columnX, columnW, column.topAnchor.constraint(equalTo: view.topAnchor), column.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      sidebar.leadingAnchor.constraint(equalTo: column.leadingAnchor), sidebar.trailingAnchor.constraint(equalTo: column.trailingAnchor),
+      sidebar.topAnchor.constraint(equalTo: column.topAnchor), sidebar.bottomAnchor.constraint(equalTo: column.bottomAnchor),
+      panel.view.leadingAnchor.constraint(equalTo: column.leadingAnchor), panel.view.trailingAnchor.constraint(equalTo: column.trailingAnchor),
+      panel.view.topAnchor.constraint(equalTo: column.safeAreaLayoutGuide.topAnchor),
+      panel.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),   // else the web view scrolls the chat out of sight
+      line.leadingAnchor.constraint(equalTo: column.leadingAnchor), line.widthAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
+      line.topAnchor.constraint(equalTo: column.topAnchor), line.bottomAnchor.constraint(equalTo: column.bottomAnchor),
+    ])
+    view.keyboardLayoutGuide.usesBottomSafeArea = false   // no keyboard: down to the edge
+    edgePan.edges = .right
+    for g in [edgePan, columnPan] { g.delegate = self }
+    view.addGestureRecognizer(edgePan)
+    column.addGestureRecognizer(columnPan)
+
+    // the grip: a 16-point strip along the column's left edge, a short bar in the middle of it to show it is there
+    let bar = UIView()
+    bar.backgroundColor = .tertiaryLabel
+    bar.layer.cornerRadius = 2
+    bar.isUserInteractionEnabled = false
+    grip.accessibilityIdentifier = "grip"
+    grip.accessibilityLabel = "Column width"
+    for v in [grip, bar] { v.translatesAutoresizingMaskIntoConstraints = false }
+    column.addSubview(grip)
+    grip.addSubview(bar)
+    NSLayoutConstraint.activate([
+      grip.leadingAnchor.constraint(equalTo: column.leadingAnchor), grip.widthAnchor.constraint(equalToConstant: 16),
+      grip.topAnchor.constraint(equalTo: column.safeAreaLayoutGuide.topAnchor), grip.bottomAnchor.constraint(equalTo: column.bottomAnchor),
+      bar.centerXAnchor.constraint(equalTo: grip.centerXAnchor), bar.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
+      bar.widthAnchor.constraint(equalToConstant: 4), bar.heightAnchor.constraint(equalToConstant: 40),
+    ])
+    gripPan.delegate = self
+    grip.addGestureRecognizer(gripPan)
+    let full = UITapGestureRecognizer(target: self, action: #selector(toggleFull))
+    full.numberOfTapsRequired = 2
+    grip.addGestureRecognizer(full)
+    registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _) in
+      self.showBarItems()
+      self.keepingPlace { self.fit(self.view.bounds.size) }
+    }
+  }
+
+  override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .right }
+
+  /// Opens or closes the column. Opening slides it in over the page, then the page narrows; closing widens the page
+  /// under it first, then slides it out. Closing also closes the question in it. The page keeps its place.
+  func setColumn(_ open: Bool, animated: Bool = true) {
+    columnOpen = open
+    sizeColumn(view.bounds.size)
+    if !open { talk = nil; if chat != nil { chat = nil; marks.openID = nil } }
+    if !open { takeKeys() }
+    if open { sidebar.reload() }
+    column.isHidden = false
+    if !open { keepingPlace { pdfRight.constant = 0 } }
+    view.layoutIfNeeded()
+    UIView.animate(withDuration: animated ? 0.3 : 0, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0) {
+      self.columnX.constant = open ? -self.columnW.constant : 0
+      self.view.layoutIfNeeded()
+    } completion: { _ in
+      guard self.columnOpen == open, !self.dragging else { return }
+      if open { self.keepingPlace { self.fit(self.view.bounds.size) } }
+      else { self.column.isHidden = true; self.panel.view.isHidden = true }
+    }
+  }
+
+  @objc func closeColumn() { if liveMarks.closeBubble() { return }; if columnOpen { setColumn(false) } }
+
+  /// The column follows the finger: in from the right edge, or out to the right. Let go past halfway, or with a flick,
+  /// and it finishes the move; otherwise it goes back.
+  @objc func dragColumn(_ g: UIPanGestureRecognizer) {
+    let w = columnW.constant, opening = g === edgePan
+    switch g.state {
+    case .began:
+      dragging = true
+      sizeColumn(view.bounds.size)
+      column.isHidden = false
+      if opening { sidebar.reload() } else { keepingPlace { pdfRight.constant = 0 } }   // the page widens under it
+    case .changed:
+      columnX.constant = min(0, max(-w, (opening ? 0 : -w) + g.translation(in: view).x))
+    default:
+      dragging = false
+      let v = g.velocity(in: view).x
+      let open = g.state != .ended ? !opening : abs(v) > 300 ? v < 0 : columnX.constant < -w / 2
+      setColumn(open)
+    }
+  }
+
+  /// The column's width: the person's share of the window, all of it in compact width or when full. Where it sits
+  /// beside the page, the page ends at its left edge.
+  func fit(_ size: CGSize) {
+    let over = sizeColumn(size)
+    guard !dragging else { return }
+    columnX.constant = columnOpen ? -columnW.constant : 0
+    pdfRight.constant = columnOpen && !over ? -columnW.constant : 0
+  }
+
+  /// Sets the column's width; true when it covers the page (compact width, or full).
+  @discardableResult func sizeColumn(_ size: CGSize) -> Bool {
+    let compact = traitCollection.horizontalSizeClass == .compact
+    grip.isHidden = compact
+    let over = compact || columnFull
+    columnW.constant = over ? size.width : (size.width * columnShare).rounded()
+    return over
+  }
+
+  /// The grip follows the finger (or the pointer); the page under the column reflows once, when it lets go.
+  @objc func dragGrip(_ g: UIPanGestureRecognizer) {
+    let size = view.bounds.size
+    switch g.state {
+    case .began:
+      dragging = true
+      gripStart = columnW.constant
+      keepingPlace { pdfRight.constant = 0 }   // the column lies over the page while it moves
+    case .changed:
+      let w = min(size.width, max(size.width * 0.2, gripStart - g.translation(in: view).x))
+      columnW.constant = w
+      columnX.constant = -w
+    default:
+      dragging = false
+      let share = columnW.constant / size.width
+      columnFull = share > 0.85
+      if !columnFull { columnShare = share }
+      keepingPlace { fit(size) }
+    }
+  }
+
+  @objc func toggleFull() {
+    columnFull.toggle()
+    keepingPlace { fit(view.bounds.size) }
+  }
+
+  override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+    super.viewWillTransition(to: size, with: coordinator)
+    coordinator.animate(alongsideTransition: { [weak self] _ in self?.fit(size) })
+  }
+
+  /// Opens a question (new, or asked before) in the column, over the list.
+  func openChat(_ q: Question) {
+    let was = chat != nil || talk != nil
+    talk = nil
+    chat = q
+    marks.openID = q.id
+    showChat()
+    if !was { slideIn() }
+  }
+
+  /// Opens an edit and what was said about it (`Editor.talks`) in the same place, at its page (`go`: false where the person just
+  /// drew its box there).
+  func openTalk(_ id: String, go: Bool = true) {
+    guard let t = editor?.talks.first(where: { $0.id == id }) else { return }
+    let was = chat != nil || talk != nil
+    chat = nil
+    if marks.openID != nil { marks.openID = nil }
+    talk = id
+    showTalk()
+    if go, let page = pdfView.document?.page(at: t.page), middlePage != t.page { pdfView.go(to: page) }
+    if !was { slideIn() }
+  }
+
+  private func slideIn() {
+    panel.view.isHidden = false
+    if columnOpen {   // slides in over the list
+      panel.view.transform = CGAffineTransform(translationX: columnW.constant, y: 0)
+      UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0) { self.panel.view.transform = .identity }
+    } else {
+      setColumn(true)
+    }
+  }
+
+  /// Back to the list: the chat slides off to the right.
+  func closeChat() {
+    guard chat != nil || talk != nil else { return }
+    takeKeys()
+    chat = nil
+    talk = nil
+    marks.openID = nil
+    sidebar.reload()
+    UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0) {
+      self.panel.view.transform = CGAffineTransform(translationX: self.columnW.constant, y: 0)
+    } completion: { _ in
+      guard self.chat == nil, self.talk == nil else { return }
+      self.panel.view.isHidden = true
+      self.panel.view.transform = .identity
+    }
+  }
+
+  /// The page stays where it was while the panes beside it change.
+  func keepingPlace(_ change: () -> Void) {
+    savePlace()
+    change()
+    view.layoutIfNeeded()
+    if let id = current?.id, let r = recents.list.first(where: { $0.id == id }) { restore(r) }
+  }
+
+  struct Show: Encodable { let id: String, page: Int, number: Int, text: String, turns: [Turn], running: String?, canAsk: Bool, canEdit: Bool }
+  struct ShowTalk: Encodable {
+    struct Turn: Encodable { let id: String, role: String, content: String, parent: String?, commit: String?, undone: Bool? }
+    let id: String, page: Int, edit = true, box: Bool, turns: [Turn], running: String?, canAsk: Bool
+  }
+  struct Piece: Encodable { let id: String, text: String }
+  struct Failure: Encodable { let id: String, message: String }
+
+  /// Sends the open question to the panel. While its answer is being written, that answer is left out of the turns:
+  /// the panel streams it into its own place.
+  func showChat() {
+    guard let q = chat else { return }
+    let mine = run?.q.id == q.id ? run : nil
+    let number = marks.number(q)
+    panel.call("show", Show(id: q.id, page: q.page, number: number, text: q.text, turns: mine?.q.turns ?? q.turns,
+                            running: mine?.user.id, canAsk: run == nil && Self.relay != nil, canEdit: editor != nil))
+    #if DEBUG
+    panel.probe.text = String(format: "Page %d · x %.3f y %.3f w %.3f h %.3f\n%@",
+                              q.page + 1, q.rect.x, q.rect.y, q.rect.w, q.rect.h, String(q.text.prefix(300)))
+    #endif
+  }
+
+  /// Sends the open edit to the panel, as a chat in one line: each turn answers the one before.
+  func showTalk() {
+    guard let id = talk else { return }
+    guard let editor, let t = editor.talks.first(where: { $0.id == id }) else { return closeChat() }   // deleted, here or elsewhere
+    let turns = t.turns.enumerated().map { i, u in
+      let said = u.sent == true ? (i > 0 ? "Sent again" : u.content.isEmpty ? "Pen marks" : "") : ""
+      return ShowTalk.Turn(id: u.id, role: u.role, content: said + (said.isEmpty || u.content.isEmpty ? "" : ": ") + u.content,
+                           parent: i > 0 ? t.turns[i - 1].id : nil, commit: u.undone == true ? nil : u.commit, undone: u.undone)
+    }
+    panel.call("show", ShowTalk(id: id, page: t.page, box: t.box != nil, turns: turns, running: t.waiting ? t.turns.last?.id : nil, canAsk: editor.canReply(t)))
+  }
+
+  /// While an edit is open, the panel's messages are about it.
+  private func handleTalk(_ id: String, _ m: [String: Any]) {
+    guard let editor, let t = editor.talks.first(where: { $0.id == id }) else { return }
+    switch m["type"] as? String {
+    case "ask": if let text = m["question"] as? String, !text.isEmpty { editor.reply(id, text) }
+    case "undo": if let c = m["commit"] as? String { editor.undo(c) }
+    case "delete": editor.forget(t)
+    case "close": closeChat()
+    case "wide": toggleFull()
+    default: break
+    }
+  }
+
+  func handle(_ m: [String: Any]) {
+    if let talk { return handleTalk(talk, m) }
+    switch m["type"] as? String {
+    case "ask" where m["edit"] as? Bool == true: change(parent: m["parent"] as? String, m["question"] as? String ?? "", quote: m["quote"] as? String)
+    case "ask": askChat(parent: m["parent"] as? String, m["question"] as? String ?? "", quote: m["quote"] as? String)
+    case "retry": if let id = m["id"] as? String { retry(id) }
+    case "stop": run?.task?.cancel()
+    case "close": closeChat()
+    case "wide": toggleFull()
+    case "delete":
+      guard let q = chat, let pdf = current?.id, run?.q.id != q.id else { return }
+      try? store.delete(q, pdf)
+      marks.questions = store.load(pdf)
+      closeChat()
+    default: break
+    }
+  }
+
+  /// In edit mode: what was typed for the open box is an edit of the document, not a question. Asked from an answer, that
+  /// answer and its question go along.
+  func change(parent: String?, _ text: String, quote: String?) {
+    guard let editor, let q = chat, !text.isEmpty else { return }
+    let answer = q.turns.first { $0.id == parent }, asked = q.turns.first { $0.id == answer?.parent }
+    let before = [asked, answer].compactMap { $0 }.map { EditTurn(role: $0.role, content: $0.content) }
+    openTalk(editor.ask(q, (quote.map { "About “\($0)”: " } ?? "") + text, after: before), go: false)
+  }
+
+  func askChat(parent: String?, _ text: String, quote: String?) {
+    guard run == nil, var q = chat else { return }
+    let user = Turn(id: Question.newID(), role: "user", content: text.isEmpty ? defaultQuestion : text, parent: parent, quote: quote)
+    q.turns.append(user)
+    start(q, user)
+  }
+
+  /// Asks a question's user turn again. A partial answer is replaced under its own id, so follow-ups asked from it
+  /// stay where they were.
+  func retry(_ userID: String) {
+    guard run == nil, var q = chat, let user = q.turns.first(where: { $0.id == userID }) else { return }
+    let old = q.turns.first { $0.parent == userID && $0.role == "assistant" }
+    q.turns.removeAll { $0.id == old?.id }
+    start(q, user, replacing: old)
+  }
+
+  /// An answer being written. Saved with its question as it comes (the reply once it has text), marked incomplete
+  /// until it ends; a kill, an error or Stop leaves it so. A retried partial answer stays until the new one has text.
+  final class Run {
+    var q: Question
+    let user: Turn
+    var reply: Turn
+    let previous: Turn?
+    let pdf: String
+    var task: Task<Void, Never>?
+    init(q: Question, user: Turn, previous: Turn?, pdf: String) {
+      self.q = q; self.user = user; self.previous = previous; self.pdf = pdf
+      reply = Turn(id: previous?.id ?? Question.newID(), role: "assistant", content: "", parent: user.id, model: claudeModel,
+                   incomplete: true)
+    }
+    var saved: Question {
+      var s = q
+      if let t = reply.content.isEmpty ? previous : reply { s.turns.append(t) }
+      s.updatedAt = Date()
+      return s
+    }
+  }
+
+  func save(_ r: Run) {
+    do { try store.save(r.saved, r.pdf) } catch {
+      if chat?.id == r.q.id { panel.call("error", Failure(id: r.user.id, message: "Not saved: \(error.localizedDescription)")) }
+    }
+  }
+
+  /// Saves the question with its user turn at once, then the answer about once a second, then the finished answer.
+  func start(_ q: Question, _ user: Turn, replacing previous: Turn? = nil) {
+    guard let relay = Self.relay, let url = pdfView.document?.documentURL, let pdf = current?.id,
+          let page = pdfView.document?.page(at: q.page) else { return }
+    let r = Run(q: q, user: user, previous: previous, pdf: pdf)
+    run = r
+    save(r)
+    marks.questions = store.load(pdf)   // its mark shows at once
+    chat = r.saved
+    showChat()
+    let png = crop(page, q.rect.shown(room: marks.room)), title = self.title ?? "", repository = recents.list.first { $0.id == pdf }?.repository
+    r.task = Task {
+      var failure: String?
+      let paper = await Task.detached { PDFDocument(url: url).map { Paper(title: title, document: $0) } }.value
+      if let paper {
+        var lastSave = Date.distantPast
+        do {
+          for try await piece in MarginCore.ask(body: messagesBody(paper: paper, question: r.q, png: png, askedTurn: user.id),
+                                                key: "relay", base: relay, repository: repository, session: Self.session) {
+            r.reply.content += piece
+            if chat?.id == r.q.id { panel.call("stream", Piece(id: user.id, text: r.reply.content)) }
+            if Date().timeIntervalSince(lastSave) > 1 { save(r); lastSave = Date() }
+          }
+          if !Task.isCancelled { r.reply.incomplete = nil }   // Stop ends the loop without throwing
+        } catch {
+          if !(error is CancellationError) { failure = Self.plain(error) }
+        }
+      } else { failure = "Could not read the paper's text." }
+      finish(r, failure)
+    }
+  }
+
+  func finish(_ r: Run, _ failure: String?) {
+    run = nil
+    save(r)
+    if current?.id == r.pdf { marks.questions = store.load(r.pdf) }
+    if chat?.id == r.q.id { chat = r.saved }
+    showChat()   // asking is possible again
+    if let failure, chat?.id == r.q.id { panel.call("error", Failure(id: r.user.id, message: failure)) }
+  }
+
+  /// Going to the background: the partial answer is saved now, not up to a second later.
+  func saveRun() { if let run { save(run) } }
+
+  static func plain(_ e: Error) -> String {
+    switch e as? AskError {
+    case .badKey?: return "The key was refused."
+    case .noCredit?: return "The account has no credit left."
+    case .busy?: return "Claude is busy. Try again in a minute."
+    case .offline?: return "No connection. Retry when you are online."
+    case .refused?: return "Claude declined to answer this."
+    case .other(let m)?: return m
+    case nil: return e.localizedDescription
+    }
+  }
+
+  #if DEBUG
+  /// For the UI tests (PDFKit hides the marks from accessibility): the marks on screen, read when asked, as
+  /// "x y w h" in the view's points, then " open" while its chat is open; one per line.
+  final class Probe: UILabel {
+    var read = { "" }
+    override var accessibilityLabel: String? { get { read() } set {} }
+  }
+
+  lazy var marksProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 20, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "marks"
+    l.accessibilityIdentifier = "marks"
+    l.read = { [weak self] in
+      guard let self else { return "" }
+      return marks.shown.map { m in
+        let r = m.convert(m.bounds, to: self.view)
+        return String(format: "%.0f %.0f %.0f %.0f", r.minX, r.minY, r.width, r.height) + (m.open ? " open" : "")
+      }.joined(separator: "\n")
+    }
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests: "writing" while an answer is written, else the open question's newest answer, as saved.
+  lazy var answerProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 40, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "answer"
+    l.accessibilityIdentifier = "answer"
+    l.read = { [weak self] in
+      guard let self else { return "" }
+      if run != nil { return "writing" }
+      return chat?.turns.last { $0.role == "assistant" }.map { $0.content + ($0.incomplete == true ? " [incomplete]" : "") } ?? ""
+    }
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests: the most questions asked from one answer of the open question.
+  lazy var branchProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 80, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "branches"
+    l.accessibilityIdentifier = "branches"
+    l.read = { [weak self] in
+      let asked = (self?.chat?.turns ?? []).filter { $0.role == "user" }.compactMap(\.parent)
+      return String(Dictionary(grouping: asked) { $0 }.values.map(\.count).max() ?? 0)
+    }
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests: how many times the laser has moved.
+  lazy var laserProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 240, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "laser"
+    l.accessibilityIdentifier = "laser"
+    l.read = { [weak self] in "\(self?.laser.moves ?? 0)" }
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests: each typed text on screen, as "page x y w h text" in the view's points.
+  lazy var textsProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 260, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "texts"
+    l.accessibilityIdentifier = "texts"
+    l.read = { [weak self] in
+      guard let self else { return "" }
+      return marks.shownTexts.map { v in
+        let r = v.convert(v.bounds, to: self.view)
+        return String(format: "%d %.0f %.0f %.0f %.0f ", v.box.page, r.minX, r.minY, r.width, r.height) + v.box.text
+      }.joined(separator: "\n")
+    }
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests: the tool and the colour, as "pen yellow".
+  lazy var toolProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 100, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "tool"
+    l.accessibilityIdentifier = "tool"
+    l.read = { [weak self] in self.map { "\($0.tool.rawValue) \($0.color)" } ?? "" }
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests, which cannot squeeze or double-tap a Pencil: nearly invisible buttons that do what each would do
+  /// with that action chosen in Settings, at the middle of the view; and one that is the Esc key.
+  lazy var pencilProbes: [UIButton] = [("squeeze", UIPencilPreferredAction.showContextualPalette), ("eraserTap", .switchEraser),
+                                       ("previousTap", .switchPrevious), ("esc", nil)].enumerated().map { i, e in
+    let b = UIButton(type: .system, primaryAction: UIAction(title: e.0) { [weak self] _ in
+      guard let self else { return }
+      guard let action = e.1 else { return LiveStandIn.escape() }
+      pencil(action, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
+    })
+    b.frame = CGRect(x: 0, y: 160 + 24 * i, width: 120, height: 20)
+    b.alpha = 0.02
+    b.accessibilityIdentifier = e.0
+    view.addSubview(b)
+    return b
+  }
+
+  /// For the UI tests: each highlighted line on screen, as "x y w h colour page" in the view's points.
+  lazy var highlightsProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 120, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "highlights"
+    l.accessibilityIdentifier = "highlights"
+    l.read = { [weak self] in
+      guard let self else { return "" }
+      return marks.shownShades.map { v in
+        let r = v.convert(v.bounds, to: self.view)
+        return String(format: "%.0f %.0f %.0f %.0f %@ %d", r.minX, r.minY, r.width, r.height, v.highlight.color, v.highlight.page)
+      }.joined(separator: "\n")
+    }
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests, a live deck: the shape a drag draws; each mark as "page shape state x y dot|shape", x and y its bubble's
+  /// middle in the view; each message as "mark|text"; how many changed parts are lit; and how many strokes the last mark has.
+  lazy var liveProbes: [Probe] = [
+    ("liveTool", { [weak self] in self?.liveShape?.rawValue ?? "none" }),
+    ("liveMarks", { [weak self] in
+      guard let self else { return "" }
+      return marks.live.map { s in
+        let b = self.marks.shownBubbles.first { $0.shown.mark.id == s.mark.id }
+        let c = b.map { $0.superview!.convert($0.center, to: self.view) } ?? .zero
+        return String(format: "%d %@ %@ %.0f %.0f %@", s.mark.page, s.mark.shape.rawValue, s.state, c.x, c.y, s.showsShape ? "shape" : "dot")
+      }.joined(separator: "\n")
+    }),
+    ("liveMessages", { [weak self] in
+      (self?.live?.folder.marks() ?? []).flatMap { m in m.messages.map { "\(m.id)|" + $0.text.replacingOccurrences(of: "\n", with: "⏎") } }.joined(separator: "\n")
+    }),
+    ("liveLit", { [weak self] in "\(self?.marks.lit.count ?? 0)" }),
+    ("liveStrokes", { [weak self] in "\(self?.live?.marks.last?.strokes.count ?? 0)" }),
+    ("editSent", { Editor.sent }),
+    ("talk", { [weak self] in   // the open edit, a line per turn
+      (self?.editor?.talks.first { $0.id == self?.talk }?.turns ?? []).map { "\($0.role) \($0.state ?? "-"): \($0.content)" }.joined(separator: "\n")
+    }),
+  ].enumerated().map { i, e in
+    let l = Probe(frame: CGRect(x: 0, y: 420 + 20 * i, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = e.0
+    l.accessibilityIdentifier = e.0
+    l.read = e.1
+    view.addSubview(l)
+    return l
+  }
+
+  /// For the UI tests: each page shown with ink, as "page strokes".
+  lazy var inkProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 140, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "ink"
+    l.accessibilityIdentifier = "ink"
+    l.read = { [weak self] in
+      (self?.marks.shownInk ?? []).filter { !$0.canvas.drawing.strokes.isEmpty }
+        .map { "\($0.page) \($0.canvas.drawing.strokes.count)" }.joined(separator: "\n")
+    }
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests: the place as "page y scale".
+  lazy var placeLabel: UILabel = {
+    let l = UILabel(frame: CGRect(x: 0, y: 0, width: 200, height: 20))
+    l.alpha = 0.02
+    l.accessibilityIdentifier = "place"
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests: three pages of text, each with a red square in the middle; page 2 is turned by 90 degrees. With
+  /// `-long`, 40 wide pages, as slides are (the Pages strip's jump showed with these, not with 40 tall pages).
+  /// `edited`: the same after an edit (`-document`).
+  static func demoData(password: String? = nil, edited: Bool = false) -> Data {
+    let text = (edited ? "Edited page" : "Page") + " %d. The discount rate rho satisfies rho = 1/beta - 1, where beta is the factor by which "
+      + "the household weighs next year's consumption against this year's."
+    let format = UIGraphicsPDFRendererFormat()
+    if let password {
+      format.documentInfo = [kCGPDFContextUserPassword as String: password, kCGPDFContextOwnerPassword as String: password]
+    }
+    let long = CommandLine.arguments.contains("-long")
+    let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: long ? 344 : 792), format: format).pdfData { ctx in
+      for n in 1...(long ? 40 : 3) {
+        ctx.beginPage()
+        (String(format: text, n) as NSString).draw(in: CGRect(x: 72, y: 72, width: 468, height: 300),
+                                                   withAttributes: [.font: UIFont.systemFont(ofSize: 22)])
+        UIColor.red.setFill()
+        UIRectFill(CGRect(x: 256, y: 346, width: 100, height: 100))
+      }
+    }
+    if password != nil { return data }
+    let doc = PDFDocument(data: data)!
+    doc.page(at: 1)?.rotation = 90
+    return doc.dataRepresentation()!
+  }
+  #endif
+}

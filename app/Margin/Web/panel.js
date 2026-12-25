@@ -1,0 +1,167 @@
+// The app's chat panel: one question's chat as a tree (tree.js), set up as reader.js sets it up for a box.
+// Swift calls panel.show({id, page, number, text, turns, running, canAsk}), panel.stream({id, text}) and
+// panel.error({id, message}); id is a user turn's id. The page posts {type: "ask", parent, question, quote},
+// {type: "retry", id}, {type: "stop"}, {type: "delete"}, {type: "close"} and {type: "wide"} to Swift.
+// With `canEdit: true` (a document that Claude edits) an ask may carry `edit: true`: a change to make. That is what a new box
+// asks for, with a quiet "Only Ask" beside it; in a question already asked, "Change the File" is the quiet one.
+// With `edit: true` it shows an edit of a document and what was said about it instead: one line of turns, no branches, and
+// {type: "undo", commit} under a change that can be taken back.
+(function () {
+  "use strict";
+  const post = (m) => window.webkit.messageHandlers.margin.postMessage(m);
+  const DEFAULT_Q = "Explain this in plain words";   // what an empty first question asks, as in reader.js
+  const IN_FULL = "Answer in full this time: the whole argument, step by step.";
+  const MODELS = { "claude-opus-5-6": "Opus 5.6", "claude-opus-5-5": "Opus 5.5" };
+  const chat = document.getElementById("chat"), head = document.querySelector("header");
+  // Carrel's app bundles this panel with its own copy of tree.js: until that copy has the dock, the old ask boxes stay.
+  const dock = MarginTree.dock ? document.getElementById("dock") : null;
+  if (!dock) document.getElementById("dock").hidden = true;
+  const $x = (k) => head.querySelector('[data-x="' + k + '"]');
+
+  /* ---------- markdown + math: renderMD and typeset from reader.js, without figures ---------- */
+  let typesetChain = Promise.resolve();
+  function typeset(el) {
+    if (!window.MathJax || !MathJax.typesetPromise) return;
+    typesetChain = typesetChain.then(() => (el.isConnected ? MathJax.typesetPromise([el]) : null)).catch(() => {});
+  }
+  function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+  const MATH_RE = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<![\\$])\$(?![\s$])(?:[^$\n\\]|\\.)+?(?<!\s)\$)/g;
+  function renderMD(el, src, doTypeset = true) {
+    const maths = [];
+    const masked = String(src).replace(MATH_RE, (m) => { maths.push(m); return `@@MQ${maths.length - 1}@@`; });
+    let html = window.marked ? marked.parse(masked, { gfm: true, breaks: false }) : esc(masked).replace(/\n/g, "<br>");
+    if (window.DOMPurify) html = DOMPurify.sanitize(html);
+    html = html.replace(/@@MQ(\d+)@@/g, (_, i) => esc(maths[+i]));
+    el.innerHTML = html;
+    if (doTypeset) typeset(el);
+  }
+
+  /* ---------- one question ---------- */
+  let S = null, V = null, errors = new Map(), lastTypeset = 0, other = false;   // other: the quiet button was pressed
+  const edits = () => !!S.canEdit && (S.turns.length > 0) === other;
+  const box = document.createElement("div"); box.className = "q";
+
+  function mount() {
+    const last = [...S.turns].reverse().find((t) => t.role === "assistant");   // in focus at first: the newest answer
+    V = MarginTree.view({
+      focus: last ? last.parent : null,
+      look: () => "nested", root: () => box, rootTitle: S.edit ? "Edit" : "Question " + S.number,
+      // one ask box, at the bottom: a follow-up to the newest answer, or a branch from the answer picked
+      dock, branchLabel: (id) => (id == null ? "New question" : "Branch here"), rootLine: "A new question about the box",
+      emptyQuestion: (id) => (edits() ? (id != null ? "Make this change." : null) : id == null && !S.turns.length ? DEFAULT_Q : null),   // an old tree.js: fillDefault below
+      answer: (t) => {
+        const w = document.createElement("div"), a = document.createElement("div"); a.className = "ans";
+        renderMD(a, t.content || ""); w.append(a);
+        if (t.incomplete) { const c = document.createElement("div"); c.className = "cut"; c.textContent = "The answer stopped before the end."; w.append(c); }
+        if (t.model) { const by = document.createElement("div"); by.className = "by"; by.textContent = MODELS[t.model] || t.model; w.append(by); }
+        return w;
+      },
+      placeholder: (id) => (S.edit ? "Reply to Claude…" : id != null ? "Ask a follow-up…" : S.turns.length ? "Ask a new question about this box…"
+        : S.canEdit ? "Say what to change, or ask…" : DEFAULT_Q),
+      quick: S.edit ? [] : [["In full", IN_FULL]],
+      ask: (id, q, quote) => {
+        const parent = id == null ? null : V.tree().get(id) && V.tree().get(id).a && V.tree().get(id).a.id;
+        if (id != null && !parent) return;
+        post({ type: "ask", parent, question: q, quote: quote || null, edit: edits() });
+      },
+      retry: (node) => { errors.delete(node.id); post({ type: "retry", id: node.id }); },
+      canAsk: () => S.canAsk,
+      state: (node) => (S.running === node.id ? "running" : ""),
+      noAnswer: (node) => errors.get(node.id),
+      stop: S.edit ? null : () => post({ type: "stop" }),   // the relay finishes an edit it has begun
+      // a partial answer (stopped, cut off, or the app closed) can be asked again
+      tools: (node) => {
+        if (S.edit) {
+          if (!node.a || !(node.a.commit || node.a.undone)) return [];
+          const b = document.createElement("button"); b.type = "button"; b.className = "tq-btn";
+          b.textContent = node.a.undone ? "Undone" : "Undo"; b.disabled = !!node.a.undone;
+          b.onclick = () => { b.disabled = true; post({ type: "undo", commit: node.a.commit }); };
+          return [b];
+        }
+        if (!node.a || !node.a.incomplete || !S.canAsk) return [];
+        const out = [];
+        if (errors.has(node.id)) { const e = document.createElement("span"); e.className = "err"; e.textContent = errors.get(node.id); out.push(e); }
+        const b = document.createElement("button"); b.type = "button"; b.className = "tq-btn"; b.textContent = "Retry";
+        b.onclick = () => { errors.delete(node.id); post({ type: "retry", id: node.id }); };
+        out.push(b);
+        return out;
+      },
+    });
+    chat.replaceChildren(V.el);
+  }
+
+  // With an old tree.js (no dock): its Ask button does not submit its form (only Enter does), and an empty question
+  // asks nothing. Here the button submits, and an empty question about the box itself asks DEFAULT_Q.
+  if (!dock) {
+    const fillDefault = (form) => {
+      const ta = form && form.querySelector("textarea");
+      if (ta && !ta.value.trim() && form.parentElement && form.parentElement.classList.contains("tq-rootnode")) ta.value = DEFAULT_Q;
+    };
+    chat.addEventListener("click", (e) => {
+      const b = e.target instanceof Element && e.target.closest(".tq-ask .tq-btn.primary");
+      if (!b) return;
+      e.preventDefault();   // were the button ever to submit by itself, the form would be sent twice
+      const f = b.closest("form"); fillDefault(f); f.requestSubmit();
+    }, true);
+    chat.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target.tagName === "TEXTAREA") fillDefault(e.target.closest("form"));
+    }, true);
+  }
+
+  // The quiet button under the ask box: the same words, the other way.
+  function quiet(form) {
+    let b = form.querySelector(".alt");
+    if (!b) {
+      b = document.createElement("button"); b.type = "button"; b.className = "iconbtn alt";
+      b.onclick = () => { other = true; try { form.requestSubmit(); } finally { other = false; } };
+      form.append(b);
+    }
+    b.hidden = !S.canEdit; b.disabled = !S.canAsk;
+    b.textContent = S.turns.length ? "Change the File" : "Only Ask";
+  }
+
+  $x("close").onclick = () => post({ type: "close" });
+  $x("wide").onclick = () => post({ type: "wide" });   // the column covers the window, or goes back beside the page
+  const del = $x("del");
+  del.onclick = () => {
+    if (!del.dataset.armed) {
+      del.dataset.armed = "1"; del.textContent = "Delete?"; del.classList.add("warn");
+      setTimeout(() => { delete del.dataset.armed; del.textContent = "Delete"; del.classList.remove("warn"); }, 3000);
+      return;
+    }
+    post({ type: "delete" });
+  };
+
+  window.panel = {
+    show(s) {
+      const fresh = !S || S.id !== s.id;
+      S = s;
+      if (fresh) { errors = new Map(); mount(); }
+      head.hidden = false;
+      document.body.classList.toggle("edit", !!s.edit);
+      $x("close").textContent = s.edit ? "‹ Back" : "‹ Questions";
+      head.querySelector(".t").textContent = s.edit ? "Edit" : "Question " + s.number;
+      head.querySelector(".s").textContent = "p. " + (s.page + 1);
+      del.hidden = !s.turns.length || !!s.running;
+      box.textContent = s.edit && !s.box ? "Your marks on p. " + (s.page + 1) : "The marked area on p. " + (s.page + 1);
+      V.draw(s.turns);
+      const go = dock && dock.querySelector(".tq-btn.primary");
+      if (go) go.textContent = s.edit ? "Reply" : s.canEdit && !s.turns.length ? "Send" : "Ask";
+      if (go) quiet(go.closest("form"));
+      if (s.running && V.focus !== s.running) V.setFocus(s.running);   // as reader.js does when it asks
+      else if (fresh) scrollTo(0, 0);
+    },
+    stream({ id, text }) {
+      const l = V && V.liveEl(id);
+      if (!l || !l.isConnected) return;
+      l.classList.add("ans");
+      const now = Date.now(), doTs = now - lastTypeset > 900;
+      if (doTs) lastTypeset = now;
+      const atEnd = innerHeight + scrollY > document.body.scrollHeight - 80;
+      renderMD(l, text, doTs);
+      if (atEnd) scrollTo(0, document.body.scrollHeight);
+    },
+    error({ id, message }) { errors.set(id, message); if (V) V.redraw(); },
+    typesetAll() { chat.querySelectorAll(".ans").forEach((el) => typeset(el)); },
+  };
+})();
