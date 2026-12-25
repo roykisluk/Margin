@@ -267,6 +267,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       pdfView.go(to: page)
       marks.onOpen(q.id, page)
     }
+    sidebar.edits = { [weak self] in self?.editor?.talks ?? [] }
+    sidebar.onEdit = { [weak self] in self?.openTalk($0.id) }
+    sidebar.onUndo = { [weak self] in self?.editor?.undo($0) }
     marks.onChange = { [weak self] in self?.sidebar.reload() }
     marks.onWrite = { [weak self] page in self?.editor?.wrote(page); self?.editor?.moved() }
     marks.onHighlightTap = { [weak self] h, v in self?.editHighlight(h, from: v) }
@@ -454,6 +457,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       if to(t.page) == t.page { continue }
       t.page = to(t.page); t.updatedAt = Date()
       try? annotations.save(t, id)
+    }
+    for var e in saved.edits where to(e.page) != e.page {
+      e.page = to(e.page); e.updatedAt = Date()
+      try? annotations.save(e, id)
     }
     for var q in store.load(id) where to(q.page) != q.page {
       q.page = to(q.page); q.updatedAt = Date()
@@ -1249,6 +1256,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   let panel = ChatPanel()
   var chat: Question?              // the question in the panel; saved at its first ask
+  var talk: String?                // or the edit in it (`EditTalk.id`)
   var run: Run?                    // the answer being written: one at a time
   lazy var pdfRight = pdfView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
 
@@ -1301,6 +1309,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       let a = annotations.load(id)
       marks.highlights = a.highlights
       marks.texts = a.texts
+      editor?.reloadTalks()
       let ink = a.ink.mapValues(\.data)
       if ink != marks.ink { undo.removeAllActions(); undoChanged() }   // the other device wrote: a step back would take that away
       marks.ink = ink
@@ -1394,7 +1403,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   func setColumn(_ open: Bool, animated: Bool = true) {
     columnOpen = open
     sizeColumn(view.bounds.size)
-    if !open, chat != nil { chat = nil; marks.openID = nil }
+    if !open { talk = nil; if chat != nil { chat = nil; marks.openID = nil } }
     if !open { takeKeys() }
     if open { sidebar.reload() }
     column.isHidden = false
@@ -1483,11 +1492,27 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   /// Opens a question (new, or asked before) in the column, over the list.
   func openChat(_ q: Question) {
-    let was = chat
+    let was = chat != nil || talk != nil
+    talk = nil
     chat = q
     marks.openID = q.id
     showChat()
-    guard was == nil else { return }
+    if !was { slideIn() }
+  }
+
+  /// Opens an edit and what was said about it (`Editor.talks`) in the same place, at its page.
+  func openTalk(_ id: String) {
+    guard let t = editor?.talks.first(where: { $0.id == id }) else { return }
+    let was = chat != nil || talk != nil
+    chat = nil
+    if marks.openID != nil { marks.openID = nil }
+    talk = id
+    showTalk()
+    if let page = pdfView.document?.page(at: t.page), middlePage != t.page { pdfView.go(to: page) }
+    if !was { slideIn() }
+  }
+
+  private func slideIn() {
     panel.view.isHidden = false
     if columnOpen {   // slides in over the list
       panel.view.transform = CGAffineTransform(translationX: columnW.constant, y: 0)
@@ -1499,15 +1524,16 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   /// Back to the list: the chat slides off to the right.
   func closeChat() {
-    guard chat != nil else { return }
+    guard chat != nil || talk != nil else { return }
     takeKeys()
     chat = nil
+    talk = nil
     marks.openID = nil
     sidebar.reload()
     UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0) {
       self.panel.view.transform = CGAffineTransform(translationX: self.columnW.constant, y: 0)
     } completion: { _ in
-      guard self.chat == nil else { return }
+      guard self.chat == nil, self.talk == nil else { return }
       self.panel.view.isHidden = true
       self.panel.view.transform = .identity
     }
@@ -1522,6 +1548,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }
 
   struct Show: Encodable { let id: String, page: Int, number: Int, text: String, turns: [Turn], running: String?, canAsk: Bool }
+  struct ShowTalk: Encodable {
+    struct Turn: Encodable { let id: String, role: String, content: String, parent: String?, commit: String?, undone: Bool? }
+    let id: String, page: Int, edit = true, turns: [Turn], running: String?, canAsk: Bool
+  }
   struct Piece: Encodable { let id: String, text: String }
   struct Failure: Encodable { let id: String, message: String }
 
@@ -1539,7 +1569,33 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     #endif
   }
 
+  /// Sends the open edit to the panel, as a chat in one line: each turn answers the one before.
+  func showTalk() {
+    guard let id = talk else { return }
+    guard let editor, let t = editor.talks.first(where: { $0.id == id }) else { return closeChat() }   // deleted, here or elsewhere
+    let turns = t.turns.enumerated().map { i, u in
+      let said = u.sent == true ? (i > 0 ? "Sent again" : u.content.isEmpty ? "Pen marks" : "") : ""
+      return ShowTalk.Turn(id: u.id, role: u.role, content: said + (said.isEmpty || u.content.isEmpty ? "" : ": ") + u.content,
+                           parent: i > 0 ? t.turns[i - 1].id : nil, commit: u.undone == true ? nil : u.commit, undone: u.undone)
+    }
+    panel.call("show", ShowTalk(id: id, page: t.page, turns: turns, running: t.waiting ? t.turns.last?.id : nil, canAsk: editor.canReply(t)))
+  }
+
+  /// While an edit is open, the panel's messages are about it.
+  private func handleTalk(_ id: String, _ m: [String: Any]) {
+    guard let editor, let t = editor.talks.first(where: { $0.id == id }) else { return }
+    switch m["type"] as? String {
+    case "ask": if let text = m["question"] as? String, !text.isEmpty { editor.reply(id, text) }
+    case "undo": if let c = m["commit"] as? String { editor.undo(c) }
+    case "delete": editor.forget(t)
+    case "close": closeChat()
+    case "wide": toggleFull()
+    default: break
+    }
+  }
+
   func handle(_ m: [String: Any]) {
+    if let talk { return handleTalk(talk, m) }
     switch m["type"] as? String {
     case "ask": askChat(parent: m["parent"] as? String, m["question"] as? String ?? "", quote: m["quote"] as? String)
     case "retry": if let id = m["id"] as? String { retry(id) }
@@ -1798,6 +1854,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     ("liveLit", { [weak self] in "\(self?.marks.lit.count ?? 0)" }),
     ("liveStrokes", { [weak self] in "\(self?.live?.marks.last?.strokes.count ?? 0)" }),
     ("editSent", { Editor.sent }),
+    ("talk", { [weak self] in   // the open edit, a line per turn
+      (self?.editor?.talks.first { $0.id == self?.talk }?.turns ?? []).map { "\($0.role) \($0.state ?? "-"): \($0.content)" }.joined(separator: "\n")
+    }),
   ].enumerated().map { i, e in
     let l = Probe(frame: CGRect(x: 0, y: 420 + 20 * i, width: 200, height: 20))
     l.alpha = 0.02

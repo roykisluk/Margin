@@ -79,7 +79,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   /// For the UI tests. The app starts on the PDF opened last; `-library` keeps it on the library. `-demo` starts afresh and opens a generated PDF as a copy handed over (the Mail path); with
   /// `-turned` it then goes to page 2, with `-zoom` it zooms in twice; `-locked` makes it need the password "margin"; `-mark` adds a question asked before, boxed
   /// on page 1's red square, and one in page 2's top left corner. `-gone` deletes the last PDF's
-  /// own copy, so tapping it in the library finds it gone. `-stub` answers without the relay (`StubAnswers`), and with
+  /// own copy, so tapping it in the library finds it gone. `-stub`
+  /// answers without the relay (`StubAnswers`), also without `-demo`, and with
   /// `-offline` (`-offline2`) the first (second) ask finds no connection. `-shared` shares chats and the library
   /// through a fresh folder in which another device has saved a question, a highlight, a text and ink on page 1 and a paper of
   /// its own, "From the iPad" (a picked folder is never used under `-demo`). `-spanning` highlights from page 1 into page 2.
@@ -91,13 +92,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     if args.contains("-gone"), let f = reader.recents.list.first?.ownFile {
       try? fm.removeItem(at: ReaderController.documents.appendingPathComponent(f))
     }
-    guard args.contains("-demo") else { return false }
     if args.contains("-stub") {
       let c = URLSessionConfiguration.ephemeral
       c.protocolClasses = [StubAnswers.self]
       ReaderController.session = URLSession(configuration: c)
       ReaderController.relay = URL(string: "http://stub")
+      (StubAnswers.before, StubAnswers.after) = (ReaderController.demoData(), ReaderController.demoData(edited: true))
     }
+    guard args.contains("-demo") else { return false }
     reader.guide.look = .off
     reader.recents.forget()   // no removals noted: they would reach the shared folder at the next normal launch
     for f in (try? fm.contentsOfDirectory(at: ReaderController.documents, includingPropertiesForKeys: nil)) ?? [] {
@@ -120,7 +122,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       other.sync()
       reader.recents.mirror = shared
     }
-    if args.contains("-stub") { (StubAnswers.before, StubAnswers.after) = (ReaderController.demoData(), ReaderController.demoData(edited: true)) }
     if args.contains("-document") {
       reader.openDocument(StubAnswers.document)
       nav.pushViewController(reader, animated: false)

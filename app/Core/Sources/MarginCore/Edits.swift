@@ -32,6 +32,62 @@ public struct EditRequest: Encodable {
   public init(id: String, document: String, undo: String) { self.id = id; self.document = document; self.undo = undo }
 }
 
+/// One thing said about a marked page. The person's: a page sent with its marks (`sent`; `content` is what was typed on it), or a
+/// reply. Claude's: what it changed or asked (`state` as in `EditJob`). A person's turn has its request's id.
+public struct EditTurn: Codable, Equatable {
+  public var id: String
+  public var role: String      // user, assistant
+  public var content: String
+  public var sent: Bool?
+  public var state: String?
+  public var commit: String?   // of a done edit: what undoes it
+  public var undone: Bool?
+  public init(id: String = Question.newID(), role: String, content: String, sent: Bool? = nil, state: String? = nil, commit: String? = nil) {
+    self.id = id; self.role = role; self.content = content; self.sent = sent; self.state = state; self.commit = commit
+  }
+}
+
+/// An edit of a document and what was said about it, kept beside the document's marks (`AnnotationStore`). `ink` (a
+/// `PKDrawing`'s bytes) and `texts` are the marks last sent: they leave the page once acted on, and a reply needs them again.
+public struct EditTalk: Codable, Identifiable, Equatable {
+  public var id: String
+  public var page: Int         // from 0
+  public var turns: [EditTurn]
+  public var ink: Data
+  public var texts: [TextBox]
+  public var createdAt: Date
+  public var updatedAt: Date
+  public var deleted: Bool?
+  public init(id: String = Question.newID(), page: Int, turns: [EditTurn] = [], ink: Data = Data(), texts: [TextBox] = [],
+              createdAt: Date = Date()) {
+    self.id = id; self.page = page; self.turns = turns; self.ink = ink; self.texts = texts
+    self.createdAt = createdAt; updatedAt = createdAt
+  }
+
+  /// Claude has not answered the last turn yet.
+  public var waiting: Bool { turns.last?.role == "user" }
+  /// Nothing came of it yet: the same marks sent again go on with it.
+  public var open: Bool { waiting || ["unchanged", "failed"].contains(turns.last?.state) }
+
+  /// What Claude reads under the marked page: what was said before, and the last turn, which is the person's. It is written into
+  /// the picture, the one place whose words the relay calls the author's. Nil on the first sending.
+  public var soFar: String? {
+    guard turns.count > 1, let last = turns.last else { return nil }
+    func clip(_ s: String) -> String { s.count > 700 ? s.prefix(700) + "…" : s }
+    var lines = ["The author and you about these marks, so far. This is not part of the page."]
+    for t in turns.dropFirst().dropLast().suffix(8) {
+      switch (t.role, t.state) {
+      case ("user", _): lines.append(t.sent == true ? "The author sent the page again." : "The author replied: " + clip(t.content))
+      case (_, "done"): lines.append("You changed the page: " + clip(t.content) + (t.undone == true ? " (The author took that back.)" : ""))
+      case (_, "failed"): lines.append("That failed: " + clip(t.content))
+      default: lines.append("You answered: " + clip(t.content))
+      }
+    }
+    lines.append(last.sent == true ? "The author now sends the page with the marks above." : "The author replies now: " + last.content)
+    return lines.joined(separator: "\n\n")
+  }
+}
+
 public struct EditRelay {
   let base: URL
   let session: URLSession

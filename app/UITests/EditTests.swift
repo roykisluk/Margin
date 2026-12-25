@@ -102,6 +102,84 @@ final class EditTests: XCTestCase {
     XCTAssertEqual(app.staticTexts["ink"].label, "0 1")
   }
 
+  /// Marks a page with pen and text and sends it to a Claude that asks back.
+  func ask() {
+    launch(["-document", "-unsure"])
+    wait("tool", "pen yellow")
+    write()
+    wait("ink", "0 1")
+    type("this one", 0.3, 0.6)
+    app.navigationBars.buttons["Send Marks"].tap()
+    wait("edit", unsure)
+  }
+  let unsure = "I changed nothing: which of the two do you mean?"
+
+  /// Opened again from the library in a fresh launch, still with the stub relay.
+  func reopen() {
+    app.launchArguments = ["-library", "-stub"]
+    app.launch()
+    let row = app.staticTexts.containing(NSPredicate(format: "label ENDSWITH 'edits Talks/labor/main.typ'")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    row.tap()
+    wait("tool", "pen yellow")
+  }
+
+  /// Reply on the bar opens the edit in the column; the answer typed there goes back with the same page, the same marks and
+  /// what was said, and Claude makes the edit. It can be undone from there too.
+  func testReplyGoesBackWithTheMarks() {
+    ask()
+    app.buttons["Reply"].tap()
+    wait("talk", "user -: this one\nassistant unchanged: " + unsure)
+    let box = app.webViews.textViews.firstMatch
+    XCTAssertTrue(box.waitForExistence(timeout: 10))
+    box.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    wait(for: [expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: box)], timeout: 5)
+    box.typeText("the first")
+    app.webViews.buttons["Reply"].firstMatch.tap()
+    wait("editSent", "page 1: 1 strokes, texts: this one\nThe author and you about these marks, so far. This is not part of the page."
+         + "\n\nYou answered: \(unsure)\n\nThe author replies now: the first")
+    wait("talk", "user -: this one\nassistant unchanged: \(unsure)\nuser -: the first\nassistant done: Edited the page.")
+    wait("ink", "")
+    XCTAssertEqual(texts(), [])
+    let a = XCTAttachment(screenshot: app.screenshot()); a.name = "talk"; a.lifetime = .keepAlways; add(a)
+
+    app.webViews.buttons["Undo"].firstMatch.tap()
+    XCTAssertTrue(app.webViews.buttons["Undone"].waitForExistence(timeout: 15))
+    app.webViews.buttons["Back to questions"].tap()
+    XCTAssertTrue(app.staticTexts["Page 1 · Undone"].waitForExistence(timeout: 5))
+    sleep(1)
+    let b = XCTAttachment(screenshot: app.screenshot()); b.name = "edits"; b.lifetime = .keepAlways; add(b)
+  }
+
+  /// The conversation is kept with the document.
+  func testTalkIsThereAfterARelaunch() {
+    ask()
+    app.terminate()
+    reopen()
+    app.navigationBars.buttons["Questions"].tap()
+    let row = app.staticTexts["Page 1 · Nothing changed"]
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    row.tap()
+    wait("talk", "user -: this one\nassistant unchanged: " + unsure)
+    XCTAssertEqual(texts(), ["this one"])
+    wait("ink", "0 1")
+  }
+
+  /// Closed in the middle of an edit: the answer is asked for when the document is open again, and the marks go.
+  func testClosedDuringAnEdit() {
+    launch(["-document"])
+    wait("tool", "pen yellow")
+    type("shorter", 0.3, 0.6)
+    app.navigationBars.buttons["Send Marks"].tap()
+    wait("editSent", "page 1: 0 strokes, texts: shorter")
+    app.terminate()
+    reopen()
+    wait("edit", "Edited the page.")
+    XCTAssertEqual(texts(), [])
+    app.navigationBars.buttons["Questions"].tap()
+    XCTAssertTrue(app.staticTexts["Page 1 · Changed"].waitForExistence(timeout: 5))
+  }
+
   /// No Send needed: turning the page sends the marks of the page left.
   func testTurningThePageSends() {
     launch(["-document"])

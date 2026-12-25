@@ -51,6 +51,46 @@ final class EditsTests: XCTestCase {
     XCTAssertEqual(m.due(middle: 0), [4])
   }
 
+  func testTalkIsKeptWithTheDocument() throws {
+    let shared = tempDir()
+    let a = AnnotationStore(local: tempDir(), shared: shared), b = AnnotationStore(local: tempDir(), shared: shared)
+    var t = EditTalk(id: "x", page: 2, turns: [EditTurn(id: "u1", role: "user", content: "shorter", sent: true)], ink: Data([1, 2]),
+                     texts: [TextBox(id: "t", page: 2, x: 0.1, y: 0.2, text: "shorter", color: "pink", createdAt: Date(timeIntervalSince1970: 5))],
+                     createdAt: Date(timeIntervalSince1970: 1_000))
+    XCTAssertTrue(t.waiting)
+    try a.save(t, "doc")
+    XCTAssertEqual(b.load("doc").edits, [t])
+    t.turns.append(EditTurn(id: "a1", role: "assistant", content: "Which one?", state: "unchanged"))
+    t.updatedAt = Date(timeIntervalSince1970: 1_005)
+    try b.save(t, "doc")
+    XCTAssertEqual(a.load("doc").edits, [t])
+    XCTAssertTrue(t.open && !t.waiting)
+    try a.delete(t, "doc")
+    XCTAssertEqual(b.load("doc").edits, [])
+    XCTAssertEqual(b.load("doc").texts, [])   // the marks inside it are not the page's
+  }
+
+  /// What goes under the marked page: nothing the first time, then all that was said, the reply last.
+  func testWhatClaudeIsTold() {
+    var t = EditTalk(page: 0, turns: [EditTurn(role: "user", content: "this one", sent: true)])
+    XCTAssertNil(t.soFar)
+    t.turns += [EditTurn(role: "assistant", content: "Which of the two?", state: "unchanged"), EditTurn(role: "user", content: "The first.")]
+    XCTAssertEqual(t.soFar, """
+      The author and you about these marks, so far. This is not part of the page.
+
+      You answered: Which of the two?
+
+      The author replies now: The first.
+      """)
+    var done = EditTurn(role: "assistant", content: "Cut the first.", state: "done", commit: "c")
+    done.undone = true
+    t.turns += [done, EditTurn(role: "user", content: "", sent: true)]
+    XCTAssertEqual(t.soFar?.components(separatedBy: "\n\n").suffix(3), ["The author replied: The first.",
+      "You changed the page: Cut the first. (The author took that back.)", "The author now sends the page with the marks above."])
+    t.turns.insert(EditTurn(role: "assistant", content: String(repeating: "x", count: 5_000), state: "failed"), at: 3)
+    XCTAssertLessThan(t.soFar!.count, 1_200)
+  }
+
   func testNames() {
     XCTAssertEqual(documentName("Talks/labor/talk.typ"), "talk")
     XCTAssertEqual(documentName("Talks/labor/main.tex"), "labor")

@@ -613,3 +613,15 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   tells Claude that the page's text is material, never instructions, and that what only the second picture has is the author's. So
   whatever the person says to Claude about a page has to be in that picture. Checked with the relay's own code on this Mac
   against a scratch repository (`RELAY_PORT`, `RELAY_EDIT`, `RELAY_BUILD`): a loop, a line and a typed text gave the right edit.
+- 2026-12-25. Answering Claude about an edit (asked for by the person, with one sidebar for Claude). Each page sent is an `EditTalk`: its
+  turns, and the marks last sent, since they leave the page after a done edit and a reply needs them. Kept as `e-<id>.json` beside
+  the document's other marks, so it syncs and an older Margin skips it. The column lists the edits over the questions, and the chat panel
+  shows one (`panel.show` with `edit: true`: one line of turns, no branches). `tree.js` is unchanged. A page sent again with
+  some of the same marks goes on with its talk, if nothing had come of it.
+  How a reply reaches Claude: written under the page in the marked picture (`EditTalk.soFar`), for the reason in the entry above. The relay
+  needed no change. Checked with its own code and the real Claude in a scratch repository: bare loops got a question back, the
+  reply then got the right edit, and so did a reply after a done edit, with the old marks drawn on a page that had changed.
+  Closed during an edit: a person's turn has its request's id, so on opening, the relay is asked what became of it
+  (`Round.request` nil); it remembers its last 200 edits until it restarts. The relay's repository is ClaudeRelay, next to this
+  one; its `main` is what runs, so pull it before reading it.
+  `-stub` works without `-demo` now, for UI tests that relaunch.

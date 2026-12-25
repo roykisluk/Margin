@@ -2,6 +2,8 @@
 // Swift calls panel.show({id, page, number, text, turns, running, canAsk}), panel.stream({id, text}) and
 // panel.error({id, message}); id is a user turn's id. The page posts {type: "ask", parent, question, quote},
 // {type: "retry", id}, {type: "stop"}, {type: "delete"}, {type: "close"} and {type: "wide"} to Swift.
+// With `edit: true` it shows an edit of a document and what was said about it instead: one line of turns, no branches, and
+// {type: "undo", commit} under a change that can be taken back.
 (function () {
   "use strict";
   const post = (m) => window.webkit.messageHandlers.margin.postMessage(m);
@@ -40,7 +42,7 @@
     const last = [...S.turns].reverse().find((t) => t.role === "assistant");   // in focus at first: the newest answer
     V = MarginTree.view({
       focus: last ? last.parent : null,
-      look: () => "nested", root: () => box, rootTitle: "Question " + S.number,
+      look: () => "nested", root: () => box, rootTitle: S.edit ? "Edit" : "Question " + S.number,
       // one ask box, at the bottom: a follow-up to the newest answer, or a branch from the answer picked
       dock, branchLabel: (id) => (id == null ? "New question" : "Branch here"), rootLine: "A new question about the box",
       emptyQuestion: (id) => (id == null && !S.turns.length ? DEFAULT_Q : null),   // an old tree.js: fillDefault below
@@ -51,8 +53,8 @@
         if (t.model) { const by = document.createElement("div"); by.className = "by"; by.textContent = MODELS[t.model] || t.model; w.append(by); }
         return w;
       },
-      placeholder: (id) => (id != null ? "Ask a follow-up…" : S.turns.length ? "Ask a new question about this box…" : DEFAULT_Q),
-      quick: [["In full", IN_FULL]],
+      placeholder: (id) => (S.edit ? "Reply to Claude…" : id != null ? "Ask a follow-up…" : S.turns.length ? "Ask a new question about this box…" : DEFAULT_Q),
+      quick: S.edit ? [] : [["In full", IN_FULL]],
       ask: (id, q, quote) => {
         const parent = id == null ? null : V.tree().get(id) && V.tree().get(id).a && V.tree().get(id).a.id;
         if (id != null && !parent) return;
@@ -62,9 +64,16 @@
       canAsk: () => S.canAsk,
       state: (node) => (S.running === node.id ? "running" : ""),
       noAnswer: (node) => errors.get(node.id),
-      stop: () => post({ type: "stop" }),
+      stop: S.edit ? null : () => post({ type: "stop" }),   // the relay finishes an edit it has begun
       // a partial answer (stopped, cut off, or the app closed) can be asked again
       tools: (node) => {
+        if (S.edit) {
+          if (!node.a || !(node.a.commit || node.a.undone)) return [];
+          const b = document.createElement("button"); b.type = "button"; b.className = "tq-btn";
+          b.textContent = node.a.undone ? "Undone" : "Undo"; b.disabled = !!node.a.undone;
+          b.onclick = () => { b.disabled = true; post({ type: "undo", commit: node.a.commit }); };
+          return [b];
+        }
         if (!node.a || !node.a.incomplete || !S.canAsk) return [];
         const out = [];
         if (errors.has(node.id)) { const e = document.createElement("span"); e.className = "err"; e.textContent = errors.get(node.id); out.push(e); }
@@ -113,11 +122,15 @@
       S = s;
       if (fresh) { errors = new Map(); mount(); }
       head.hidden = false;
-      head.querySelector(".t").textContent = "Question " + s.number;
+      document.body.classList.toggle("edit", !!s.edit);
+      $x("close").textContent = s.edit ? "‹ Back" : "‹ Questions";
+      head.querySelector(".t").textContent = s.edit ? "Edit" : "Question " + s.number;
       head.querySelector(".s").textContent = "p. " + (s.page + 1);
       del.hidden = !s.turns.length || !!s.running;
-      box.textContent = "The marked area on p. " + (s.page + 1);
+      box.textContent = s.edit ? "Your marks on p. " + (s.page + 1) : "The marked area on p. " + (s.page + 1);
       V.draw(s.turns);
+      const go = dock && dock.querySelector(".tq-btn.primary");
+      if (go) go.textContent = s.edit ? "Reply" : "Ask";
       if (s.running && V.focus !== s.running) V.setFocus(s.running);   // as reader.js does when it asks
       else if (fresh) scrollTo(0, 0);
     },

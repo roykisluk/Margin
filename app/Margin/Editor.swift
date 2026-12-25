@@ -7,17 +7,21 @@ import MarginCore
 /// the person moves on to another page, or taps Send, the page goes to the relay with its marks; Claude changes the
 /// source there, and the new PDF takes the old one's place, with the marks it acted on gone. Marks can be written on
 /// other pages meanwhile. Pages go one at a time, in the order sent. It outlives the PDF's time on screen: an edit under
-/// way when the person goes back to the library is finished and saved.
+/// way when the person goes back to the library is finished and saved. Every page sent starts a talk (`EditTalk`), or goes on with
+/// the one its marks belong to; it is listed in the column, where the person can write back.
 @MainActor final class Editor {
   /// One request: a page's marks, or an edit to undo.
   struct Round {
-    let id = UUID().uuidString.lowercased()
+    var id = Question.newID()       // that of its turn in `talk`
+    var talk: String?
     var page: Int?
     var marks: Set<String> = []   // the ones sent, strokes and texts: what was written or changed since stays
-    let request: (String) -> EditRequest
+    var undoes: String?
+    var request: ((String) -> EditRequest)?   // nil: sent before Margin was closed; only its answer is asked for
   }
   /// What the bar says about the last round.
-  struct Result { let text: String; var page: Int?; let commit: String? }
+  struct Result { let text: String; var page: Int?; let commit: String?; let state: String; var talk: String? }
+  private(set) var talks: [EditTalk] = []   // oldest first
 
   let document: String, id: String
   unowned let reader: ReaderController
@@ -55,8 +59,58 @@ import MarginCore
   /// The document was opened (not merely rebuilt): what was marked before, and whether its repository has a newer build.
   func opened() {
     if rounds.isEmpty { pending = PendingMarks(found: (0..<(reader.pdfView.document?.pageCount ?? 0)).filter(marked), middle: reader.middlePage ?? 0) }
+    reloadTalks()
+    for t in talks where t.waiting && !rounds.contains(where: { $0.id == t.turns.last?.id }) {
+      add(Round(id: t.turns.last!.id, talk: t.id, page: t.page, marks: Self.keys(t)))
+    }
     render()
     refresh()
+  }
+
+  // MARK: what was said
+
+  func reloadTalks() {
+    talks = reader.annotations.load(id).edits
+    guard showing else { return }
+    reader.sidebar.reload()
+    reader.showTalk()
+  }
+
+  private func keep(_ t: EditTalk) {
+    var t = t
+    t.updatedAt = max(Date(), t.updatedAt)
+    try? reader.annotations.save(t, id)
+    reloadTalks()
+  }
+
+  func forget(_ t: EditTalk) {
+    guard !t.waiting else { return }
+    try? reader.annotations.delete(t, id)
+    reloadTalks()
+  }
+
+  /// One edit of a page at a time: the next would be about a page that is changing.
+  func canReply(_ t: EditTalk) -> Bool { !t.waiting && !rounds.contains { $0.page == t.page } }
+
+  /// The page as it is now, with the marks the talk is about (they are gone from the page after a done edit) and any newer ones.
+  func reply(_ id: String, _ text: String) {
+    guard showing, let t = talks.first(where: { $0.id == id }), canReply(t) else { return }
+    reader.texts.end()
+    reader.marks.flush()
+    let (now, typed) = marks(on: t.page), here = Set(now.strokes.map(Self.key))
+    var ink = (try? PKDrawing(data: t.ink)) ?? PKDrawing()
+    ink.strokes.removeAll { here.contains(Self.key($0)) }
+    go(t, EditTurn(role: "user", content: text), ink.appending(now), t.texts.filter { o in !typed.contains { $0.id == o.id } } + typed)
+  }
+
+  /// The last thing the person said, sent once more.
+  private func again(_ id: String) {
+    guard let t = talks.first(where: { $0.id == id }), let u = t.turns.last(where: { $0.role == "user" }) else { return }
+    if u.sent == true { send(t.page, asked: true) } else { reply(id, u.content) }
+  }
+
+  private func marks(on page: Int) -> (PKDrawing, [TextBox]) {
+    (reader.marks.ink[page].flatMap { try? PKDrawing(data: $0) } ?? PKDrawing(), reader.marks.texts.filter { $0.page == page })
   }
 
   /// The document as its repository has it now, if that is not what is shown. With no connection the last copy stays.
@@ -111,23 +165,36 @@ import MarginCore
     // a page whose marks are on their way waits, or the same marks would be sent twice
     if rounds.contains(where: { $0.page == page }) { if asked { again.insert(page) }; return }
     reader.marks.flush()
-    let drawing = reader.marks.ink[page].flatMap { try? PKDrawing(data: $0) } ?? PKDrawing(), texts = reader.marks.texts.filter { $0.page == page }
-    guard showing, !(drawing.strokes.isEmpty && texts.isEmpty), let shown = reader.pdfView.document?.page(at: page),
-          let (clean, marked) = Self.pictures(shown, drawing, texts, room: reader.marks.room) else { return }
+    let (drawing, texts) = marks(on: page), keys = Set(drawing.strokes.map(Self.key) + texts.map(Self.key))
+    guard showing, !keys.isEmpty else { return }
+    let t = talks.last { $0.page == page && $0.open && !$0.waiting && !Self.keys($0).isDisjoint(with: keys) } ?? EditTalk(page: page)
+    go(t, EditTurn(role: "user", content: texts.map(\.text).joined(separator: " · "), sent: true), drawing, texts)
+  }
+
+  private func go(_ t: EditTalk, _ turn: EditTurn, _ drawing: PKDrawing, _ texts: [TextBox]) {
+    var t = t
+    t.turns.append(turn)
+    t.ink = drawing.dataRepresentation()
+    t.texts = texts
+    let page = t.page
+    guard let shown = reader.pdfView.document?.page(at: page),
+          let (clean, marked) = Self.pictures(shown, drawing, texts, said: t.soFar, room: reader.marks.room) else { return }
     #if DEBUG
     Self.sent = "page \(page + 1): \(drawing.strokes.count) strokes, texts: " + texts.map(\.text).joined(separator: " | ")
+      + (t.soFar.map { "\n" + $0 } ?? "")
     try? marked.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("marked.jpg"))
     #endif
     let document = self.document, model = Self.model, text = shown.string ?? ""
     pending.hold(page)
-    add(Round(page: page, marks: Set(drawing.strokes.map(Self.key) + texts.map(Self.key))) {
+    keep(t)
+    add(Round(id: turn.id, talk: t.id, page: page, marks: Self.keys(t)) {
       EditRequest(id: $0, document: document, page: page, text: text, model: model, clean: clean, marked: marked)
     })
   }
 
   func undo(_ commit: String) {
     let document = self.document
-    add(Round(page: nil) { EditRequest(id: $0, document: document, undo: commit) })
+    add(Round(undoes: commit) { EditRequest(id: $0, document: document, undo: commit) })
   }
 
   /// A stroke is known by when it was made and how many points it has: PencilKit gives it no name that is saved.
@@ -138,15 +205,20 @@ import MarginCore
   /// A text by what it says and where, not by its page or date, which change when a build moves it.
   static func key(_ t: TextBox) -> String { "\(t.id) \(t.x) \(t.y) \(t.color) \(t.text)" }
 
+  static func keys(_ t: EditTalk) -> Set<String> {
+    Set(((try? PKDrawing(data: t.ink))?.strokes ?? []).map(Self.key) + t.texts.map(Self.key))
+  }
+
   #if DEBUG
   static var sent = ""   // for the UI tests: what the last pictures showed
   #endif
 
   /// The page as shown (with the room beside it: a note may be written there), and the same with the marks: the ink, and the
-  /// typed texts as they look on the page. The relay tells Claude that what only the second picture has is the author's. JPEG, at most
+  /// typed texts as they look on the page, and under it what was `said` so far. The relay tells Claude that what only the second
+  /// picture has is the author's. JPEG, at most
   /// 1800 pixels: a slide with a photo is several MB as a PNG, more than a request may carry.
-  static func pictures(_ page: PDFPage, _ drawing: PKDrawing, _ texts: [TextBox], room: CGFloat) -> (Data, Data)? {
-    pictures(page, encode: { $0.jpegData(compressionQuality: 0.85) }) { size, k in
+  static func pictures(_ page: PDFPage, _ drawing: PKDrawing, _ texts: [TextBox], said: String?, room: CGFloat) -> (Data, Data)? {
+    pictures(page, below: said, encode: { $0.jpegData(compressionQuality: 0.85) }) { size, k in
       let W = size.width / k, H = size.height / k
       var ink = UIImage()
       UITraitCollection(userInterfaceStyle: .light).performAsCurrent {   // in dark mode PencilKit turns dark ink light
@@ -161,8 +233,8 @@ import MarginCore
     }
   }
 
-  /// The page as shown, and the same with `marks` drawn on it: they get the picture's size and its pixels per page point.
-  static func pictures(_ page: PDFPage, encode: (UIImage) -> Data?, marks: (CGSize, CGFloat) -> Void) -> (Data, Data)? {
+  /// The page as shown, and the same with `marks` drawn on it and `below` written on a strip under it. The marks get the picture's size and its pixels per page point.
+  static func pictures(_ page: PDFPage, below: String? = nil, encode: (UIImage) -> Data?, marks: (CGSize, CGFloat) -> Void) -> (Data, Data)? {
     guard let sheet = UIImage(data: crop(page, MarkRect(x: 0, y: 0, w: 1, h: 1))) else { return nil }
     let box = page.bounds(for: .cropBox), turned = page.rotation % 180 != 0
     let W = turned ? box.height : box.width, H = turned ? box.width : box.height
@@ -171,8 +243,16 @@ import MarginCore
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     format.opaque = true
+    let words = below.map { NSAttributedString(string: $0, attributes: [.font: UIFont.systemFont(ofSize: size.width / 40), .foregroundColor: UIColor.black]) }
+    let pad = size.width / 30, options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+    let room = words.map { $0.boundingRect(with: CGSize(width: size.width - 2 * pad, height: .greatestFiniteMagnitude), options: options, context: nil).height.rounded(.up) + 2 * pad } ?? 0
     func picture(_ with: Bool) -> Data? {
-      encode(UIGraphicsImageRenderer(size: size, format: format).image { _ in
+      encode(UIGraphicsImageRenderer(size: CGSize(width: size.width, height: size.height + (with ? room : 0)), format: format).image { c in
+        if with, let words {
+          UIColor(white: 0.93, alpha: 1).setFill()
+          c.fill(CGRect(x: 0, y: size.height, width: size.width, height: room))
+          words.draw(with: CGRect(x: pad, y: size.height + pad, width: size.width - 2 * pad, height: room - 2 * pad), options: options, context: nil)
+        }
         sheet.draw(in: CGRect(origin: .zero, size: size))
         if with { marks(size, k) }
       })
@@ -191,15 +271,31 @@ import MarginCore
       while let r = rounds.first {
         let after = await run(r)
         rounds.removeFirst()
+        note(r, after)
         tell(after)
+        if r.request == nil, rounds.isEmpty { refresh() }
       }
       moved()   // marks written on a page while its earlier ones were being acted on
     }
   }
 
+  /// Claude's answer goes into the talk; an edit taken back is marked in it.
+  private func note(_ r: Round, _ after: Result) {
+    if var t = talks.first(where: { $0.id == r.talk }) {
+      t.turns.append(EditTurn(id: "a" + r.id, role: "assistant", content: after.text, state: after.state, commit: after.commit))
+      keep(t)
+    }
+    guard let c = r.undoes, after.state == "done" else { return }
+    for var t in talks {
+      guard let i = t.turns.firstIndex(where: { $0.commit == c }) else { continue }
+      t.turns[i].undone = true
+      keep(t)
+    }
+  }
+
   private func run(_ r: Round) async -> Result {
     do {
-      var job = try await insist(15) { try await self.relay.send(r.request(r.id)) }
+      var job = try await insist(15) { if let q = r.request { try await self.relay.send(q(r.id)) } else { try await self.relay.job(r.id) } }
       while !job.over {
         try await Task.sleep(for: .seconds(1))
         // the edit is running on the relay whatever happens here, so a lost connection (or a night asleep) is waited out
@@ -208,14 +304,16 @@ import MarginCore
       let page = rounds.first?.page   // a newer build may have moved it
       guard job.state == "done" else {
         if let page { pending.hold(page) }
-        return Result(text: job.note, page: page, commit: nil)
+        return Result(text: job.note, page: page, commit: nil, state: job.state, talk: r.talk)
       }
       let data = try await insist(15) { try await self.relay.pdf(self.document) }
       try await settle(data, rounds.first)
-      return Result(text: job.note, page: nil, commit: r.page == nil ? nil : job.commit)
+      return Result(text: job.note, page: nil, commit: r.page == nil ? nil : job.commit, state: "done", talk: r.talk)
     } catch {
       if let page = rounds.first?.page { pending.hold(page) }
-      return Result(text: ReaderController.plain(error), page: rounds.first?.page, commit: nil)
+      var text = ReaderController.plain(error)
+      if r.request == nil, case AskError.other? = error as? AskError { text = "Margin was closed before Claude answered, and the relay no longer knows this edit." }
+      return Result(text: text, page: rounds.first?.page, commit: nil, state: "failed", talk: r.talk)
     }
   }
 
@@ -254,6 +352,7 @@ import MarginCore
     let left = reader.movePages(id: id, map: to, gone: { p, key in round?.page == p && round?.marks.contains(key) == true })
     if let p = round?.page, !left.contains(to(p)) { pending.erased(p) }
     pending.move(to)
+    reloadTalks()
     again = Set(again.map(to))
     for i in rounds.indices { rounds[i].page = rounds[i].page.map(to) }
     if let p = result?.page { result?.page = to(p) }
@@ -284,16 +383,15 @@ import MarginCore
     reader.sendItem.isEnabled = !pending.pages.isEmpty
     let bar = reader.editBar
     if let r = result {
-      var button: (String, () -> Void)?
-      if let c = r.commit {
-        button = ("Undo", { [weak self] in self?.result = nil; self?.undo(c) })
-      } else if let p = r.page {
-        button = ("Send Again", { [weak self] in self?.result = nil; self?.send(p, asked: true); self?.render() })
-      }
-      bar.show(r.text, busy: !rounds.isEmpty, button: button, tap: { [weak self] in self?.read(r) })
+      let open = r.talk.map { t in { [weak self] in self?.result = nil; self?.render(); self?.reader.openTalk(t) } }
+      let reply = open.map { [("Reply", $0)] } ?? []
+      let again = r.talk.map { t in [("Send Again", { [weak self] in self?.result = nil; self?.again(t); self?.render() })] } ?? []
+      let undo = r.commit.map { c in [("Undo", { [weak self] in self?.result = nil; self?.undo(c) })] } ?? []
+      bar.show(r.text, busy: !rounds.isEmpty, buttons: r.state == "done" ? undo + reply : r.state == "failed" ? again + reply : reply + again,
+               tap: open ?? { [weak self] in self?.read(r) })
     } else if let r = rounds.first {
       let more = rounds.count > 1 ? " · \(rounds.count - 1) more waiting" : ""
-      bar.show((r.page.map { "Editing page \($0 + 1)…" } ?? "Undoing an edit…") + more, busy: true, button: nil, tap: {})
+      bar.show((r.page.map { "Editing page \($0 + 1)…" } ?? "Undoing an edit…") + more, busy: true, tap: {})
     } else { bar.isHidden = true }
   }
 
@@ -332,8 +430,8 @@ import MarginCore
 /// The line over the page that says what an edit is doing or did.
 final class EditBar: UIVisualEffectView {
   private let label = UILabel(), spin = UIActivityIndicatorView(style: .medium)
-  private let button = UIButton(configuration: .borderless())
-  private var press = {}, tap = {}
+  private let buttons = [UIButton(configuration: .borderless()), UIButton(configuration: .borderless())]
+  private var presses: [() -> Void] = [], tap = {}
 
   init() {
     super.init(effect: UIBlurEffect(style: .systemThickMaterial))
@@ -343,10 +441,12 @@ final class EditBar: UIVisualEffectView {
     label.font = .preferredFont(forTextStyle: .subheadline)
     label.numberOfLines = 2
     label.accessibilityIdentifier = "edit"
-    button.setContentCompressionResistancePriority(.required, for: .horizontal)
-    button.addAction(UIAction { [weak self] _ in self?.press() }, for: .touchUpInside)
+    for (i, b) in buttons.enumerated() {
+      b.setContentCompressionResistancePriority(.required, for: .horizontal)
+      b.addAction(UIAction { [weak self] _ in self?.presses[i]() }, for: .touchUpInside)
+    }
     addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
-    let row = UIStackView(arrangedSubviews: [spin, label, button])
+    let row = UIStackView(arrangedSubviews: [spin, label] + buttons)
     row.spacing = 10
     row.alignment = .center
     row.translatesAutoresizingMaskIntoConstraints = false
@@ -364,12 +464,14 @@ final class EditBar: UIVisualEffectView {
 
   @objc private func tapped() { tap() }
 
-  func show(_ text: String, busy: Bool, button b: (String, () -> Void)?, tap: @escaping () -> Void) {
+  func show(_ text: String, busy: Bool, buttons all: [(String, () -> Void)] = [], tap: @escaping () -> Void) {
     label.text = text
     if busy { spin.startAnimating() } else { spin.stopAnimating() }   // it hides when it stops
-    button.isHidden = b == nil
-    button.configuration?.title = b?.0
-    press = b?.1 ?? {}
+    for (i, b) in buttons.enumerated() {
+      b.isHidden = i >= all.count
+      if i < all.count { b.configuration?.title = all[i].0 }
+    }
+    presses = all.map(\.1)
     self.tap = tap
     isHidden = false
   }

@@ -54,6 +54,7 @@ public struct PageInk: Codable, Equatable {
 public struct PaperAnnotations: Equatable {
   public var highlights: [Highlight]
   public var texts: [TextBox]
+  public var edits: [EditTalk]
   public var ink: [Int: PageInk]
 }
 
@@ -66,9 +67,10 @@ protocol Kept: Codable, Identifiable where ID == String {
 }
 extension Highlight: Kept { static let prefix = "h-" }
 extension TextBox: Kept { static let prefix = "t-" }
+extension EditTalk: Kept { static let prefix = "e-" }
 
-/// `<folder>/Annotations/<pdfID>/h-<id>.json`, `t-<id>.json` and `ink-<page>.json` (a version from before the texts skips their
-/// files and leaves them alone), in the app's own folder and, if picked, the
+/// `<folder>/Annotations/<pdfID>/h-<id>.json`, `t-<id>.json`, `e-<id>.json` and `ink-<page>.json` (an older version skips the kinds
+/// it does not know and leaves them alone), in the app's own folder and, if picked, the
 /// shared one; merged like `ChatStore` (the later `updatedAt` wins; a deleted highlight stays as a tombstone).
 public final class AnnotationStore {
   let local: URL
@@ -77,14 +79,15 @@ public final class AnnotationStore {
   public init(local: URL, shared: URL?) { self.local = local; self.shared = shared; chats = ChatStore(local: local, shared: shared) }
 
   public func load(_ pdf: String) -> PaperAnnotations {
-    let mine = read(local, pdf), theirs = sharedReady.map { read($0, pdf) } ?? (highlights: [:], texts: [:], ink: [:])
+    let mine = read(local, pdf), theirs = sharedReady.map { read($0, pdf) } ?? (highlights: [:], texts: [:], edits: [:], ink: [:])
     var ink = mine.ink
     for (p, i) in theirs.ink where ink[p].map({ i.updatedAt > $0.updatedAt }) ?? true { ink[p] = i }
     for (p, i) in ink {
       if mine.ink[p].map({ $0.updatedAt < i.updatedAt }) ?? true { try? write(i, "ink-\(p)", pdf, to: local) }
       if let s = sharedReady, theirs.ink[p].map({ $0.updatedAt < i.updatedAt }) ?? true { try? write(i, "ink-\(p)", pdf, to: s) }
     }
-    return PaperAnnotations(highlights: merge(mine.highlights, theirs.highlights, pdf), texts: merge(mine.texts, theirs.texts, pdf), ink: ink)
+    return PaperAnnotations(highlights: merge(mine.highlights, theirs.highlights, pdf), texts: merge(mine.texts, theirs.texts, pdf),
+                            edits: merge(mine.edits, theirs.edits, pdf), ink: ink)
   }
 
   /// The later of the two copies of each, written wherever it was missing or older; without the deleted ones, oldest first.
@@ -100,6 +103,7 @@ public final class AnnotationStore {
 
   public func save(_ h: Highlight, _ pdf: String) throws { try save(h, Highlight.prefix + h.id, pdf) }
   public func save(_ t: TextBox, _ pdf: String) throws { try save(t, TextBox.prefix + t.id, pdf) }
+  public func save(_ e: EditTalk, _ pdf: String) throws { try save(e, EditTalk.prefix + e.id, pdf) }
 
   public func delete(_ h: Highlight, _ pdf: String) throws {
     var gone = tombstone(h)
@@ -110,6 +114,12 @@ public final class AnnotationStore {
   public func delete(_ t: TextBox, _ pdf: String) throws {
     var gone = tombstone(t)
     gone.text = ""
+    try save(gone, pdf)
+  }
+
+  public func delete(_ e: EditTalk, _ pdf: String) throws {
+    var gone = tombstone(e)
+    gone.turns = []; gone.ink = Data(); gone.texts = []
     try save(gone, pdf)
   }
 
@@ -128,9 +138,10 @@ public final class AnnotationStore {
     if let s = sharedReady { try? write(v, name, pdf, to: s) }   // shared is a copy: a failure there loses nothing
   }
 
-  private func read(_ root: URL, _ pdf: String) -> (highlights: [String: Highlight], texts: [String: TextBox], ink: [Int: PageInk]) {
+  private func read(_ root: URL, _ pdf: String) -> (highlights: [String: Highlight], texts: [String: TextBox], edits: [String: EditTalk],
+                                                                 ink: [Int: PageInk]) {
     let dir = root.appendingPathComponent("Annotations/\(pdf)", isDirectory: true)
-    var hs: [String: Highlight] = [:], ts: [String: TextBox] = [:], ink: [Int: PageInk] = [:]
+    var hs: [String: Highlight] = [:], ts: [String: TextBox] = [:], es: [String: EditTalk] = [:], ink: [Int: PageInk] = [:]
     chats.coordinate(dir, writing: false) { dir in
       let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
       for f in files where f.pathExtension == "json" {
@@ -139,10 +150,11 @@ public final class AnnotationStore {
         let n = f.lastPathComponent
         if n.hasPrefix(Highlight.prefix), let h = try? ChatStore.decoder.decode(Highlight.self, from: d) { hs[h.id] = h }
         else if n.hasPrefix(TextBox.prefix), let t = try? ChatStore.decoder.decode(TextBox.self, from: d) { ts[t.id] = t }
+        else if n.hasPrefix(EditTalk.prefix), let e = try? ChatStore.decoder.decode(EditTalk.self, from: d) { es[e.id] = e }
         else if n.hasPrefix("ink-"), let i = try? ChatStore.decoder.decode(PageInk.self, from: d) { ink[i.page] = i }
       }
     }
-    return (hs, ts, ink)
+    return (hs, ts, es, ink)
   }
 
   private func write<T: Encodable>(_ v: T, _ name: String, _ pdf: String, to root: URL) throws {

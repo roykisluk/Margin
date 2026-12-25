@@ -194,11 +194,11 @@ import MarginCore
     guard reader.live === self else { return }
     let bar = reader.editBar
     if !Self.waiting(folder).isEmpty {
-      bar.show("A mark is not saved yet: \(Self.problem) Trying again.", busy: true, button: nil, tap: {})
+      bar.show("A mark is not saved yet: \(Self.problem) Trying again.", busy: true, tap: {})
     } else if !listening {
-      bar.show("Claude is not listening. Marks wait here.", busy: false, button: nil, tap: {})
+      bar.show("Claude is not listening. Marks wait here.", busy: false, tap: {})
     } else if let e = info?.error {
-      bar.show("The deck does not build: \(e.split(separator: "\n").first ?? "")", busy: false, button: nil, tap: { [weak self] in self?.read(e) })
+      bar.show("The deck does not build: \(e.split(separator: "\n").first ?? "")", busy: false, tap: { [weak self] in self?.read(e) })
     } else { bar.isHidden = true }
   }
 
