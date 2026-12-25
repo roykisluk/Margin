@@ -88,6 +88,56 @@ final class LibraryTests: XCTestCase {
     row("growth").tap()
     XCTAssertTrue(app.navigationBars.buttons["Send Marks"].waitForExistence(timeout: 10))
   }
+
+  /// The library with two papers in it: "Demo", and "syllabus", a document of the stub relay's.
+  func twoPapers() -> XCUIApplication {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-demo", "-stub"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Box"].waitForExistence(timeout: 5))
+    app.navigationBars.buttons["Library"].tap()
+    app.navigationBars.buttons["Edit a Document"].tap()
+    let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'syllabus, '")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    row.tap()
+    XCTAssertTrue(app.navigationBars.buttons["Send Marks"].waitForExistence(timeout: 10))
+    app.navigationBars.buttons["Library"].tap()
+    XCTAssertTrue(app.staticTexts["syllabus"].waitForExistence(timeout: 5))
+    return app
+  }
+
+  /// Two chosen papers go into a new folder together; there, two are removed after one question.
+  func testSelectSeveralMoveAndRemove() {
+    let app = twoPapers(), bar = app.navigationBars.firstMatch
+    bar.buttons["Select"].tap()
+    XCTAssertTrue(bar.buttons["Done"].waitForExistence(timeout: 3))
+    XCTAssertFalse(bar.buttons["Move to"].isEnabled)
+    app.staticTexts["Demo"].tap()
+    app.staticTexts["syllabus"].tap()
+    XCTAssertTrue(bar.buttons["Move to"].isEnabled)
+    let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "select"; shot.lifetime = .keepAlways; add(shot)
+    bar.buttons["Move to"].tap()
+    app.buttons["New Folder…"].tap()
+    app.alerts.textFields.firstMatch.typeText("Papers")
+    app.alerts.buttons["Save"].tap()
+    XCTAssertTrue(app.staticTexts["2 papers"].waitForExistence(timeout: 3))
+    XCTAssertFalse(app.staticTexts["Demo"].exists)
+    XCTAssertFalse(app.staticTexts["syllabus"].exists)
+    XCTAssertFalse(bar.buttons["Move to"].isEnabled)   // nothing is chosen any more
+    bar.buttons["Done"].tap()
+
+    app.staticTexts["Papers"].tap()
+    XCTAssertTrue(app.staticTexts["Demo"].waitForExistence(timeout: 3))
+    app.navigationBars["Papers"].buttons["Select"].tap()
+    app.staticTexts["Demo"].tap()
+    app.staticTexts["syllabus"].tap()
+    app.navigationBars["Papers"].buttons["Remove"].tap()
+    XCTAssertTrue(app.alerts["Remove 2 papers?"].waitForExistence(timeout: 3))
+    XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label ENDSWITH '(2 of 2).'")).firstMatch.exists)
+    app.alerts.buttons["Remove"].tap()
+    XCTAssertTrue(app.staticTexts["Empty folder"].waitForExistence(timeout: 3))
+  }
 }
 
 extension XCUIElement {

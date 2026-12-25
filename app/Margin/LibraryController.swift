@@ -52,7 +52,8 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
         let pin = UIImageView(image: UIImage(systemName: "pin.fill"))
         pin.tintColor = .secondaryLabel
         pin.accessibilityLabel = "Pinned"
-        cell.accessories = r?.pinned == true ? [.customView(configuration: .init(customView: pin, placement: .trailing()))] : []
+        cell.accessories = [.multiselect()]
+          + (r?.pinned == true ? [.customView(configuration: .init(customView: pin, placement: .trailing()))] : [])
       }
       c.secondaryTextProperties.color = .secondaryLabel
       cell.contentConfiguration = c
@@ -60,7 +61,8 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     source = UICollectionViewDiffableDataSource(collectionView: collectionView) { cv, ip, item in
       cv.dequeueConfiguredReusableCell(using: cell, for: ip, item: item)
     }
-    navigationItem.rightBarButtonItems = [
+    collectionView.allowsMultipleSelectionDuringEditing = true
+    buttons = [
       UIBarButtonItem(title: "Open", primaryAction: UIAction { [weak self] _ in self?.pick() }),
       UIBarButtonItem(title: "Edit a Document", image: UIImage(systemName: "pencil.and.outline"),
                       primaryAction: UIAction { [weak self] _ in self?.showDocuments() }),
@@ -79,8 +81,11 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
           done([UIAction(title: "Chats Folder…", subtitle: now) { [weak self] _ in self?.pick(folder: true) }])
         },
       ])),
+      UIBarButtonItem(title: "Select", image: UIImage(systemName: "checkmark.circle"),
+                      primaryAction: UIAction { [weak self] _ in self?.setEditing(true, animated: true) }),
       CheatSheet.button(),
     ]
+    navigationItem.rightBarButtonItems = buttons
   }
 
   override func viewWillAppear(_ animated: Bool) {
@@ -101,7 +106,7 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     snap.appendItems(pinned.map { .paper($0.id) } + (folder == nil ? recents.folders.map(Item.folder) : [])
                      + rest.map { .paper($0.id) })
     snap.reconfigureItems(snap.itemIdentifiers)
-    source.apply(snap, animatingDifferences: view.window != nil)
+    source.apply(snap, animatingDifferences: view.window != nil) { [weak self] in self?.showChosen() }
     if snap.itemIdentifiers.isEmpty {
       var c = UIContentUnavailableConfiguration.empty()
       c.text = folder == nil ? "No PDFs yet" : "Empty folder"
@@ -111,17 +116,55 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
   }
 
   override func collectionView(_ cv: UICollectionView, didSelectItemAt ip: IndexPath) {
+    if cv.isEditing { return showChosen() }
     cv.deselectItem(at: ip, animated: true)
     switch source.itemIdentifier(for: ip) {
     case .folder(let f)?:
       navigationController?.pushViewController(LibraryController(reader: reader, folder: f), animated: true)
-    case .paper(let id)?:
-      guard let r = recents.list.first(where: { $0.id == id }) else { return }
+    case .paper?:
+      guard let r = paper(ip) else { return }
       reader.open(r)
       navigationController?.pushViewController(reader, animated: true)
     case nil: break
     }
   }
+
+  func paper(_ ip: IndexPath) -> Recent? {
+    guard case .paper(let id)? = source.itemIdentifier(for: ip) else { return nil }
+    return recents.list.first { $0.id == id }
+  }
+
+  // MARK: select several
+
+  private var buttons: [UIBarButtonItem] = []
+  private lazy var moveButton = UIBarButtonItem(title: "Move to", image: UIImage(systemName: "folder"), menu: UIMenu(children: [
+    UIDeferredMenuElement.uncached { [weak self] done in done(self.map { $0.moveMenu($0.chosen).children } ?? []) },
+  ]))
+  private lazy var removeButton = UIBarButtonItem(title: "Remove", image: UIImage(systemName: "trash"), primaryAction: UIAction {
+    [weak self] _ in self.map { $0.remove($0.chosen) }
+  })
+
+  var chosen: [Recent] { collectionView.isEditing ? (collectionView.indexPathsForSelectedItems ?? []).compactMap(paper) : [] }
+  /// What a menu on `r` acts on: the whole selection if it is in it.
+  func together(_ r: Recent) -> [Recent] { chosen.contains { $0.id == r.id } ? chosen : [r] }
+
+  func showChosen() { moveButton.isEnabled = !chosen.isEmpty; removeButton.isEnabled = !chosen.isEmpty }
+
+  override func setEditing(_ on: Bool, animated: Bool) {
+    super.setEditing(on, animated: animated)
+    collectionView.isEditing = on
+    navigationItem.rightBarButtonItems = !on ? buttons : [
+      UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.setEditing(false, animated: true) }),
+      removeButton, moveButton,
+    ]
+    showChosen()
+  }
+
+  /// Two fingers drawn down the list on the iPad, ⌘ or ⇧ click on the Mac.
+  override func collectionView(_ cv: UICollectionView, shouldBeginMultipleSelectionInteractionAt ip: IndexPath) -> Bool { paper(ip) != nil }
+  override func collectionView(_ cv: UICollectionView, didBeginMultipleSelectionInteractionAt ip: IndexPath) { setEditing(true, animated: true) }
+  override func collectionView(_ cv: UICollectionView, shouldSelectItemAt ip: IndexPath) -> Bool { !cv.isEditing || paper(ip) != nil }
+  override func collectionView(_ cv: UICollectionView, didDeselectItemAt ip: IndexPath) { showChosen() }
 
   // MARK: pin, rename, move, remove
 
@@ -139,35 +182,34 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
           UIAction(title: "Remove Folder", subtitle: "Its papers stay in the library",
                    image: UIImage(systemName: "folder.badge.minus")) { [weak self] _ in self?.refile(from: f, to: nil) },
         ])
-      case .paper(let id):
-        guard let r = recents.list.first(where: { $0.id == id }) else { return nil }
-        let pinned = r.pinned == true
+      case .paper:
+        guard let r = paper(ip) else { return nil }
+        let rs = together(r), one = rs.count == 1, pinned = rs.allSatisfy { $0.pinned == true }
         return UIMenu(children: [
           UIAction(title: pinned ? "Unpin" : "Pin", image: UIImage(systemName: pinned ? "pin.slash" : "pin")) { [weak self] _ in
-            self?.change(id) { $0.pinned = pinned ? nil : true }
+            self?.change(rs) { $0.pinned = pinned ? nil : true }
           },
+        ] + (!one ? [] : [
           UIAction(title: "Rename", image: UIImage(systemName: "pencil")) { [weak self] _ in
-            self?.askName("Rename", r.name) { new in self?.change(id) { $0.name = new } }
+            self?.askName("Rename", r.name) { new in self?.change(rs) { $0.name = new } }
           },
-          moveMenu(r),
-          repositoryMenu(r),
-          UIAction(title: "Remove from Library", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
-            self?.remove(r)
-          },
+        ]) + [moveMenu(rs)] + (one ? [repositoryMenu(r)] : []) + [
+          UIAction(title: one ? "Remove from Library" : "Remove \(rs.count) from Library", image: UIImage(systemName: "trash"),
+                   attributes: .destructive) { [weak self] _ in self?.remove(rs) },
         ])
       }
     })
   }
 
-  func moveMenu(_ r: Recent) -> UIMenu {
-    let folders = recents.folders.filter { $0 != r.folder }.map { f in
-      UIAction(title: f, image: UIImage(systemName: "folder")) { [weak self] _ in self?.change(r.id) { $0.folder = f } }
+  func moveMenu(_ rs: [Recent]) -> UIMenu {
+    let folders = recents.folders.filter { $0 != folder }.map { f in
+      UIAction(title: f, image: UIImage(systemName: "folder")) { [weak self] _ in self?.change(rs) { $0.folder = f } }
     }
-    let out = r.folder == nil ? [] : [UIAction(title: "Out of \(r.folder!)", image: UIImage(systemName: "arrow.up.left")) {
-      [weak self] _ in self?.change(r.id) { $0.folder = nil }
+    let out = folder == nil ? [] : [UIAction(title: "Out of \(folder!)", image: UIImage(systemName: "arrow.up.left")) {
+      [weak self] _ in self?.change(rs) { $0.folder = nil }
     }]
     let new = UIAction(title: "New Folder…", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
-      self?.askName("New Folder", "") { f in self?.change(r.id) { $0.folder = f } }
+      self?.askName("New Folder", "") { f in self?.change(rs) { $0.folder = f } }
     }
     return UIMenu(title: "Move to", image: UIImage(systemName: "folder"), children: folders + out + [new])
   }
@@ -181,12 +223,12 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
           return done([UIAction(title: "The relay did not answer", attributes: .disabled) { _ in }])
         }
         done(names.map { n in
-          UIAction(title: n, state: r.repository == n ? .on : .off) { [weak self] _ in self?.change(r.id) { $0.repository = n } }
+          UIAction(title: n, state: r.repository == n ? .on : .off) { [weak self] _ in self?.change([r]) { $0.repository = n } }
         })
       }
     }
     let none = UIAction(title: "None", state: r.repository == nil ? .on : .off) { [weak self] _ in
-      self?.change(r.id) { $0.repository = nil }
+      self?.change([r]) { $0.repository = nil }
     }
     return UIMenu(title: "Repository", image: UIImage(systemName: "books.vertical"), children: [none, list])
   }
@@ -208,8 +250,8 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     present(sheet, animated: true)
   }
 
-  func change(_ id: String, _ edit: (inout Recent) -> Void) {
-    recents.update(id, edit)
+  func change(_ rs: [Recent], _ edit: (inout Recent) -> Void) {
+    for r in rs { recents.update(r.id, edit) }
     reload()
   }
 
@@ -219,15 +261,20 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     reload()
   }
 
-  /// A copy kept by the app (from Mail) is deleted with its entry, so that one asks first. Its chats stay.
-  func remove(_ r: Recent) {
+  /// A copy kept by the app (from Mail) is deleted with its entry, so that one asks first; so do several at once. The chats stay.
+  func remove(_ rs: [Recent]) {
+    let copies = rs.compactMap(\.ownFile), one = rs.count == 1
     func go() {
-      if let f = r.ownFile { try? FileManager.default.removeItem(at: ReaderController.documents.appendingPathComponent(f)) }
-      recents.remove(r.id)
+      for f in copies { try? FileManager.default.removeItem(at: ReaderController.documents.appendingPathComponent(f)) }
+      for r in rs { recents.remove(r.id) }
       reload()
     }
-    guard r.ownFile != nil else { return go() }
-    let a = UIAlertController(title: "Remove \(r.name)?", message: "This deletes \(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Margin")'s copy of the PDF.",
+    if one, copies.isEmpty { return go() }
+    let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Margin"
+    let a = UIAlertController(title: one ? "Remove \(rs[0].name)?" : "Remove \(rs.count) papers?",
+                              message: one ? "This deletes \(app)'s copy of the PDF."
+                                : copies.isEmpty ? "The PDFs themselves stay where they are."
+                                : "This deletes \(app)'s own copies of the PDFs (\(copies.count) of \(rs.count)).",
                               preferredStyle: .alert)
     a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
     a.addAction(UIAlertAction(title: "Remove", style: .destructive) { _ in go() })
@@ -235,10 +282,9 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
   }
 
   func swipe(_ ip: IndexPath) -> UISwipeActionsConfiguration? {
-    guard case .paper(let id)? = source.itemIdentifier(for: ip), let r = recents.list.first(where: { $0.id == id })
-    else { return nil }
+    guard let r = paper(ip) else { return nil }
     return UISwipeActionsConfiguration(actions: [
-      UIContextualAction(style: .destructive, title: "Remove") { [weak self] _, _, done in self?.remove(r); done(true) },
+      UIContextualAction(style: .destructive, title: "Remove") { [weak self] _, _, done in self?.remove([r]); done(true) },
     ])
   }
 

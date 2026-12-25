@@ -112,6 +112,25 @@ final class RecentsTests: XCTestCase {
     XCTAssertEqual(Set(b.list.map(\.id)), ["p", "q"])
   }
 
+  /// As the library does with several papers chosen: each is changed or removed, then one sync.
+  func testMovingAndRemovingSeveralReachTheOtherDevice() {
+    let (a, b) = devices()
+    for id in ["p", "q", "r", "s", "t"] { a.opened(recent(id)) }
+    a.sync(); b.sync()
+    Thread.sleep(forTimeInterval: 0.01)
+    for id in ["p", "q"] { a.update(id) { $0.folder = "Papers" } }
+    for id in ["r", "s"] { a.remove(id) }
+    a.sync()
+    b.update("t") { $0.page = 3 }   // meanwhile there
+    b.sync(); a.sync()
+    for r in [a, b] {
+      XCTAssertEqual(Set(r.list.filter { $0.folder == "Papers" }.map(\.id)), ["p", "q"])
+      XCTAssertEqual(Set(r.list.map(\.id)), ["p", "q", "t"])
+      XCTAssertEqual(r.list.first { $0.id == "t" }?.page, 3)
+      XCTAssertEqual(r.folders, ["Papers"])
+    }
+  }
+
   func testNoMirrorFolderNoFile() {
     let r = Recents(defaults)
     r.mirror = FileManager.default.temporaryDirectory.appendingPathComponent("margin-none-" + UUID().uuidString)
