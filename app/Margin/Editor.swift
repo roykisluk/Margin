@@ -373,7 +373,7 @@ import MarginCore
     if r.page == nil {   // done: it goes by itself. Not done: it stays, as the marks do
       let w = DispatchWorkItem { [weak self] in self?.result = nil; self?.render() }
       fade = w
-      DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: w)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: w)
     }
     render()
   }
