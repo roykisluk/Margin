@@ -144,13 +144,13 @@ final class DictationTests: XCTestCase {
   /// Dictate: a tap opens the box and listens, the next one stops. The Pencil still draws, and its pen stays picked.
   func testFingerDictatesPenDraws() {
     launch(["-tap", "dictate", "-fingerPencil"])
-    tool("k", "pen")
+    tool("d", "pen")
     at(0.2, 0.55).press(forDuration: 0.1, thenDragTo: at(0.5, 0.55))
     wait(for: [expectation(for: NSPredicate(format: "label == '0 1'"), evaluatedWith: app.staticTexts["ink"])], timeout: 5)
     XCTAssertFalse(bar.exists)
 
     launch(["-tap", "dictate"])
-    tool("k", "pen")
+    tool("d", "pen")
     at(0.5, 0.6).tap()
     XCTAssertTrue(asked.waitForExistence(timeout: 5))
     waitFor(box, "Why is this. And how")
@@ -182,10 +182,11 @@ final class DictationTests: XCTestCase {
   func testFingerAsksAndTwoFingersToggleBars() {
     launch(["-tap", "ask"])
     let find = app.navigationBars.buttons["Find"]
-    app.twoFingerTap()
+    let words = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Page 1.'")).firstMatch   // XCUITest finds no place on the whole page
+    words.twoFingerTap()
     XCTAssertTrue(find.waitForNonExistence(timeout: 3) || !find.isHittable)
     XCTAssertFalse(asked.exists)
-    app.twoFingerTap()
+    words.twoFingerTap()
     XCTAssertTrue(find.waitForExistence(timeout: 3) && find.isHittable)
     at(0.5, 0.6).tap()
     XCTAssertTrue(asked.waitForExistence(timeout: 5))
