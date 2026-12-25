@@ -59,8 +59,12 @@ DEVICE=$(cat "$CONF/device" 2>/dev/null) || fail "No iPad set: put its UDID in ~
 git -C "$SRC" fetch -q origin || fail "Could not fetch main from GitHub"
 # Nothing to do: the iPad has main, and the profile has 6 days or more.
 [ "$(cat "$STATE/installed" 2>/dev/null)" = "$(git -C "$SRC" rev-parse origin/main)" ] && [ "$(days_left)" -ge 6 ] && exit 0
-xcrun devicectl list devices 2>/dev/null | grep "$DEVICE" | grep -qwE "connected|available" \
-  || fail "The iPad was not reachable: plug in the cable, or join a network where the Mac can see it"
+# The Mac can miss a device for a few seconds, so look up to 5 times.
+for try in 1 2 3 4 5; do
+  xcrun devicectl list devices 2>/dev/null | grep "$DEVICE" | grep -qwE "connected|available" && break
+  [ $try = 5 ] && fail "The iPad was not reachable: plug in the cable, or join a network where the Mac can see it"
+  sleep 5
+done
 
 # Build main as pushed, never half-done work in the repository's own folder.
 git -C "$SRC" checkout -q --detach origin/main || fail "Could not check out main"

@@ -666,3 +666,10 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   run. Fix: up to 6 tries a run, and the message says what it is. The lock does not matter: with the iPad locked (`devicectl device info
   lockState`: `passcodeRequired: true` before and after) the install took 3 s, first try. Per Apple, a locked iPad does not rejoin
   Wi-Fi after a restart until it is unlocked once. Measure the link with `ping` before blaming anything else.
+- 2026-12-25. Symptom: a push from a linked worktree put a stray commit on `main` that deleted every file but `tools/clean-check.sh`, and set
+  `core.bare` in the main folder. Root cause: in a linked worktree git runs hooks with `GIT_DIR` set, and `GIT_DIR` beats `git -C`, so the
+  throw-away repository that `tools/pre-push` makes for its canary commit was this one. Fix: the hook unsets `git rev-parse
+  --local-env-vars` first (same line in Carrel, Ceteris, ModelBuilder and Rainsus). `main` was repaired with a merge, not a force-push. After
+  a push, look at what GitHub has (`git ls-tree -r origin/main | wc -l`), not only at "ok".
+- 2026-12-25. `devicectl list devices` can miss an iPad for a few seconds that is there: a run ended with "not reachable" 25 s before
+  the same Mac listed it. `tools/reinstall.sh` now looks up to 5 times.
