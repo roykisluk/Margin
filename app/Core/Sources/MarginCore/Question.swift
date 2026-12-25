@@ -22,6 +22,9 @@ public struct MarkRect: Codable, Equatable {
   public var x, y, w, h: Double
   public init(x: Double, y: Double, w: Double, h: Double) { self.x = x; self.y = y; self.w = w; self.h = h }
 
+  /// The whole page: what a call is about.
+  public static let page = MarkRect(x: 0, y: 0, w: 1, h: 1)
+
   /// The same place in fractions of the page as shown, with room to write (`room`: a share of its width) on both sides.
   public func shown(room: Double) -> MarkRect {
     MarkRect(x: (x + room) / (1 + 2 * room), y: y, w: w / (1 + 2 * room), h: h)

@@ -720,3 +720,11 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   it asks: `Ear.works` is false there, so Carrel shows no button. (d) The simulator has no transcriber: UI tests use `-ear "a|b"`.
   (e) A UI test run by class name misses the other classes in the same file (Highlight, Ink, Box, Sidebar): compare with the count of
   `func test`. Not checked: a real microphone, the permission question, Hebrew, echo cancelling, headphones, a phone call.
+- 2026-12-25. The voice call (`Call.swift`; when a turn is over: `CallTurns` in the Core, tested there). Decisions: a turn goes the ways that
+  exist, `ReaderController.start` outside edit mode and `Editor.go` in it, with the page's picture; one call is one conversation, whose place is the
+  whole page (`MarkRect.page`: listed, no box drawn). A question can be taken back until its answer is heard (more words, another
+  mark), an edit cannot, so 0.5 s more silence comes before one. During a call the timer that sends a page's marks is off: they go with the words.
+  A live deck has no phone button: its session answers by another path. No relay change was needed.
+- 2026-12-25. Symptom: a call that ended for want of a connection crashed the app in `AVSpeechSynthesizer.speak` (`objc_retain`), three times out of
+  three; ended by closing the document it did not. Root cause, as far as seen: the synthesizer outlives the call to say why it ended, and its
+  delegate, the call, was gone by then; the header calls `delegate` weak, the crash says otherwise. Fix: `delegate = nil` when the call ends.

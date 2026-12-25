@@ -47,6 +47,17 @@ public struct CallTurns {
     return true
   }
 
+  /// The phrase so far, said with the microphone muted: not for Claude. What was said before stays.
+  public mutating func deaf(_ text: String, done: Bool) {
+    if sent < phrase.count { said.append(phrase.dropFirst(sent).joined(separator: " ")) }
+    phrase = done ? [] : text.split(whereSeparator: \.isWhitespace).filter { $0.contains(where: \.isLetter) || $0.contains(where: \.isNumber) }
+    sent = phrase.count
+    fresh = false
+  }
+
+  /// The pages are numbered anew.
+  public mutating func move(_ to: (Int) -> Int) { for i in waiting.indices { waiting[i].page = to(waiting[i].page) } }
+
   /// The pen touched the page, or left it.
   public mutating func pen(down: Bool, at now: Double) { lifted = down ? .infinity : now }
 
@@ -72,7 +83,7 @@ public struct CallTurns {
   /// The turn to send now, if there is one. `page`: the one it would be about. `longer`: more silence, for what cannot be
   /// called back.
   public mutating func due(at now: Double, page: Int, longer: Double = 0, busy: (Int) -> Bool) -> Said? {
-    let words = self.words, whole = phrase.last.map { ".?!…".contains($0.last!) } ?? true
+    let words = self.words, whole = phrase.count <= sent || ".?!…".contains(phrase.last!.last!)
     if !words.isEmpty, now - changed >= (whole ? Self.quiet : Self.unsure) + longer, now - lifted >= Self.rest {
       said = []
       sent = phrase.count

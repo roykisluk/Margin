@@ -75,6 +75,8 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
         ("A box on a document", "Say what to change, or ask; Only Ask never changes the file"),
         ("Its edits", "In the column with the questions: answer Claude, or undo"),
         ("Its reply on the page", "Swipe it up or middle-click it to close it"),
+      ]) + (ReaderController.relay == nil || !Ear.works ? [] : [
+        ("The phone button", "Talk with Claude while you mark the page; talk over it to stop it"),
       ])),
       Section(title: mac ? "Keyboard" : "With a keyboard", rows: [
         ("⌘ F", "Find in the PDF"),

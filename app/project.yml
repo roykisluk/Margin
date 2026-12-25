@@ -45,7 +45,7 @@ targets:
       properties:
         CFBundleDisplayName: Margin
         MarginRelay: $(MARGIN_RELAY)
-        NSMicrophoneUsageDescription: Dictation turns what you say into text, on this device. No sound leaves it.
+        NSMicrophoneUsageDescription: Dictation and calls with Claude turn what you say into text, on this device. No sound leaves it.
         LSSupportsOpeningDocumentsInPlace: true
         UISupportsDocumentBrowser: false
         CFBundleDocumentTypes:

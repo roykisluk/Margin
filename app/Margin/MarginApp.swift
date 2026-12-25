@@ -73,7 +73,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
   func sceneWillEnterForeground(_ scene: UIScene) { reader.reloadAnnotations() }
 
-  func sceneDidEnterBackground(_ scene: UIScene) { reader.dictation.leave(); reader.texts.end(); reader.savePlace(); reader.marks.flush(); reader.saveRun(); reader.recents.sync() }
+  func sceneDidEnterBackground(_ scene: UIScene) { reader.dictation.leave(); reader.call?.end("The call has ended: the app left the screen."); reader.texts.end(); reader.savePlace(); reader.marks.flush(); reader.saveRun(); reader.recents.sync() }
 
   #if DEBUG
   /// For the UI tests. The app starts on the PDF opened last; `-library` keeps it on the library. `-demo` starts afresh and opens a generated PDF as a copy handed over (the Mail path); with

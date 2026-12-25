@@ -112,6 +112,22 @@ import MarginCore
     go(t, EditTurn(role: "user", content: text), ink.appending(now), t.texts.filter { o in !typed.contains { $0.id == o.id } } + typed)
   }
 
+  /// Something said in a call about a page, which goes with the marks that are on it now; `talk`: the one the call is in, if this goes on with it.
+  /// Returns the talk it went to.
+  func say(_ page: Int, _ words: String, talk id: String?) -> String? {
+    if let q = reader.chat, q.page == page, q.turns.isEmpty {   // about the box just drawn
+      reader.change(parent: nil, words, quote: nil)
+      return reader.talk
+    }
+    let (drawing, texts) = marks(on: page), bare = drawing.strokes.isEmpty && texts.isEmpty
+    let t = talks.first { $0.id == id && $0.page == page && canReply($0) && ($0.box == nil || bare) } ?? EditTalk(page: page)
+    if t.box != nil { reply(t.id, words) } else { go(t, EditTurn(role: "user", content: words), drawing, texts) }
+    return t.id
+  }
+
+  /// An edit of this page is under way or waits its turn.
+  func busy(_ page: Int) -> Bool { rounds.contains { $0.page == page } }
+
   /// What was typed for a box or a selection, as a change to make (`after`: what was asked and answered about it before).
   /// Marks waiting on the page stay as they are. Returns the talk it starts.
   func ask(_ q: Question, _ text: String, after: [EditTurn]) -> String {
@@ -219,7 +235,8 @@ import MarginCore
     }
     let asked = again.filter(pending.pages.contains)
     again = []
-    for p in Set(Self.auto ? pending.due(middle: middle) : []).union(asked).sorted() { send(p, asked: asked.contains(p)) }
+    // in a call the marks go with what is said about them
+    for p in Set(Self.auto && reader.call == nil ? pending.due(middle: middle) : []).union(asked).sorted() { send(p, asked: asked.contains(p)) }
   }
 
   /// Back to the library counts as moving on.
@@ -298,6 +315,15 @@ import MarginCore
     }
   }
 
+  /// Highlights as they look on the page.
+  static func shade(_ all: [Highlight], _ size: CGSize, room: CGFloat) {
+    let w = size.width / (1 + 2 * room)
+    for h in all {
+      ReaderController.uiColor(h.color).withAlphaComponent(0.4).setFill()
+      for r in h.rects { UIRectFillUsingBlendMode(CGRect(x: (room + r.x) * w, y: r.y * size.height, width: r.w * w, height: r.h * size.height), .multiply) }
+    }
+  }
+
   /// A marked page to show under a later one: all of a slide; of a tall page the part around the marks, or their writing would come out too small.
   static func noted(_ page: PDFPage, _ drawing: PKDrawing, _ texts: [TextBox], _ box: MarkRect?, room: CGFloat) -> Data? {
     var part = CGRect.null, height: CGFloat = 1
@@ -373,6 +399,7 @@ import MarginCore
         rounds.removeFirst()
         note(r, after)
         tell(after)
+        reader.call?.edited(after)
         if r.request == nil, rounds.isEmpty { refresh() }
       }
       moved()   // marks written on a page while its earlier ones were being acted on
@@ -453,6 +480,7 @@ import MarginCore
     let left = reader.movePages(id: id, map: to, gone: { p, key in round?.page == p && round?.marks.contains(key) == true })
     if let p = round?.page, !left.contains(to(p)) { pending.erased(p) }
     pending.move(to)
+    if showing { reader.call?.moved(to) }
     reloadTalks()
     again = Set(again.map(to))
     for i in rounds.indices { rounds[i].page = rounds[i].page.map(to) }
@@ -528,7 +556,7 @@ import MarginCore
   }
 }
 
-/// The card at the page's top right that says what an edit is doing or did; dictation has one at the top centre. A swipe up, a
+/// The card at the page's top right that says what an edit is doing or did; dictation has one at the top centre, the call one above this. A swipe up, a
 /// scroll up or a middle click closes it: that hides it and does nothing else, unless `close` says so.
 final class EditBar: UIVisualEffectView {
   private let label = UILabel(), spin = UIActivityIndicatorView(style: .medium)

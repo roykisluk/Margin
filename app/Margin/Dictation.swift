@@ -42,6 +42,8 @@ import MarginCore
     page = reader.middlePage.flatMap { reader.pdfView.document?.page(at: $0) }
     guard let to = open(at: p, first) else { return }
     if case .field(let v) = to { hadKeys = v === first } else { hadKeys = first?.isDescendant(of: reader.panel.view) == true }
+    reader.call?.end()   // one microphone
+    reader.callBar.hide()
     turn += 1
     on = true
     reader.becomeFirstResponder()

@@ -196,7 +196,7 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       }
       for t in marks.texts where t.page == i && t.id != marks.typed { canvas.insertSubview(PageText(t), belowSubview: ink) }
       let numbers = Dictionary(marks.questions.sorted(by: PageMarks.reading).enumerated().map { ($1.id, $0 + 1) }, uniquingKeysWith: { a, _ in a })
-      for q in marks.questions where q.page == i {
+      for q in marks.questions where q.page == i && q.rect != .page {   // a call's is about the whole page: no box
         let m = Mark(q.rect, numbers[q.id] ?? 0, open: q.id == marks.openID)
         m.onTap = { [weak marks, weak page] in if let page { marks?.onOpen(q.id, page) } }
         m.isUserInteractionEnabled = marks.pen == nil   // in Pen and Eraser the Pencil writes over a question's box too

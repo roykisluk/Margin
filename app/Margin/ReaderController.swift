@@ -306,7 +306,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     sidebar.onEdit = { [weak self] in self?.openTalk($0.id) }
     sidebar.onUndo = { [weak self] in self?.editor?.undo($0) }
     marks.onChange = { [weak self] in self?.sidebar.reload() }
-    marks.onWrite = { [weak self] page in self?.editor?.wrote(page); self?.editor?.moved() }
+    marks.onWrite = { [weak self] page in self?.call?.wrote(page); self?.editor?.wrote(page); self?.editor?.moved() }
     marks.onHighlightTap = { [weak self] h, v in self?.editHighlight(h, from: v) }
     marks.onInk = { [weak self] page, data in
       guard let self, let pdf = current?.id else { return }
@@ -369,11 +369,12 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     note.accessibilityIdentifier = "note"
     for v in [thumbs, note, editBar] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
     view.insertSubview(editBar, belowSubview: column)   // where the column covers the page, not over the chat's own buttons
-    dictation.bar.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(dictation.bar)   // always in sight, so over the column, but below the chat's buttons
+    for b in [callBar, dictation.bar] { b.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(b) }   // always in sight, so over the column, but below the chat's buttons
     let g = view.safeAreaLayoutGuide
     let cardTop = editBar.topAnchor.constraint(equalTo: g.topAnchor, constant: 8)
-    cardTop.priority = .defaultLow   // `cardBelow` wins, and does not squeeze the bar above
+    cardTop.priority = .defaultLow   // `cardBelow` and `editBelow` win, and do not squeeze the bar above
+    let callWide = callBar.widthAnchor.constraint(equalToConstant: 300)   // all of it, or the bar would change with every word
+    callWide.priority = .defaultHigh
     NSLayoutConstraint.activate([
       thumbs.leadingAnchor.constraint(equalTo: g.leadingAnchor), thumbs.trailingAnchor.constraint(equalTo: g.trailingAnchor),
       thumbs.bottomAnchor.constraint(equalTo: g.bottomAnchor), thumbs.heightAnchor.constraint(equalToConstant: 76),
@@ -384,6 +385,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       editBar.widthAnchor.constraint(lessThanOrEqualToConstant: 300),
       dictation.bar.centerXAnchor.constraint(equalTo: pdfView.centerXAnchor), dictation.bar.topAnchor.constraint(equalTo: g.topAnchor, constant: 60),
       dictation.bar.widthAnchor.constraint(lessThanOrEqualTo: pdfView.widthAnchor, multiplier: 0.8),
+      callBar.trailingAnchor.constraint(equalTo: pdfView.trailingAnchor, constant: -12), callTop, callWide,
+      callBar.leadingAnchor.constraint(greaterThanOrEqualTo: pdfView.leadingAnchor, constant: 12),
     ])
 
     // A tap on the page hides or shows the bars, unless it is the tap that clears a selection; while the column is
@@ -442,10 +445,26 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// In a narrow window UIKit puts what does not fit behind "…", from the right: there the list button and Send come first, on
   /// the left.
   func showBarItems() {
-    let send = editor == nil ? [] : [sendItem]
+    let send = (editor == nil ? [] : [sendItem]) + (canCall ? [callItem] : [])
     navigationItem.rightBarButtonItems = traitCollection.horizontalSizeClass == .compact
       ? (barItems[..<1] + send + barItems[1...]).reversed() : barItems.dropLast(3) + send + barItems.suffix(3)   // before Find
   }
+  /// The talk with Claude under way (`Call`), for a PDF and not for a live deck, whose session answers for itself.
+  var call: Call? {
+    didSet {
+      callItem.image = UIImage(systemName: call == nil ? "phone" : "phone.down.fill")
+      callItem.title = call == nil ? "Call Claude" : "End Call"
+      if call == nil { editor?.moved() }   // marks waited for the call's words
+    }
+  }
+  let callBar = EditBar("call")
+  private lazy var callTop = callBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8)
+  private lazy var editBelow = editBar.topAnchor.constraint(equalTo: callBar.bottomAnchor, constant: 8)
+  private var canCall: Bool { Ear.works && Self.relay != nil && live == nil }
+  lazy var callItem = UIBarButtonItem(title: "Call Claude", image: UIImage(systemName: "phone"), primaryAction: UIAction { [weak self] _ in
+    guard let self else { return }
+    if let call { call.end() } else if current != nil { call = Call(self) }
+  })
   /// Kept once made: an edit may still be under way when its document is opened again.
   var editors: [String: Editor] = [:]
   lazy var sendItem = UIBarButtonItem(title: "Send Marks", image: UIImage(systemName: "paperplane"), primaryAction: UIAction { [weak self] _ in
@@ -538,6 +557,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       editBar.hide()
       liveShape = nil
       liveMarks.reset()
+      showBarItems()
     }
   }
   /// On the Mac only, where the session is; the UI tests' `-live` turns it on in the simulator.
@@ -546,9 +566,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   lazy var texts = TextTool(self)
   lazy var dictation = Dictation(self)
   private lazy var cardBelow = editBar.topAnchor.constraint(equalTo: dictation.bar.bottomAnchor, constant: 8)
-  /// Claude's reply is beside dictation's bar, or below it where both do not fit.
+  /// Claude's reply is below the call's bar, and beside dictation's, or below it where both do not fit.
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
+    callTop.constant = columnOpen && columnW.constant >= view.bounds.width ? 60 : 8   // below the buttons of a chat that covers the page
+    editBelow.isActive = !callBar.isHidden
     cardBelow.isActive = !dictation.bar.isHidden && !editBar.isHidden && editBar.frame.minX < dictation.bar.frame.maxX + 8
   }
   /// Where the mouse is over the page: a new box for dictation opens there.
@@ -611,6 +633,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
     dictation.leave()
+    if isMovingFromParent { call?.end("The call has ended: its document was closed.") }
     texts.end()
     savePlace()
     marks.flush()
@@ -623,6 +646,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     setColumn(false, animated: false)
     if editor != nil { editor = nil; tool = .ask }   // the pen was edit mode's choice
     live = nil
+    callBar.hide()
     unbuilt = nil
     current = nil
     marks.questions = []
@@ -1754,6 +1778,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     let previous: Turn?
     let pdf: String
     var task: Task<Void, Never>?
+    var unsaid = false   // the person went on speaking (`Call`): this turn is not kept, its words come with the next
     init(q: Question, user: Turn, previous: Turn?, pdf: String) {
       self.q = q; self.user = user; self.previous = previous; self.pdf = pdf
       reply = Turn(id: previous?.id ?? Question.newID(), role: "assistant", content: "", parent: user.id, model: claudeModel,
@@ -1761,6 +1786,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
     var saved: Question {
       var s = q
+      if unsaid { s.turns.removeAll { $0.id == user.id }; return s }
       if let t = reply.content.isEmpty ? previous : reply { s.turns.append(t) }
       s.updatedAt = Date()
       return s
@@ -1773,26 +1799,32 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
   }
 
-  /// Saves the question with its user turn at once, then the answer about once a second, then the finished answer.
-  func start(_ q: Question, _ user: Turn, replacing previous: Turn? = nil) {
+  /// Saves the question with its user turn at once, then the answer about once a second, then the finished answer. `shown`: said in a
+  /// call, about this page as it looks now.
+  func start(_ q: Question, _ user: Turn, replacing previous: Turn? = nil, shown: (page: Int, png: Data)? = nil) {
     guard let relay = Self.relay, let url = pdfView.document?.documentURL, let pdf = current?.id,
           let page = pdfView.document?.page(at: q.page) else { return }
     let r = Run(q: q, user: user, previous: previous, pdf: pdf)
     run = r
     save(r)
     marks.questions = store.load(pdf)   // its mark shows at once
-    chat = r.saved
+    if shown == nil || chat?.id == q.id { chat = r.saved }
     showChat()
-    let png = crop(page, q.rect.shown(room: marks.room)), title = self.title ?? "", repository = recents.list.first { $0.id == pdf }?.repository
+    let png = shown?.png ?? crop(page, q.rect.shown(room: marks.room)), read = shown == nil ? nil : call?.paper, title = self.title ?? "", repository = recents.list.first { $0.id == pdf }?.repository
     r.task = Task {
       var failure: String?
-      let paper = await Task.detached { PDFDocument(url: url).map { Paper(title: title, document: $0) } }.value
+      let paper = await (read ?? Task.detached { PDFDocument(url: url).map { Paper(title: title, document: $0) } }).value
       if let paper {
         var lastSave = Date.distantPast
         do {
-          for try await piece in MarginCore.ask(body: messagesBody(paper: paper, question: r.q, png: png, askedTurn: user.id),
+          let body = messagesBody(paper: paper, question: r.q, png: png, askedTurn: user.id, call: shown?.page)
+          #if DEBUG
+          Call.delay = ProcessInfo.processInfo.systemUptime - Call.spokeAt
+          #endif
+          for try await piece in MarginCore.ask(body: body,
                                                 key: "relay", base: relay, repository: repository, session: Self.session) {
             r.reply.content += piece
+            call?.answer(r)
             if chat?.id == r.q.id { panel.call("stream", Piece(id: user.id, text: r.reply.content)) }
             if Date().timeIntervalSince(lastSave) > 1 { save(r); lastSave = Date() }
           }
@@ -1807,11 +1839,12 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   func finish(_ r: Run, _ failure: String?) {
     run = nil
-    save(r)
+    if r.unsaid, r.saved.turns.isEmpty { try? store.delete(r.q, r.pdf) } else { save(r) }
     if current?.id == r.pdf { marks.questions = store.load(r.pdf) }
     if chat?.id == r.q.id { chat = r.saved }
     showChat()   // asking is possible again
     if let failure, chat?.id == r.q.id { panel.call("error", Failure(id: r.user.id, message: failure)) }
+    call?.answer(r, over: true, failure: failure)
   }
 
   /// Going to the background: the partial answer is saved now, not up to a second later.
@@ -1972,6 +2005,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     ("liveLit", { [weak self] in "\(self?.marks.lit.count ?? 0)" }),
     ("liveStrokes", { [weak self] in "\(self?.live?.marks.last?.strokes.count ?? 0)" }),
     ("editSent", { Editor.sent }),
+    ("callSent", { Call.sent }),
+    ("callDelay", { String(format: "%.2f", Call.delay) }),
     ("talk", { [weak self] in   // the open edit, a line per turn
       (self?.editor?.talks.first { $0.id == self?.talk }?.turns ?? []).map { "\($0.role) \($0.state ?? "-"): \($0.content)" }.joined(separator: "\n")
     }),

@@ -26,6 +26,22 @@ final class CallTests: XCTestCase {
     XCTAssertNil(c.due(at: 99, page: 3, busy: free))
   }
 
+  func testWordsWhileMutedAreNotSent() {
+    var c = CallTurns()
+    _ = c.heard("Explain this.", done: false, at: 1)
+    c.deaf("Explain this. Yes, coming", done: false)   // to somebody in the room
+    XCTAssertEqual(c.due(at: 2, page: 0, busy: free)?.words, "Explain this.")
+    _ = c.heard("Explain this. Yes, coming in a minute. And this one?", done: true, at: 3)
+    XCTAssertEqual(c.words, "in a minute. And this one?")   // what is said after Unmute counts
+    var d = CallTurns()
+    d.deaf("Not for you.", done: true)
+    XCTAssertEqual(d.words, "")
+    _ = d.heard("For you.", done: true, at: 1)
+    XCTAssertNil(d.due(at: 2, page: 1, busy: { _ in true }))
+    d.move { $0 + 1 }
+    XCTAssertEqual(d.due(at: 3, page: 1, busy: free), .init(words: "For you.", page: 2))
+  }
+
   /// The final form of a phrase that was already sent may have a word more: that is no new turn. A new phrase is.
   func testTheTranscribersLastWordIsNoTurn() {
     var c = CallTurns()

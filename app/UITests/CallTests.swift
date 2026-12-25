@@ -1,0 +1,205 @@
+import XCTest
+
+/// A call with the stub relay. `-ear` stands in for the microphone: a word every tenth of a second from the start of the call, and as long
+/// a silence for every empty phrase. The stub's answer takes 4 seconds.
+final class CallTests: XCTestCase {
+  let app = XCUIApplication()
+  let call = XCUIApplication().navigationBars.buttons["Call Claude"], end = XCUIApplication().navigationBars.buttons["End Call"]
+
+  override func setUp() { continueAfterFailure = false }
+
+  /// Opens the demo PDF with the pen in hand.
+  func launch(_ said: String, _ args: [String] = []) {
+    app.launchArguments = ["-demo", "-stub", "-fingerPencil", "-ear", said] + args
+    app.launch()
+    XCTAssertTrue(call.waitForExistence(timeout: 10))
+    app.typeKey("d", modifierFlags: [])
+    wait("tool", "label == 'pen blue'")
+  }
+
+  func silence(_ seconds: Double) -> String { String(repeating: "|", count: Int(seconds * 10)) }
+
+  func write(_ y: Double = 0.5) {
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: y))
+      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: y + 0.02)))
+  }
+
+  func wait(_ id: String, _ format: String, _ seconds: TimeInterval = 20) {
+    wait(for: [expectation(for: NSPredicate(format: format), evaluatedWith: app.staticTexts[id])], timeout: seconds)
+  }
+
+  /// The turns asked, as "page 1, 1 strokes, turn 1", with the id of their conversation.
+  func sent() -> [(what: String, id: String, words: String)] {
+    app.staticTexts["callSent"].label.split(separator: "\n").map {
+      let a = $0.components(separatedBy: " of "), b = a[1].components(separatedBy: ": ")
+      return (a[0], b[0], b[1])
+    }
+  }
+
+  func shot(_ name: String) { let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a) }
+
+  /// Outside edit mode what is said is a question about the page with its marks; it is in the list and can be gone on with there.
+  func testQuestionWithAMark() {
+    launch("What does this say?")
+    write()
+    wait("ink", "label == '0 1'")
+    call.tap()
+    wait("callSent", "label CONTAINS 'What does this say?'")
+    XCTAssertEqual(sent().map(\.what), ["page 1, 1 strokes, turn 1"])
+    wait("call", "label CONTAINS 'Speaking'")
+    shot("speaking")
+    let delay = XCTAttachment(string: app.staticTexts["callDelay"].label)
+    delay.name = "seconds from the last word to the request"
+    delay.lifetime = .keepAlways
+    add(delay)
+    wait("call", "label BEGINSWITH 'Listening'", 60)
+    end.tap()
+    XCTAssertTrue(app.staticTexts["call"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(call.exists)
+    app.navigationBars.buttons["Questions"].tap()
+    app.cells.containing(NSPredicate(format: "label CONTAINS 'What does this say?'")).firstMatch.tap()
+    XCTAssertTrue(app.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS 'so a patient household'")).firstMatch.waitForExistence(timeout: 10))
+    shot("in the list")
+  }
+
+  /// Two turns are one conversation, and the second one talks over the answer to the first.
+  func testTwoTurnsAreOneConversation() {
+    launch("What is rho?" + silence(7) + "And what is beta?")
+    call.tap()
+    wait("callSent", "label CONTAINS 'And what is beta?'", 30)
+    XCTAssertEqual(sent().map(\.what), ["page 1, 0 strokes, turn 1", "page 1, 0 strokes, turn 3"])
+    XCTAssertEqual(Set(sent().map(\.id)).count, 1)
+  }
+
+  /// The pen draws during a call; a mark made before the answer is heard goes with the question it belongs to.
+  func testPenTakesTheQuestionBack() {
+    launch("What about this one?")
+    call.tap()
+    wait("callSent", "label CONTAINS 'turn 1'")
+    write()
+    wait("ink", "label == '0 1'")
+    wait("callSent", "label CONTAINS '1 strokes'")
+    XCTAssertEqual(sent().map(\.what), ["page 1, 0 strokes, turn 1", "page 1, 1 strokes, turn 1"])
+    XCTAssertEqual(sent().map(\.words), ["What about this one?", "What about this one?"])
+  }
+
+  /// The call ends in the middle of an answer: that one is written to its end all the same.
+  func testEndDuringAnAnswer() {
+    launch("What is rho?")
+    call.tap()
+    wait("callSent", "label CONTAINS 'What is rho?'")
+    app.buttons["End"].tap()
+    XCTAssertTrue(app.staticTexts["call"].waitForNonExistence(timeout: 5))
+    app.navigationBars.buttons["Questions"].tap()
+    app.cells.containing(NSPredicate(format: "label CONTAINS 'What is rho?'")).firstMatch.tap()
+    XCTAssertTrue(app.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS 'has a low'")).firstMatch.waitForExistence(timeout: 15))
+    XCTAssertFalse(app.webViews.buttons["Retry"].exists)
+  }
+
+  /// In edit mode the same words are an edit of the page with its marks, once: the page's own timer keeps out of it.
+  func testEditMode() {
+    launch(silence(3) + "Make this bigger.", ["-document"])
+    call.tap()
+    write()
+    wait("ink", "label == '0 1'")
+    wait("edit", "label == 'Editing page 1…'")
+    let asked = app.staticTexts["editSent"].label
+    XCTAssertTrue(asked.hasPrefix("page 1: 1 strokes") && asked.contains("on a call") && asked.contains("The author writes: Make this bigger."), asked)
+    shot("editing")
+    wait("edit", "label == 'Edited the page.'")
+    wait("ink", "label == ''")
+    XCTAssertEqual(app.staticTexts["callSent"].label, "")   // it was no question
+    app.swipeUp()   // the page is turned, the call ends: nothing more goes
+    end.tap()
+    sleep(3)
+    XCTAssertEqual(app.staticTexts["editSent"].label, asked)
+  }
+
+  /// What is said about a page that is being edited waits, for all to see.
+  func testBusyPageWaits() {
+    launch("Make this bigger." + silence(4) + "And this one red.", ["-document", "-later"])
+    call.tap()
+    wait("call", "label CONTAINS 'Waiting: page 1 is being edited' AND label CONTAINS 'And this one red.'")
+    shot("waiting")
+    wait("editSent", "label CONTAINS 'The author replies now: And this one red.'", 60)
+  }
+
+  func testMute() {
+    launch(silence(3) + "Not for Claude.")
+    call.tap()
+    app.buttons["Mute"].tap()
+    wait("call", "label BEGINSWITH 'Muted'")
+    sleep(6)
+    XCTAssertEqual(app.staticTexts["callSent"].label, "")
+  }
+
+  func testNoConnectionEndsTheCall() {
+    launch("What is rho?", ["-offline"])
+    call.tap()
+    wait("call", "label == 'The connection is gone, so the call has ended.'")
+    XCTAssertTrue(call.exists)
+    swipeUp(app.staticTexts["call"])   // this one may be swiped away
+    XCTAssertTrue(app.staticTexts["call"].waitForNonExistence(timeout: 5))
+  }
+
+  func swipeUp(_ e: XCUIElement) {
+    let c = e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    c.press(forDuration: 0.05, thenDragTo: c.withOffset(CGVector(dx: 0, dy: -60)))
+  }
+
+  /// The call's bar is at the page's right side, all of it to be read, with the card of Claude's reply under it. A swipe does not
+  /// put it away, as it does the card. `whole`: the column covers the page when it is open.
+  func bars(_ name: String, _ way: UIDeviceOrientation = .portrait, _ args: [String] = [], whole: Bool = false) {
+    XCUIDevice.shared.orientation = way
+    addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+    launch("Make the red square in the middle a little bigger, and move the sentence under it up.", ["-document", "-wordy"] + args)
+    call.tap()
+    wait("edit", "label BEGINSWITH 'I moved the red square'", 40)
+    wait("call", "label BEGINSWITH 'Listening'", 40)
+    let bar = app.staticTexts["call"], card = app.staticTexts["edit"], hangUp = app.buttons["End"], window = app.windows.firstMatch.frame
+    func check(_ part: String) {
+      shot("\(name), \(part)")
+      XCTAssertTrue(bar.isHittable && hangUp.isHittable && app.buttons["Mute"].isHittable, part)
+      XCTAssertGreaterThan(bar.frame.height, 40, part)   // the state and two lines of words
+    }
+    check("page")
+    XCTAssertGreaterThan(card.frame.minY, hangUp.frame.maxY)
+    XCTAssertGreaterThan(bar.frame.maxX, window.maxX - 60)
+    swipeUp(bar)
+    sleep(1)
+    XCTAssertTrue(bar.exists && call.exists == false)
+    app.navigationBars.buttons["Questions"].tap()
+    sleep(2)
+    check("column")
+    if !whole { XCTAssertGreaterThan(card.frame.minY, hangUp.frame.maxY) }
+    hangUp.tap()
+    XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(call.exists)
+  }
+  func testBarsUpright() { bars("upright") }
+  func testBarsLandscape() { bars("landscape", .landscapeLeft) }
+  func testBarsNarrow() { bars("narrow", .portrait, ["-compact"], whole: true) }
+
+  /// One microphone: dictation ends the call, and the call ends dictation.
+  func testDictationAndTheCall() {
+    launch(silence(30))
+    call.tap()
+    wait("call", "label == 'Listening'")
+    app.typeKey("v", modifierFlags: [])
+    wait("dictation", "label == 'Listening…'")
+    XCTAssertFalse(app.staticTexts["call"].exists)
+    call.tap()
+    wait("call", "label == 'Listening'")
+    XCTAssertFalse(app.staticTexts["dictation"].exists)
+  }
+
+  func testLeavingEndsTheCall() {
+    launch(silence(20))
+    call.tap()
+    wait("call", "label == 'Listening'")
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.cells.firstMatch.tap()
+    XCTAssertTrue(call.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.staticTexts["call"].exists)
+  }
+}
