@@ -373,7 +373,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     view.addSubview(dictation.bar)   // always in sight, so over the column, but below the chat's buttons
     let g = view.safeAreaLayoutGuide
     let cardTop = editBar.topAnchor.constraint(equalTo: g.topAnchor, constant: 8)
-    cardTop.priority = .defaultHigh   // `cardBelow` wins
+    cardTop.priority = .defaultLow   // `cardBelow` wins, and does not squeeze the bar above
     NSLayoutConstraint.activate([
       thumbs.leadingAnchor.constraint(equalTo: g.leadingAnchor), thumbs.trailingAnchor.constraint(equalTo: g.trailingAnchor),
       thumbs.bottomAnchor.constraint(equalTo: g.bottomAnchor), thumbs.heightAnchor.constraint(equalToConstant: 76),

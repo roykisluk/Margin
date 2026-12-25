@@ -57,6 +57,39 @@ final class DictationTests: XCTestCase {
     XCTAssertFalse(bar.exists)
   }
 
+  /// Claude's reply on a document is a card at the page's top right. Dictation opens the column, which makes the page narrower: the
+  /// card is beside dictation's bar where both fit (`beside`), else below it, and goes back up after. A swipe up stops, as Stop does.
+  func besideTheReply(_ orientation: UIDeviceOrientation, column share: Double = 0.38, beside: Bool = false) {
+    XCUIDevice.shared.orientation = orientation
+    addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+    launch(["-document", "-wordy", "-fingerPencil", "-columnShare", "<real>\(share)</real>"])
+    let card = app.staticTexts["edit"], stop = app.buttons["Stop"]
+    at(0.3, 0.5).press(forDuration: 0.05, thenDragTo: at(0.6, 0.52))
+    app.navigationBars.buttons["Send Marks"].tap()
+    wait(for: [expectation(for: NSPredicate(format: "label BEGINSWITH 'I moved the red square'"), evaluatedWith: card)], timeout: 20)
+    let top = card.frame.minY
+    key("v")
+    waitFor(box, "Why is this. And how")
+    XCTAssertEqual(bar.label, "Listening…")
+    shot(beside ? "beside the reply" : "above the reply")
+    if beside {
+      XCTAssertGreaterThan(card.frame.minX, max(bar.frame.maxX, stop.frame.maxX))
+      XCTAssertEqual(card.frame.minY, top, accuracy: 1)
+    } else {
+      XCTAssertGreaterThan(card.frame.minY, max(bar.frame.maxY, stop.frame.maxY))
+    }
+    XCTAssertTrue(stop.isHittable)
+    XCTAssertTrue(card.isHittable)
+    let middle = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -60)))
+    XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+    XCTAssertFalse(mic.isSelected)
+    XCTAssertEqual(card.frame.minY, top, accuracy: 1)
+  }
+  func testReplyBesideTheBar() { besideTheReply(.landscapeLeft, column: 0.25, beside: true) }
+  func testReplyBelowTheBarInLandscape() { besideTheReply(.landscapeLeft) }
+  func testReplyBelowTheBar() { besideTheReply(.portrait) }
+
   func testEscStops() {
     launch()
     key("v")
