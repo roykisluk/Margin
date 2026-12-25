@@ -32,7 +32,9 @@ header .grow { flex: 1; }
 #dock .tq-row { align-items: flex-end; }
 #dock textarea { flex: 1; min-height: 38px; max-height: 40vh; resize: none; }
 #dock .tq-btn.primary { padding: 8px 14px; }
-#dock .tq-btn:disabled { opacity: .45; }
+#dock .tq-btn:disabled, #dock .alt:disabled { opacity: .45; }
+#dock .alt { display: block; margin: 4px 0 0 auto; padding: 6px 8px; }
+#dock .alt[hidden] { display: none; }
 .tq-target { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .tq-target[hidden] { display: none; }
 .tq-tl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

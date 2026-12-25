@@ -201,6 +201,100 @@ final class EditTests: XCTestCase {
   func testColumnPortrait() { column("portrait", .portrait) }
   func testColumnCompact() { column("compact", .portrait, from: 110, ["-compact"]) }
 
+  // MARK: the ask box
+
+  /// A box around page 1's red square, and words typed for it.
+  func box(_ words: String) {
+    app.navigationBars.buttons["Box"].tap()
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.36))
+      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.475)))
+    XCTAssertTrue(app.webViews.staticTexts["The marked area on p. 1"].waitForExistence(timeout: 5))
+    say(words)
+  }
+
+  func say(_ words: String) {
+    let box = app.webViews.textViews.firstMatch
+    XCTAssertTrue(box.waitForExistence(timeout: 10))
+    box.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    wait(for: [expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: box)], timeout: 5)
+    box.typeText(words)
+    sleep(1)   // as in `testReplyGoesBackWithTheMarks`
+    // a letter typed while the keyboard comes back can be lost on its way to the app
+    if let had = box.value as? String, had != words, words.hasPrefix(had) { box.typeText(String(words.dropFirst(had.count))); sleep(1) }
+  }
+
+  func waitSent(_ part: String, _ seconds: TimeInterval = 15) {
+    wait(for: [expectation(for: NSPredicate(format: "label CONTAINS %@", part), evaluatedWith: app.staticTexts["editSent"])], timeout: seconds)
+  }
+
+  func shot(_ name: String) { let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a) }
+
+  /// On a document, what is typed for a box is an edit. The pen's marks on that page are not part of it and stay.
+  func testBoxEditsTheDocument() {
+    launch(["-document"])
+    wait("tool", "pen blue")
+    write()
+    wait("ink", "0 1")
+    box("shorter")
+    shot("box")
+    app.webViews.buttons["Send"].firstMatch.tap()
+    waitSent("page 1: a box\nThe author and you about the blue box")
+    waitSent("The author writes: shorter\n\nIf this is a question")
+    wait("talk", "user -: shorter\nassistant done: Edited the page.")
+    XCTAssertEqual(app.staticTexts["ink"].label, "0 1")
+    XCTAssertTrue(app.navigationBars.buttons["Send Marks"].isEnabled)
+    XCTAssertEqual(app.staticTexts["marks"].label, "")   // not a question
+    shot("box-done")
+    app.webViews.buttons["Undo"].firstMatch.tap()
+    XCTAssertTrue(app.webViews.buttons["Undone"].waitForExistence(timeout: 15))
+  }
+
+  /// "Only Ask" asks as in any paper; from its answer "Change the File" makes an edit that knows what was said.
+  func testOnlyAskThenChangeTheFile() {
+    launch(["-document"])
+    wait("tool", "pen blue")
+    box("why")
+    app.webViews.buttons["Only Ask"].tap()
+    wait(for: [expectation(for: NSPredicate(format: "label BEGINSWITH 'Answer 1:' AND NOT label ENDSWITH '[incomplete]'"),
+                           evaluatedWith: app.staticTexts["answer"])], timeout: 20)
+    XCTAssertEqual(app.staticTexts["editSent"].label, "")
+    say("then change it")
+    shot("only-ask")
+    app.webViews.buttons["Change the File"].tap()
+    waitSent("The author wrote: why\n\nYou answered: Answer 1:")
+    waitSent("The author replies now: then change it")
+    wait("edit", "Edited the page.")
+  }
+
+  /// A page with an edit under way: the words wait in sight, and go once it is done.
+  func testBoxWaitsForABusyPage() {
+    launch(["-document", "-later"])
+    wait("tool", "pen blue")
+    type("first", 0.3, 0.6)
+    app.navigationBars.buttons["Send Marks"].tap()
+    wait("editSent", "page 1: 0 strokes, texts: first")
+    box("second")
+    app.webViews.buttons["Send"].firstMatch.tap()
+    wait("talk", "user -: second")
+    wait("edit", "Editing page 1… · 1 more waiting")
+    XCTAssertEqual(app.staticTexts["editSent"].label, "page 1: 0 strokes, texts: first")
+    waitSent("The author writes: second", 40)
+    wait("talk", "user -: second\nassistant done: Undone.", 40)   // the stub's second edit is an undo
+  }
+
+  /// An edit that failed keeps what was typed, and sends it again.
+  func testFailedBoxKeepsItsWords() {
+    launch(["-document", "-fails"])
+    wait("tool", "pen blue")
+    box("shorter")
+    app.webViews.buttons["Send"].firstMatch.tap()
+    wait("edit", "It did not build.")
+    wait("talk", "user -: shorter\nassistant failed: It did not build.")
+    app.buttons["Send Again"].tap()
+    waitSent("The author replies now: shorter")
+    wait("talk", "user -: shorter\nassistant failed: It did not build.\nuser -: shorter\nassistant done: Edited the page.")
+  }
+
   /// The conversation is kept with the document.
   func testTalkIsThereAfterARelaunch() {
     ask()

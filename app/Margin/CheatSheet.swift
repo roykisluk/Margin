@@ -72,6 +72,7 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
         (mac ? "Click a box" : "Tap a box", "Open its chat again"),
       ] + (ReaderController.relay == nil ? [] : [
         ("Marks on a document", "Pen or text: Claude changes its source when you turn the page or tap Send Marks"),
+        ("A box on a document", "Say what to change, or ask; Only Ask never changes the file"),
         ("Its edits", "In the column with the questions: answer Claude, or undo"),
       ])),
       Section(title: mac ? "Keyboard" : "With a keyboard", rows: [

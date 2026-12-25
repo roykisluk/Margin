@@ -17,7 +17,7 @@ import MarginCore
     var page: Int?
     var marks: Set<String> = []   // the ones sent, strokes and texts: what was written or changed since stays
     var undoes: String?
-    var request: ((String) -> EditRequest)?   // nil: sent before Margin was closed; only its answer is asked for
+    var request: ((String) throws -> EditRequest)?   // nil: sent before Margin was closed; only its answer is asked for
   }
   /// What the bar says about the last round.
   struct Result { let text: String; var page: Int?; let commit: String?; let state: String; var talk: String? }
@@ -94,13 +94,48 @@ import MarginCore
 
   /// The page as it is now, with the marks the talk is about (they are gone from the page after a done edit) and any newer ones.
   func reply(_ id: String, _ text: String) {
-    guard showing, let t = talks.first(where: { $0.id == id }), canReply(t) else { return }
+    guard showing, var t = talks.first(where: { $0.id == id }), canReply(t) else { return }
+    if t.box != nil {   // about a box: the page's marks are not part of it
+      t.turns.append(EditTurn(role: "user", content: text))
+      return go(t)
+    }
     reader.texts.end()
     reader.marks.flush()
     let (now, typed) = marks(on: t.page), here = Set(now.strokes.map(Self.key))
     var ink = (try? PKDrawing(data: t.ink)) ?? PKDrawing()
     ink.strokes.removeAll { here.contains(Self.key($0)) }
     go(t, EditTurn(role: "user", content: text), ink.appending(now), t.texts.filter { o in !typed.contains { $0.id == o.id } } + typed)
+  }
+
+  /// What was typed for a box or a selection, as a change to make (`after`: what was asked and answered about it before).
+  /// Marks waiting on the page stay as they are. Returns the talk it starts.
+  func ask(_ q: Question, _ text: String, after: [EditTurn]) -> String {
+    let t = EditTalk(page: q.page, turns: after + [EditTurn(role: "user", content: text)], box: q.rect, about: q.text)
+    go(t)
+    return t.id
+  }
+
+  /// Sends a talk about a box. It is saved first, and its pictures are made when its turn comes, from the build there is then:
+  /// an edit before it may have changed the page, or moved it. From the file, so also with the document closed.
+  private func go(_ t: EditTalk) {
+    keep(t)
+    add(Round(id: t.turns.last!.id, talk: t.id, page: t.page) { [unowned self] id in
+      guard let t = talks.first(where: { $0.id == t.id }), let box = t.box, let doc = PDFDocument(url: Self.file(self.id)),
+            let page = doc.page(at: t.page), let (clean, marked) = withExtendedLifetime(doc, {
+              Self.pictures(page, below: t.soFar, encode: { $0.jpegData(compressionQuality: 0.85) }) { size, k in
+                UIColor.systemBlue.setStroke()
+                let r = UIBezierPath(rect: CGRect(x: box.x * size.width, y: box.y * size.height, width: box.w * size.width,
+                                                  height: box.h * size.height).insetBy(dx: -2 * k, dy: -2 * k))
+                r.lineWidth = 2 * k
+                r.stroke()
+              }
+            }) else { throw AskError.other("Margin could not draw the page for Claude.") }
+      #if DEBUG
+      Self.sent = "page \(t.page + 1): a box\n" + (t.soFar ?? "")
+      try? marked.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("marked.jpg"))
+      #endif
+      return EditRequest(id: id, document: document, page: t.page, text: page.string ?? "", model: Self.model, clean: clean, marked: marked)
+    })
   }
 
   /// The last thing the person said, sent once more.
@@ -295,7 +330,8 @@ import MarginCore
 
   private func run(_ r: Round) async -> Result {
     do {
-      var job = try await insist(15) { if let q = r.request { try await self.relay.send(q(r.id)) } else { try await self.relay.job(r.id) } }
+      let request = try r.request?(r.id)
+      var job = try await insist(15) { if let request { try await self.relay.send(request) } else { try await self.relay.job(r.id) } }
       while !job.over {
         try await Task.sleep(for: .seconds(1))
         // the edit is running on the relay whatever happens here, so a lost connection (or a night asleep) is waited out
@@ -303,14 +339,14 @@ import MarginCore
       }
       let page = rounds.first?.page   // a newer build may have moved it
       guard job.state == "done" else {
-        if let page { pending.hold(page) }
+        if let page, !r.marks.isEmpty { pending.hold(page) }   // a box's edit leaves the page's marks to go when they would
         return Result(text: job.note, page: page, commit: nil, state: job.state, talk: r.talk)
       }
       let data = try await insist(15) { try await self.relay.pdf(self.document) }
       try await settle(data, rounds.first)
       return Result(text: job.note, page: nil, commit: r.page == nil ? nil : job.commit, state: "done", talk: r.talk)
     } catch {
-      if let page = rounds.first?.page { pending.hold(page) }
+      if let page = rounds.first?.page, !r.marks.isEmpty { pending.hold(page) }
       var text = ReaderController.plain(error)
       if r.request == nil, case AskError.other? = error as? AskError { text = "Margin was closed before Claude answered, and the relay no longer knows this edit." }
       return Result(text: text, page: rounds.first?.page, commit: nil, state: "failed", talk: r.talk)

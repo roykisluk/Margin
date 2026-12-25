@@ -1530,15 +1530,16 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     if !was { slideIn() }
   }
 
-  /// Opens an edit and what was said about it (`Editor.talks`) in the same place, at its page.
-  func openTalk(_ id: String) {
+  /// Opens an edit and what was said about it (`Editor.talks`) in the same place, at its page (`go`: false where the person just
+  /// drew its box there).
+  func openTalk(_ id: String, go: Bool = true) {
     guard let t = editor?.talks.first(where: { $0.id == id }) else { return }
     let was = chat != nil || talk != nil
     chat = nil
     if marks.openID != nil { marks.openID = nil }
     talk = id
     showTalk()
-    if let page = pdfView.document?.page(at: t.page), middlePage != t.page { pdfView.go(to: page) }
+    if go, let page = pdfView.document?.page(at: t.page), middlePage != t.page { pdfView.go(to: page) }
     if !was { slideIn() }
   }
 
@@ -1577,10 +1578,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     if let id = current?.id, let r = recents.list.first(where: { $0.id == id }) { restore(r) }
   }
 
-  struct Show: Encodable { let id: String, page: Int, number: Int, text: String, turns: [Turn], running: String?, canAsk: Bool }
+  struct Show: Encodable { let id: String, page: Int, number: Int, text: String, turns: [Turn], running: String?, canAsk: Bool, canEdit: Bool }
   struct ShowTalk: Encodable {
     struct Turn: Encodable { let id: String, role: String, content: String, parent: String?, commit: String?, undone: Bool? }
-    let id: String, page: Int, edit = true, turns: [Turn], running: String?, canAsk: Bool
+    let id: String, page: Int, edit = true, box: Bool, turns: [Turn], running: String?, canAsk: Bool
   }
   struct Piece: Encodable { let id: String, text: String }
   struct Failure: Encodable { let id: String, message: String }
@@ -1592,7 +1593,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     let mine = run?.q.id == q.id ? run : nil
     let number = marks.number(q)
     panel.call("show", Show(id: q.id, page: q.page, number: number, text: q.text, turns: mine?.q.turns ?? q.turns,
-                            running: mine?.user.id, canAsk: run == nil && Self.relay != nil))
+                            running: mine?.user.id, canAsk: run == nil && Self.relay != nil, canEdit: editor != nil))
     #if DEBUG
     panel.probe.text = String(format: "Page %d · x %.3f y %.3f w %.3f h %.3f\n%@",
                               q.page + 1, q.rect.x, q.rect.y, q.rect.w, q.rect.h, String(q.text.prefix(300)))
@@ -1608,7 +1609,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       return ShowTalk.Turn(id: u.id, role: u.role, content: said + (said.isEmpty || u.content.isEmpty ? "" : ": ") + u.content,
                            parent: i > 0 ? t.turns[i - 1].id : nil, commit: u.undone == true ? nil : u.commit, undone: u.undone)
     }
-    panel.call("show", ShowTalk(id: id, page: t.page, turns: turns, running: t.waiting ? t.turns.last?.id : nil, canAsk: editor.canReply(t)))
+    panel.call("show", ShowTalk(id: id, page: t.page, box: t.box != nil, turns: turns, running: t.waiting ? t.turns.last?.id : nil, canAsk: editor.canReply(t)))
   }
 
   /// While an edit is open, the panel's messages are about it.
@@ -1627,6 +1628,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   func handle(_ m: [String: Any]) {
     if let talk { return handleTalk(talk, m) }
     switch m["type"] as? String {
+    case "ask" where m["edit"] as? Bool == true: change(parent: m["parent"] as? String, m["question"] as? String ?? "", quote: m["quote"] as? String)
     case "ask": askChat(parent: m["parent"] as? String, m["question"] as? String ?? "", quote: m["quote"] as? String)
     case "retry": if let id = m["id"] as? String { retry(id) }
     case "stop": run?.task?.cancel()
@@ -1639,6 +1641,15 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       closeChat()
     default: break
     }
+  }
+
+  /// In edit mode: what was typed for the open box is an edit of the document, not a question. Asked from an answer, that
+  /// answer and its question go along.
+  func change(parent: String?, _ text: String, quote: String?) {
+    guard let editor, let q = chat, !text.isEmpty else { return }
+    let answer = q.turns.first { $0.id == parent }, asked = q.turns.first { $0.id == answer?.parent }
+    let before = [asked, answer].compactMap { $0 }.map { EditTurn(role: $0.role, content: $0.content) }
+    openTalk(editor.ask(q, (quote.map { "About “\($0)”: " } ?? "") + text, after: before), go: false)
   }
 
   func askChat(parent: String?, _ text: String, quote: String?) {

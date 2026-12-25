@@ -651,3 +651,12 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
 - 2026-12-25. Xcode's MCP server puts the run destination back by itself: choose it before every run. A new test is found only after
   `BuildProject` with `buildForTesting`, and in a new file only after the project is closed and opened again. If the simulator's
   runtime vanishes in a run: `xcrun simctl runtime scan-and-mount` brings it back without restarting the service.
+- 2026-12-25. In a document that Claude edits, the ask box changes the file (asked for by the person). A new box or selection sends an edit
+  ("Send"), and "Only Ask" under it asks as in any paper; in a question already asked it is the other way round, with "Change the
+  File", which takes the last question and answer along. Such an `EditTalk` has a `box` (fractions of the page itself) and `about` (the text the
+  box held) and never ink or texts: marks waiting on the page are neither sent nor held back. The words go under the page
+  in the marked picture from the first sending, so the relay needed no change. The pictures are made when the edit's turn comes, from
+  the file, not when it is asked: an edit before it may have changed or moved the page, and Room to Write does not matter then. An
+  edit that failed keeps its words, for Send Again. `tree.js` is unchanged: the second button submits the dock's form with a flag
+  set (`other` in `panel.js`). Checked by eye in the simulator: the box in the picture with Room to Write on, also on a turned page. Not
+  checked: a real edit through the relay.

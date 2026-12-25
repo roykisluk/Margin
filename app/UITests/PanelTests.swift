@@ -16,6 +16,7 @@ final class PanelTests: XCTestCase {
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.36))
       .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.475)))
     XCTAssertTrue(app.webViews.staticTexts["The marked area on p. 1"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.webViews.buttons["Only Ask"].exists)   // a paper is not edited: a box only asks
   }
 
   var answer: String { app.staticTexts["answer"].label }

@@ -2,6 +2,8 @@
 // Swift calls panel.show({id, page, number, text, turns, running, canAsk}), panel.stream({id, text}) and
 // panel.error({id, message}); id is a user turn's id. The page posts {type: "ask", parent, question, quote},
 // {type: "retry", id}, {type: "stop"}, {type: "delete"}, {type: "close"} and {type: "wide"} to Swift.
+// With `canEdit: true` (a document that Claude edits) an ask may carry `edit: true`: a change to make. That is what a new box
+// asks for, with a quiet "Only Ask" beside it; in a question already asked, "Change the File" is the quiet one.
 // With `edit: true` it shows an edit of a document and what was said about it instead: one line of turns, no branches, and
 // {type: "undo", commit} under a change that can be taken back.
 (function () {
@@ -35,7 +37,8 @@
   }
 
   /* ---------- one question ---------- */
-  let S = null, V = null, errors = new Map(), lastTypeset = 0;
+  let S = null, V = null, errors = new Map(), lastTypeset = 0, other = false;   // other: the quiet button was pressed
+  const edits = () => !!S.canEdit && (S.turns.length > 0) === other;
   const box = document.createElement("div"); box.className = "q";
 
   function mount() {
@@ -45,7 +48,7 @@
       look: () => "nested", root: () => box, rootTitle: S.edit ? "Edit" : "Question " + S.number,
       // one ask box, at the bottom: a follow-up to the newest answer, or a branch from the answer picked
       dock, branchLabel: (id) => (id == null ? "New question" : "Branch here"), rootLine: "A new question about the box",
-      emptyQuestion: (id) => (id == null && !S.turns.length ? DEFAULT_Q : null),   // an old tree.js: fillDefault below
+      emptyQuestion: (id) => (edits() ? (id != null ? "Make this change." : null) : id == null && !S.turns.length ? DEFAULT_Q : null),   // an old tree.js: fillDefault below
       answer: (t) => {
         const w = document.createElement("div"), a = document.createElement("div"); a.className = "ans";
         renderMD(a, t.content || ""); w.append(a);
@@ -53,12 +56,13 @@
         if (t.model) { const by = document.createElement("div"); by.className = "by"; by.textContent = MODELS[t.model] || t.model; w.append(by); }
         return w;
       },
-      placeholder: (id) => (S.edit ? "Reply to Claude…" : id != null ? "Ask a follow-up…" : S.turns.length ? "Ask a new question about this box…" : DEFAULT_Q),
+      placeholder: (id) => (S.edit ? "Reply to Claude…" : id != null ? "Ask a follow-up…" : S.turns.length ? "Ask a new question about this box…"
+        : S.canEdit ? "Say what to change, or ask…" : DEFAULT_Q),
       quick: S.edit ? [] : [["In full", IN_FULL]],
       ask: (id, q, quote) => {
         const parent = id == null ? null : V.tree().get(id) && V.tree().get(id).a && V.tree().get(id).a.id;
         if (id != null && !parent) return;
-        post({ type: "ask", parent, question: q, quote: quote || null });
+        post({ type: "ask", parent, question: q, quote: quote || null, edit: edits() });
       },
       retry: (node) => { errors.delete(node.id); post({ type: "retry", id: node.id }); },
       canAsk: () => S.canAsk,
@@ -104,6 +108,18 @@
     }, true);
   }
 
+  // The quiet button under the ask box: the same words, the other way.
+  function quiet(form) {
+    let b = form.querySelector(".alt");
+    if (!b) {
+      b = document.createElement("button"); b.type = "button"; b.className = "iconbtn alt";
+      b.onclick = () => { other = true; try { form.requestSubmit(); } finally { other = false; } };
+      form.append(b);
+    }
+    b.hidden = !S.canEdit; b.disabled = !S.canAsk;
+    b.textContent = S.turns.length ? "Change the File" : "Only Ask";
+  }
+
   $x("close").onclick = () => post({ type: "close" });
   $x("wide").onclick = () => post({ type: "wide" });   // the column covers the window, or goes back beside the page
   const del = $x("del");
@@ -127,10 +143,11 @@
       head.querySelector(".t").textContent = s.edit ? "Edit" : "Question " + s.number;
       head.querySelector(".s").textContent = "p. " + (s.page + 1);
       del.hidden = !s.turns.length || !!s.running;
-      box.textContent = s.edit ? "Your marks on p. " + (s.page + 1) : "The marked area on p. " + (s.page + 1);
+      box.textContent = s.edit && !s.box ? "Your marks on p. " + (s.page + 1) : "The marked area on p. " + (s.page + 1);
       V.draw(s.turns);
       const go = dock && dock.querySelector(".tq-btn.primary");
-      if (go) go.textContent = s.edit ? "Reply" : "Ask";
+      if (go) go.textContent = s.edit ? "Reply" : s.canEdit && !s.turns.length ? "Send" : "Ask";
+      if (go) quiet(go.closest("form"));
       if (s.running && V.focus !== s.running) V.setFocus(s.running);   // as reader.js does when it asks
       else if (fresh) scrollTo(0, 0);
     },
