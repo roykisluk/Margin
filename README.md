@@ -2,16 +2,24 @@
 
 **Website: [margin.roykisluk.com](https://margin.roykisluk.com)**, with a page to try it on.
 
-> Margin is becoming an iPad and Mac app: open any PDF, select something, ask Claude about it. The design is in
-> `docs/plans/2026-12-11-app-design.md`. What follows describes the web reader, which the app will replace.
+A PDF reader for the iPad and the Mac, with Claude beside the page. Draw a box around an equation, a figure or a sentence and ask
+about it. The answer stays beside the page, and the box stays on it: tap it next month and the conversation is there.
 
-A PDF reader with Claude beside it. You draw a box around an equation, a table or a paragraph, ask a question, and
-the answer is pinned in the margin next to the box. Notes are saved with the paper, an answer can draw a plot with
-Python, and you can export the PDF with your notes written into its margins. It reopens where you stopped reading.
+![Margin on an iPad: a paper with an equation boxed on the left, the question about it and its answer on the right](landing/ask.webp)
 
-It is a page on claude.ai, and you run your own copy of it on your own account. Its sibling is Model Builder (a
-skill and page that tutor you through building an economic model), and both come from the same author as
-Ceteris (a dashboard for an empirical research project).
+*The paper and the answer were written for this picture.*
+
+- **Ask further.** Follow up on an answer, or go back to an earlier one and take the conversation another way.
+- **Mark your own draft.** Open a document whose Typst or LaTeX source is on your Mac, strike a line out or write beside it, and Claude
+  edits the source, builds it again and shows the new page. On the Mac you can also mark a Typst deck live, with Claude Code (below).
+- **Speak.** Dictate a question or a note, or call Claude and talk about the page while you mark it. Both are new, from December 2026,
+  and have had little use so far.
+- **Read.** Pen, shapes, highlighter, typed notes, wider margins to write in, a line guide and a laser pointer. When you only read a
+  PDF, its file is never changed.
+- **One library** on the iPad and the Mac, through a folder you choose, such as one in iCloud Drive.
+
+It is not in the App Store: you build it on your Mac. Reading and marking need nothing else. Asking uses your own Claude plan through
+your Mac, so it works while the Mac is awake; what you mark goes to Claude as a picture, with text from the paper.
 
 ## Build it yourself (the iPad app)
 
@@ -67,17 +75,23 @@ app, `typst`, and Claude Code 2.1.357 or later with the plugin in `plugin/`:
 
 The marked pages' text and pictures go to Claude with each mark.
 
-## Why it needs Claude
+## The older web reader
+
+Before the app, Margin was a page on claude.ai, and its code is still here (`index.html`, `reader.js`). You run your own copy of it on
+your own account. It does some things the app does not: an answer can draw a plot with Python, and you can export the PDF with your
+notes written into its margins. The rest of this file, up to the licence, is about that page only.
+
+### Why it needs Claude
 
 The page is a claude.ai artifact and runs only there. Asking the model, saving papers and notes, and storing the
 PDFs are services that claude.ai gives the page; there is no server of its own and no version that runs elsewhere.
 
-## What you need
+### What you need
 
 - A claude.ai account, and Claude Code with artifact publishing (the `Artifact` tool).
 - Python 3, to rebuild the packed files. Standard library only.
 
-## Publish your own copy
+### Publish your own copy
 
 1. Clone this repository and rebuild the packed files:
    ```
@@ -102,11 +116,11 @@ PDFs are services that claude.ai gives the page; there is no server of its own a
 Your papers, notes and margin answers are stored in your copy only. Its storage rules let only you, and anyone you
 make an editor, read or write them. Sharing the link with a viewer shows them an empty page that cannot save.
 
-## Updating
+### Updating
 
 `git pull`, run `python3 tools/pack.py` again, and republish `index.html`, `reader.js`, `reader.css`, `tree.js` (and any changed file) to the same URL.
 
-## Edit mode
+### Edit mode
 
 For a document you are writing (slides, a draft), not one you are reading. Switch on **Edit mode** in the header, draw
 a box over what should change and type the change ("cut this to one line"). The box is saved in orange and nothing is
@@ -126,7 +140,7 @@ What Claude Code reads and writes, with the `ArtifactData` tool on your copy's U
 
 Rebuilding the document changes the PDF, so open the new build as a new paper for the next round of edits.
 
-## Inside another artifact
+### Inside another artifact
 
 The page can be the PDF reader of another claude.ai artifact of yours. Publish `index.html` there under another name
 (say `reader.html`) with the files from step 2 above (`reader.js`, `reader.css` and `tree.js` included), add this page's capabilities to that artifact's own, and send the
@@ -143,7 +157,7 @@ location.assign("reader.html#" + new URLSearchParams({ file: "papers/smith-2020.
 The PDF is saved in the paper list like an uploaded one, so its notes and margin answers come back the next time.
 They are stored in the artifact that holds the page.
 
-## The reader as one unit
+### The reader as one unit
 
 `reader.js` (with `reader.css`) is the whole reader. `index.html` only mounts it on the full page:
 
@@ -156,7 +170,7 @@ Another page of the same artifact can mount it into any element of its own and o
 `reader.openFile(MarginReader.parseOpenHash("#file=papers/smith-2020.pdf"))`. Every style is scoped under the
 `.mr` class the element gets. `tree.js` holds the chat tree that answers can branch from.
 
-## Limits
+### Limits
 
 - Every test ran on one account, the author's. Nothing yet shows that it works on another account.
 - The builder of this repository could not click through a copy on claude.ai: no browser it had was signed in. What
@@ -168,4 +182,4 @@ Another page of the same artifact can mount it into any element of its own and o
 
 ## Licence
 
-MIT for the page and the script (`LICENSE`). The bundled and rebuilt parts keep their own licences: see `NOTICE`.
+MIT for the apps, the page and the scripts (`LICENSE`). The bundled and rebuilt parts keep their own licences: see `NOTICE`.
