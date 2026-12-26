@@ -1,5 +1,7 @@
 # Margin
 
+**Website: [margin.roykisluk.com](https://margin.roykisluk.com)**, with a page to try it on.
+
 > Margin is becoming an iPad and Mac app: open any PDF, select something, ask Claude about it. The design is in
 > `docs/plans/2026-12-11-app-design.md`. What follows describes the web reader, which the app will replace.
 

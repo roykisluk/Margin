@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Margin</title>
+<meta name="description" content="A PDF reader for the iPad and the Mac. Draw a box around an equation, a figure or a sentence, ask Claude about it, and the answer stays beside the page.">
+<link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
+<!-- The project's page. tools/site.sh fills in __REPO__ from the git remote. The example paper, page.svg, is made up. -->
+<style>
+@font-face { font-family:Literata; src:url(literata.woff2) format("woff2"); font-weight:200 900; font-display:swap; }
+:root { --night:#203a60; --deep:#162a47; --sky:#c5d3e8; --ink:#17233a; --muted:#536079; --line:#d9e0ea; --wash:#eef2f8; --mark:#f2a027; --blue:#2850b8; }
+* { box-sizing:border-box; }
+html { -webkit-text-size-adjust:100%; }
+body { margin:0; color:var(--ink); background:#fff; font:400 18px/1.6 Literata, Georgia, serif; }
+img { display:block; max-width:100%; height:auto; }
+h1, h2, h3, p, ol, ul { margin:0; }
+h1, h2 { font-weight:600; letter-spacing:-.02em; line-height:1.12; text-wrap:balance; }
+h1 { font-size:clamp(36px, 4.8vw, 60px); max-width:17ch; }
+h2 { font-size:clamp(28px, 3.3vw, 40px); max-width:21ch; }
+h3 { font-size:20px; line-height:1.35; font-weight:650; }
+a { color:var(--blue); text-underline-offset:4px; }
+code { font:500 .88em ui-monospace, Menlo, monospace; }
+button { font:inherit; color:inherit; cursor:pointer; }
+:focus-visible { outline:3px solid var(--mark); outline-offset:3px; border-radius:4px; }
+.wrap { width:min(1160px, 100% - 40px); margin-inline:auto; }
+
+.top { background:var(--night); color:#fff; padding-bottom:80px; }
+.bar { display:flex; justify-content:space-between; align-items:center; padding:18px 0; }
+.brand { display:flex; align-items:center; gap:10px; font-weight:650; font-size:20px; }
+.brand img { width:32px; height:32px; border-radius:8px; }
+.bar a { color:#fff; padding:8px 0; }
+.lead { padding:44px 0 40px; }
+.lead p { color:var(--sky); font-size:20px; max-width:37em; margin-top:18px; }
+
+/* the page and its margin */
+.read { display:grid; grid-template-columns:minmax(0, 1fr) 400px; align-items:start; }
+.paper { position:relative; background:#fff; border-radius:4px 0 0 4px; user-select:none; -webkit-user-select:none; }
+.paper img { width:100%; pointer-events:none; }
+.paper.draw { cursor:crosshair; }
+.spot { position:absolute; background:none; border:2px dashed #f2a02799; border-radius:6px; padding:0; }
+.spot:hover { background:#f2a0271f; border-style:solid; }
+.spot[aria-pressed=true] { border:2px solid var(--mark); background:#f2a02726; }
+.spot[aria-pressed=true]::after { content:""; position:absolute; left:100%; bottom:-2px; width:var(--reach); border-top:2px solid var(--mark); }
+.box { position:absolute; border:2px solid var(--mark); background:#f2a02726; border-radius:6px; pointer-events:none; }
+.side { background:var(--wash); color:var(--ink); align-self:stretch; border-radius:0 4px 4px 0; padding:28px 26px 24px; display:flex; flex-direction:column; border-left:2px solid var(--mark); }
+.side .q { font-weight:650; font-size:19px; line-height:1.4; }
+.side .a { margin-top:14px; font-size:17px; } .side .a p + p, .side .a math + p, .side .a p + math { margin-top:12px; }
+.side .how { margin-top:auto; padding-top:20px; font-size:15px; line-height:1.5; color:var(--muted); }
+@media (hover:none) { .mouse { display:none; } }
+math[display=block] { font-size:min(1.12em, 4.3vw); margin:12px 0; }
+
+section { padding:104px 0 0; }
+.sub { color:var(--muted); font-size:20px; max-width:37em; margin-top:16px; }
+figure { margin:40px 0 0; } figure + .sub { margin-top:40px; }
+figure img { border:1px solid #c4cedd; border-radius:12px; }
+figcaption, .note { font-size:15px; color:var(--muted); margin-top:12px; }
+.three { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:32px 48px; margin-top:44px; }
+.three p, .talk div > p { color:var(--muted); margin-top:6px; font-size:17px; }
+.pair { display:grid; grid-template-columns:1fr 1fr; gap:24px; }
+.talk { display:grid; grid-template-columns:minmax(0, 4fr) minmax(0, 8fr); gap:24px 48px; align-items:center; margin-top:44px; }
+.talk img { border:1px solid #c4cedd; border-radius:12px; }
+blockquote { margin:22px 0 0; font-size:17px; } blockquote p + p { margin-top:10px; } blockquote b { display:block; font-size:15px; color:var(--blue); }
+.keys { columns:2; column-gap:72px; list-style:none; padding:0; margin-top:32px; }
+.keys li { padding:12px 0; border-bottom:1px solid var(--line); break-inside:avoid; }
+.keys b { font-weight:650; }
+
+.own { background:var(--wash); margin-top:104px; padding:88px 0; }
+.own .wrap { display:grid; grid-template-columns:minmax(0, 5fr) minmax(0, 7fr); gap:36px 72px; }
+.own ul { padding-left:1.2em; } .own li { padding-left:4px; margin-bottom:14px; }
+.btn { display:inline-block; background:var(--night); color:#fff; text-decoration:none; font-weight:600; border-radius:8px; padding:12px 22px; margin-top:28px; }
+.btn:hover { background:var(--deep); }
+.own .know { border-top:1px solid #c8d3e3; padding-top:22px; margin-top:26px; color:var(--muted); font-size:17px; } .know p + p { margin-top:12px; }
+footer { padding:28px 0 40px; font-size:15px; color:var(--muted); }
+
+@media (max-width:980px) {
+  .read { grid-template-columns:minmax(0, 1fr); }
+  .paper { border-radius:4px 4px 0 0; } .side { border-radius:0 0 4px 4px; border-left:0; border-top:2px solid var(--mark); min-height:340px; }
+  .spot[aria-pressed=true]::after { display:none; }
+  .three, .talk, .own .wrap { grid-template-columns:minmax(0, 1fr); }
+}
+@media (max-width:640px) {
+  body { font-size:17px; } .wrap { width:calc(100% - 32px); } .lead { padding:20px 0 28px; } .top { padding-bottom:56px; }
+  section { padding-top:76px; } .own { margin-top:76px; padding:64px 0; } .pair { grid-template-columns:1fr; } .keys { columns:1; } .side { padding:22px 18px; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="bar"><span class="brand"><img src="icon.png" alt="" width="32" height="32">Margin</span><a href="#own">Build it</a></div>
+    <div class="lead">
+      <h1>Ask about the line you are stuck on.</h1>
+      <p>Margin is a PDF reader for the iPad and the Mac. Draw a box around an equation, a figure or a sentence and ask Claude about it. The answer stays beside the page, next to what you asked about.</p>
+    </div>
+    <div class="read">
+      <div class="paper" id="paper">
+        <img src="page.svg" width="984" height="1064" draggable="false" alt="A page of an example paper on production networks: prices in a network of sectors (1), the Leontief inverse and Domar weights (2), the second-order effect of a shock on output (3), and a figure of output after a shock to one sector, for three elasticities of substitution.">
+        <button class="spot" data-k="two" aria-label="Ask about equation 2" style="left:24.4%;top:27.3%;width:51.2%;height:6.9%"></button>
+        <button class="spot" data-k="three" aria-label="Ask about equation 3" style="left:18.3%;top:47%;width:63%;height:7.1%"></button>
+        <button class="spot" data-k="fig" aria-label="Ask about the figure" style="left:11.2%;top:61.1%;width:77.4%;height:34%"></button>
+      </div>
+      <div class="side" id="side" aria-live="polite"><p class="q" id="q"></p><div class="a" id="a"></div>
+        <p class="how">Pick a dashed box<span class="mouse">, or draw your own with the mouse</span>. The paper is made up and these three answers were written in advance. In the app, Claude answers about whatever you mark.</p></div>
+    </div>
+  </div>
+</header>
+
+<template id="two"><p>How can λ be larger than the sector’s share in final demand?</p><div>
+  <p>Because <math><msub><mi>λ</mi><mi>i</mi></msub></math> counts everything the sector sells, also to other firms. Write out the sum over <math><mi>s</mi></math>:</p>
+  <math display="block"><msub><mi>λ</mi><mi>i</mi></msub><mo>=</mo><msub><mi>b</mi><mi>i</mi></msub><mo>+</mo><munder><mo>∑</mo><mi>j</mi></munder><msub><mi>b</mi><mi>j</mi></msub><msub><mi>Ω</mi><mrow><mi>j</mi><mi>i</mi></mrow></msub><mo>+</mo><munder><mo>∑</mo><mrow><mi>j</mi><mo>,</mo><mi>k</mi></mrow></munder><msub><mi>b</mi><mi>j</mi></msub><msub><mi>Ω</mi><mrow><mi>j</mi><mi>k</mi></mrow></msub><msub><mi>Ω</mi><mrow><mi>k</mi><mi>i</mi></mrow></msub><mo>+</mo><mo>⋯</mo></math>
+  <p>First what households buy, then what their suppliers buy, then the suppliers of those.</p>
+  <p>Say energy is 4% of final demand and 20% of the costs of a sector that sells 30% of it, and nobody else uses it. Its weight is 4% + 0.2 × 30% = 10%.</p></div></template>
+<template id="three"><p>Where does the covariance come from?</p><div>
+  <p>From the cost shares, which move when prices do. A gain in <math><mi>j</mi></math> lowers the price of each input <math><mi>l</mi></math> by <math><msub><mi>Ψ</mi><mrow><mi>l</mi><mi>j</mi></mrow></msub></math>, so <math><mi>k</mi></math> spends a different share on it:</p>
+  <math display="block"><mfrac><mrow><mi mathvariant="normal">d</mi><msub><mi>Ω</mi><mrow><mi>k</mi><mi>l</mi></mrow></msub></mrow><mrow><mi mathvariant="normal">d</mi><mspace width=".12em"/><mi>log</mi><mspace width=".12em"/><msub><mi>A</mi><mi>j</mi></msub></mrow></mfrac><mo>=</mo><mo stretchy="false">(</mo><msub><mi>θ</mi><mi>k</mi></msub><mo>−</mo><mn>1</mn><mo stretchy="false">)</mo><msub><mi>Ω</mi><mrow><mi>k</mi><mi>l</mi></mrow></msub><mrow><mo>(</mo><msub><mi>Ψ</mi><mrow><mi>l</mi><mi>j</mi></mrow></msub><mo>−</mo><munder><mo>∑</mo><mi>m</mi></munder><msub><mi>Ω</mi><mrow><mi>k</mi><mi>m</mi></mrow></msub><msub><mi>Ψ</mi><mrow><mi>m</mi><mi>j</mi></mrow></msub><mo>)</mo></mrow></math>
+  <p>That change reaches <math><mi>i</mi></math> through <math><msub><mi>Ψ</mi><mrow><mi>l</mi><mi>i</mi></mrow></msub></math>. Multiply, add up over <math><mi>l</mi></math>, and you have <math><mo stretchy="false">(</mo><msub><mi>θ</mi><mi>k</mi></msub><mo>−</mo><mn>1</mn><mo stretchy="false">)</mo></math> times the covariance in (3); <math><msub><mi>λ</mi><mi>k</mi></msub></math> is how much <math><mi>k</mi></math> counts.</p>
+  <p>If <math><msub><mi>θ</mi><mi>k</mi></msub><mo>=</mo><mn>1</mn></math> the shares stay put and <math><mi>k</mi></math> drops out. With every <math><msub><mi>θ</mi><mi>k</mi></msub><mo>=</mo><mn>1</mn></math>, Hulten’s answer is exact.</p></div></template>
+<template id="fig"><p>Why do the lines touch at zero and then part?</p><div>
+  <p>At zero they share a slope, <math><msub><mi>λ</mi><mi>i</mi></msub><mo>=</mo><mn>10%</mn></math>. That is Hulten’s theorem: for a small shock only size matters.</p>
+  <p>The curve is equation (3). This sector sells only to households, so one term is left:</p>
+  <math display="block"><mo stretchy="false">(</mo><msub><mi>θ</mi><mn>0</mn></msub><mo>−</mo><mn>1</mn><mo stretchy="false">)</mo><mspace width=".12em"/><msub><mi>λ</mi><mi>i</mi></msub><mo stretchy="false">(</mo><mn>1</mn><mo>−</mo><msub><mi>λ</mi><mi>i</mi></msub><mo stretchy="false">)</mo></math>
+  <p>With <math><msub><mi>θ</mi><mn>0</mn></msub><mo>=</mo><mn>0.2</mn></math> it is negative. Households can hardly buy less of the good, so when it gets scarce they spend more of their income on it. At the left end output falls by 14.5%, where Hulten’s line says 10%. With <math><msub><mi>θ</mi><mn>0</mn></msub><mo>=</mo><mn>3</mn></math> they switch away and lose only 4.5%.</p></div></template>
+<template id="none"><p>Nothing written for that spot</p><div><p>This page has answers for the three dashed boxes only. Draw around one of them, or click it.</p></div></template>
+
+<main>
+<section class="wrap">
+  <h2>Your questions stay with the paper</h2>
+  <p class="sub">Each question keeps its box on the page. Close the paper, come back next month, tap the box and the conversation is there.</p>
+  <figure>
+    <img src="ask.webp" width="1900" height="1321" alt="Margin on an iPad: the paper on the left with the sum in equation 3 boxed and numbered, and on the right the question Where does the covariance come from? with its answer, a derivation in three steps.">
+    <figcaption>Margin on the iPad. The paper and the answer were written for this picture.</figcaption>
+  </figure>
+  <div class="three">
+    <div><h3>Ask further, or branch off</h3><p>Follow up on the last answer, or go back to an earlier one and take the conversation another way. Select words in an answer to ask about them.</p></div>
+    <div><h3>Short first, in full when you want it</h3><p>Answers are short. In Full gives the whole argument, step by step.</p></div>
+    <div><h3>Let it read the code too</h3><p>Point a paper at a code repository, and Claude looks things up there when you ask.</p></div>
+  </div>
+</section>
+
+<section class="wrap">
+  <h2>Mark your own draft, and the file changes</h2>
+  <p class="sub">Open a document whose Typst or LaTeX source is on your Mac. Strike a line out, circle a word, write “shorter” beside a paragraph. Send the marks and Claude edits the source, builds it again and shows you the new page.</p>
+  <figure>
+    <div class="pair">
+      <img src="marked2.webp" width="1300" height="815" alt="A slide with an equation. The covariance in it is circled in blue, and an arrow leads to it from the typed words: say in words what this is.">
+      <img src="edited2.webp" width="1300" height="815" alt="The same slide. Under the covariance there is now a brace with the words: do k’s suppliers depend on i and j alike? A small card says: Said in words what the covariance measures.">
+    </div>
+    <figcaption>Circle it, draw an arrow, type what you want. The words went into the slide’s source, under a brace.</figcaption>
+  </figure>
+  <figure>
+    <div class="pair">
+      <img src="marked.webp" width="1300" height="815" alt="The slide with four bullet points; the third, a wordy one, is struck out with the pen.">
+      <img src="edited.webp" width="1300" height="815" alt="The same slide with three bullet points, and a small card that says Cut the third bullet, with Undo and Reply.">
+    </div>
+    <figcaption>Or just strike a line out. Undo takes a change back; Reply answers Claude. Both edits were written for these pictures.</figcaption>
+  </figure>
+  <p class="sub">On the Mac you can do this live: mark a Typst deck while a Claude Code session is open in its folder, and each change shows up on the slide you are looking at.</p>
+</section>
+
+<section class="wrap">
+  <h2>Speak instead of typing</h2>
+  <div class="talk">
+    <div><h3>Call Claude about the page</h3><p>Talk while your pen marks what you mean, and Claude answers aloud. Talk over an answer to stop it.</p>
+      <blockquote><p><b>You</b> Why does the red line drop so far here?</p><p><b>Claude</b> Because these households can hardly buy less of the good. When it gets scarce, they spend more of their income on it. At the left end that makes 14.5% of output lost, where Hulten’s line says 10%.</p></blockquote></div>
+    <img src="call.webp" width="1700" height="1182" alt="A call in Margin: the left end of the figure is circled, and a card in the corner says Speaking, with the question Why does the red line drop so far here? and the buttons Mute and End.">
+  </div>
+  <div class="talk">
+    <div><h3>Dictate</h3><p>Talk into a question or onto the page, in English or Hebrew. Your speech becomes text on the device.</p></div>
+    <img src="dictate.webp" width="1700" height="1182" alt="Dictating onto the page: the microphone button is red, a card says Listening, and the words With a low theta, losses outweigh gains stand under the curves of the figure.">
+  </div>
+  <p class="note">The call and the dictated note are examples, written for these pictures.</p>
+</section>
+
+<section class="wrap">
+  <h2>It is also a good place to read</h2>
+  <ul class="keys">
+    <li><b>Pen, shapes, highlighter, typed notes.</b> Kept beside the PDF; the file itself is never changed.</li>
+    <li><b>Room to write.</b> Wider margins on every page, when the printed ones are too narrow.</li>
+    <li><b>Line guide.</b> A ruler under the line you read, or everything else dimmed.</li>
+    <li><b>Laser pointer.</b> A red dot that leaves nothing behind.</li>
+    <li><b>Opens where you stopped.</b> The last paper, at the same place.</li>
+    <li><b>One library on both devices.</b> Papers, notes and questions go through a folder you choose, such as one in iCloud Drive.</li>
+  </ul>
+</section>
+
+<section class="own" id="own">
+  <div class="wrap">
+    <div>
+      <h2>Build it for yourself</h2>
+      <p class="sub">Margin is not in the App Store. You build it on your Mac and put it on your own iPad; the steps are in the README.</p>
+      <a class="btn" href="__REPO__#build-it-yourself-the-ipad-app">Read the steps on GitHub</a>
+    </div>
+    <div>
+      <ul>
+        <li><b>To read and mark:</b> a Mac with Xcode, an Apple account, and an iPad with iPadOS 18 or later if you want it there.</li>
+        <li><b>To ask Claude as well:</b> your own Claude plan, Claude Code on the Mac, and a free Tailscale account so the iPad can reach the Mac. Questions count against your plan; there is no separate bill.</li>
+      </ul>
+      <div class="know">
+        <p>Your question goes to Claude with a picture of what you marked and text from the paper. When you send marks on a document, Claude gets pictures of the page.</p>
+        <p>The Mac answers for the iPad, so asking works only while the Mac is awake. Reading and marking always work.</p>
+        <p>With a free Apple account the iPad app stops opening after 7 days, until you install it again. Your papers and notes stay.</p>
+        <p>Dictation and calls are new, from December 2026, and have had little use so far.</p>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+<footer><div class="wrap">Margin is free and open source, under the MIT licence.</div></footer>
+
+<script>
+const paper = document.getElementById('paper'), spots = [...paper.querySelectorAll('.spot')]
+function show(k) {
+  const t = document.getElementById(k).content
+  document.getElementById('q').textContent = t.firstElementChild.textContent
+  document.getElementById('a').replaceChildren(...t.lastElementChild.cloneNode(true).childNodes)
+  for (const s of spots) {
+    s.setAttribute('aria-pressed', s.dataset.k === k)
+    s.style.setProperty('--reach', paper.clientWidth - s.offsetLeft - s.offsetWidth + 'px')   // the line from the box to its note
+  }
+}
+spots.forEach((s) => s.addEventListener('click', () => { if (!drawn) { box?.remove(); box = null; show(s.dataset.k) } }))
+addEventListener('resize', () => show(spots.find((s) => s.getAttribute('aria-pressed') === 'true')?.dataset.k ?? 'none'))
+
+// Draw a box with a mouse or a pen; a finger scrolls the page and taps the dashed boxes.
+let from = null, box = null, drawn = false
+const at = (e) => { const r = paper.getBoundingClientRect(); return [Math.min(Math.max(e.clientX - r.left, 0), r.width), Math.min(Math.max(e.clientY - r.top, 0), r.height)] }
+if (matchMedia('(pointer:fine)').matches) paper.classList.add('draw')
+paper.addEventListener('pointerdown', (e) => { drawn = false; if (e.pointerType !== 'touch' && !e.button) from = at(e) })
+addEventListener('pointermove', (e) => {
+  if (!from) return
+  const [x, y] = at(e), w = Math.abs(x - from[0]), h = Math.abs(y - from[1])
+  if (!drawn) {
+    if (w < 8 && h < 8) return
+    drawn = true; box?.remove(); box = Object.assign(document.createElement('div'), { className: 'box' }); paper.append(box)
+  }
+  box.style.cssText = `left:${Math.min(x, from[0])}px;top:${Math.min(y, from[1])}px;width:${w}px;height:${h}px`
+})
+addEventListener('pointerup', () => {
+  if (!from) return
+  from = null
+  if (!drawn) return
+  const b = box.getBoundingClientRect(), area = (r) => r.width * r.height
+  const shared = (r) => Math.max(0, Math.min(b.right, r.right) - Math.max(b.left, r.left)) * Math.max(0, Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top))
+  const [best, part] = spots.map((s) => { const r = s.getBoundingClientRect(); return [s, shared(r) / Math.min(area(r), area(b))] }).sort((p, q) => q[1] - p[1])[0]
+  if (part > .4) { box.remove(); box = null; show(best.dataset.k) } else show('none')
+  setTimeout(() => { drawn = false })
+})
+show('three')
+</script>
+</body>
+</html>

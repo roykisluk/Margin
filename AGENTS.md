@@ -42,6 +42,8 @@ steps (`README.md`), and `tools/pack.py`, which rebuilds the packed files the pa
   `~/.local/state/xcode-builds/<project>/` (allowed once for everything in it) and build there.
 - A Mac window for a test comes from a copy with the bundle ID `app.margin.livetest` (Carrel's: `app.margin.carreltest`), never
   from the installed app: macOS sends those two to the second desktop.
+- `landing/` + `tools/site.sh`: the project's website, a static page. Its pictures are the real app with a made-up paper and stand-in
+  answers (`-demo -stub`); keep saying so in the captions.
 - `capabilities.json` is the declaration a copy is published with. Changing a storage rule changes who can read
   people's notes: say so in the commit message.
 
