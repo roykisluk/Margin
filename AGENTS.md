@@ -740,3 +740,8 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
 - 2026-12-25. Symptom: on a live deck the menu of a selection (Ask Claude) closed as soon as it opened. Root cause: `EditBar.isHidden` asked for
   a new layout even when nothing changed, and a live deck hides that card every 0.3 s; a layout sets the bounds of the PDF view, PDFKit then
   reports a changed selection, and UIKit closes its menu. Fix: only at a change. Lay out the reader's view only when something moved.
+- 2026-12-25. Symptom: on the iPad the system's three-finger undo worked with some tools and did nothing right after writing with the Pencil.
+  Root cause (from a recording on a real iPad): a Pencil stroke makes PencilKit's inner view the first responder, and the system asks that
+  view for its undo manager; `Overlay` answered with an empty one, there to keep PencilKit's own steps out. Fix: that undo manager still
+  takes no steps, but hands undo and redo to the reader's. A finger's stroke in the simulator does not move the first responder, so
+  `-fingerPencil` now does it by hand; and a three-finger swipe there starts a box drag, which takes the keys back, so the test double-taps.

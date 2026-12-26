@@ -166,9 +166,17 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
     /// The room on the left, in page points: the widened width holds the page and the room on both sides.
     var side: CGFloat { let r = marks?.room ?? 0; return shownWidth * r / (1 + 2 * r) }
     var index: Int? { page.flatMap { $0.document?.index(for: $0) } }
-    /// PencilKit's own steps go nowhere (see `step`).
-    private let none: UndoManager = { let u = UndoManager(); u.disableUndoRegistration(); return u }()
-    override var undoManager: UndoManager? { none }
+    /// What undo finds while the ink has the keys, as after every stroke of the Pencil: PencilKit's own steps go
+    /// nowhere (see `step`), and an undo or a redo, such as the system's with three fingers, is the reader's.
+    private final class Steps: UndoManager {
+      weak var marks: PageMarks?
+      override var canUndo: Bool { marks?.undo?.canUndo ?? false }
+      override var canRedo: Bool { marks?.undo?.canRedo ?? false }
+      override func undo() { marks?.undo?.undo() }
+      override func redo() { marks?.undo?.redo() }
+    }
+    private let steps: Steps = { let u = Steps(); u.disableUndoRegistration(); return u }()
+    override var undoManager: UndoManager? { steps.marks = marks; return steps }
     /// The page's ink when the pen or the eraser last came down, until its first change is a step in Undo.
     private var before: Data?
 
@@ -234,7 +242,14 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       marks?.writing = true
       before = index.map { marks?.ink[$0] ?? Data() }
     }
-    func canvasViewDidEndUsingTool(_ c: PKCanvasView) { marks?.writing = false; marks?.lastWrite = Date() }
+    func canvasViewDidEndUsingTool(_ c: PKCanvasView) {
+      marks?.writing = false
+      marks?.lastWrite = Date()
+      guard ReaderController.fingerPencil else { return }
+      // The Pencil leaves the keys with PencilKit's inner view, a finger does not: do as the Pencil does.
+      func inner(_ v: UIView) -> [UIView] { v.subviews.flatMap { [$0] + inner($0) } }
+      inner(ink).first { "\(type(of: $0))" == "PKTiledView" }?.becomeFirstResponder()
+    }
 
     func canvasViewDrawingDidChange(_ c: PKCanvasView) {
       guard !loading, let i = index else { return }

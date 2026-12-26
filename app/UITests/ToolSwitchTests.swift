@@ -46,6 +46,16 @@ final class ToolSwitchTests: XCTestCase {
     wait(for: [e], timeout: 10)
   }
 
+  /// The system's three-finger double tap undoes a stroke right after it, while PencilKit has the keys.
+  func testThreeFingersUndoAStroke() {
+    pick("Pen")
+    drag(0.2, 0.55, 0.5, 0.55)
+    XCTAssertEqual(strokes(), 1)
+    app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Page 1.'")).firstMatch.tap(withNumberOfTaps: 2, numberOfTouches: 3)
+    sleep(1)
+    XCTAssertEqual(strokes(), 0)
+  }
+
   // MARK: the letters
 
   func letter(_ k: String) { app.typeKey(k, modifierFlags: []); usleep(500_000) }
