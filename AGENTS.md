@@ -765,3 +765,10 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   one without the microphone text, was copied over the one xcodegen had made: leave it out of the copy (`rsync --exclude Info.plist`).
   (b) After `typeKey("d", modifierFlags: .command)` XCUITest leaves ⌘ down, so a tap on a row of the library selects it: do not use ⌘ keys
   before such a tap. (c) Three simulators at once took this Mac's load over 100 and made a 20 s wait fail: two are enough.
+- 2026-12-26. Symptom: `tools/reinstall.sh` failed all morning, first with "Your team has no devices", later with "No Accounts", and new work did not
+  reach the iPad though the old profile had 5 days left. Root causes: (1) on a free account the iPad's registration with Apple lapses
+  too, and a build for `generic/platform=iOS` does not register it again. (2) The script deleted the working profile before it had a new one, so
+  every later build had none. (3) "No Accounts" while Xcode shows the account: xcodebuild could not read its login from the keychain (error
+  -25308); it could again half an hour later, cause not known. Fix: a second build that names the iPad, with
+  `-allowProvisioningDeviceRegistration`; the old profile is put aside and goes back when no new one can be made. A lost one is still in
+  the last build: `Margin.app/embedded.mobileprovision`.

@@ -49,11 +49,13 @@ fail() {
   exit 1
 }
 profile() { security cms -D -i "$APP/embedded.mobileprovision" 2>/dev/null | plutil -extract "$1" raw - 2>/dev/null; }
-build() {
-  (cd "$SRC" && xcodegen -s app/project.yml && xcodebuild -project app/Margin.xcodeproj -scheme Margin \
-    -destination generic/platform=iOS -configuration Release -allowProvisioningUpdates -derivedDataPath app/build.noindex build) \
+build_for() {
+  (cd "$SRC" && xcodegen -s app/project.yml && xcodebuild -project app/Margin.xcodeproj -scheme Margin -destination "$1" \
+    -configuration Release -allowProvisioningUpdates -allowProvisioningDeviceRegistration -derivedDataPath app/build.noindex build) \
     >> "$STATE/build.log" 2>&1
 }
+# On a free account the iPad's registration lapses too ("Your team has no devices"): a build that names it registers it again.
+build() { build_for generic/platform=iOS || build_for "id=$DEVICE"; }
 
 DEVICE=$(cat "$CONF/device" 2>/dev/null) || fail "No iPad set: put its UDID in ~/.config/margin/device"
 git -C "$SRC" fetch -q origin || fail "Could not fetch main from GitHub"
@@ -71,11 +73,18 @@ git -C "$SRC" checkout -q --detach origin/main || fail "Could not check out main
 cp "$CONF/Local.xcconfig" "$SRC/app/" || fail "Local.xcconfig is missing: run tools/reinstall.sh --install"
 
 build || fail "The build failed (see ~/.local/state/margin/build.log)"
-# Xcode may reuse a profile made days ago: delete it and build again, so each install gets the full 7 days.
+# Xcode may reuse a profile made days ago: put it aside and build again, so each install gets the full 7 days. When no new one
+# can be made (Xcode is signed out, say), the old one goes back, and new work is still installed with it.
 if [ $(( $(secs "$(profile ExpirationDate)") - $(date +%s) )) -lt $((6 * 86400)) ]; then
+  old=~/Library/Developer/Xcode/UserData/Provisioning\ Profiles/$(profile UUID).mobileprovision
   log "profile $(profile UUID) expires $(profile ExpirationDate): making a new one"
-  rm -f ~/Library/Developer/Xcode/UserData/Provisioning\ Profiles/"$(profile UUID)".mobileprovision
-  build || fail "The build failed (see ~/.local/state/margin/build.log)"
+  mv "$old" "$STATE/old.mobileprovision"
+  if ! build; then
+    mv "$STATE/old.mobileprovision" "$old"
+    [ "$(cat "$STATE/installed" 2>/dev/null)" = "$(git -C "$SRC" rev-parse HEAD)" ] && fail "No new profile: is Xcode signed in? (see ~/.local/state/margin/build.log)"
+    log "no new profile: installing with the old one"
+    build || fail "The build failed (see ~/.local/state/margin/build.log)"
+  fi
 fi
 expiry=$(profile ExpirationDate)
 # On weak Wi-Fi most tries fail at once and a later one goes through, so try up to 6 times.
