@@ -2,13 +2,19 @@ import UIKit
 import PDFKit
 import MarginCore
 
-/// Typing by speaking (V, ⌘ D, the microphone button, or a finger's tap where Tools says so): words go in at the cursor of the text
-/// that is open, as they are heard, and stay there to be read, corrected and sent by hand. While it listens the keys are the
+/// Typing by speaking. Two ways in: the microphone in the chat, for its ask box, and the Dictate tool (V, or a finger's tap where Tools says
+/// so), for a text on the page where it is tapped. ⌘ D speaks into whatever text is open. Words go in at the cursor, as they are heard,
+/// and stay there to be read, corrected and sent by hand. While it listens the keys are the
 /// reader's, so that V and Esc end it and no keyboard covers an iPad's page; typing in the text ends it too.
 @MainActor final class Dictation {
   unowned let reader: ReaderController
   let bar = EditBar("dictation")
-  private(set) var on = false { didSet { item.isSelected = on; item.image = UIImage(systemName: on ? "mic.fill" : "mic"); item.tintColor = on ? .systemRed : nil } }
+  private(set) var on = false {
+    didSet {
+      item.isSelected = on; item.image = UIImage(systemName: on ? "mic.fill" : "mic"); item.tintColor = on ? .systemRed : nil
+      reader.panel.call("mic", on)
+    }
+  }
 
   private enum Place { case field(UITextView), chat }
   private let ear = Ear()
@@ -25,22 +31,25 @@ import MarginCore
     ear.ended = { [weak self] why in self?.leave(); self?.say(why) }
   }
 
-  /// A long press (a right click on the Mac) offers the languages.
+  /// A live deck's button. A long press (a right click on the Mac) offers the languages.
   lazy var item = UIBarButtonItem(title: "Dictate", image: UIImage(systemName: "mic"), primaryAction: UIAction { [weak self] _ in self?.toggle() },
-                                  menu: UIMenu(title: "Spoken Language", children: [UIDeferredMenuElement.uncached { [weak self] done in
+                                  menu: languages)
+  var languages: UIMenu { UIMenu(title: "Spoken Language", image: UIImage(systemName: "globe"), children: [UIDeferredMenuElement.uncached { [weak self] done in
     done(Ear.languages.sorted { $0.value < $1.value }.map { code, name in
       UIAction(title: name, state: Ear.language == code ? .on : .off) { _ in self?.stop(); Ear.language = code }
     })
-  }]))
+  }]) }
 
   func toggle(typing: Bool? = nil) { if !stop(typing: typing) { start() } }
 
-  /// `p`: where a finger tapped the page, for a new box there.
-  func start(at p: CGPoint? = nil) {
+  func toggleInChat() { if !stop() { start(inChat: true) } }
+
+  /// `p`: where the page was tapped, for a text there.
+  func start(at p: CGPoint? = nil, inChat: Bool = false) {
     guard Ear.works, !on, reader.pdfView.document != nil else { return }
     let first = UIResponder.first as? UIView
     page = reader.middlePage.flatMap { reader.pdfView.document?.page(at: $0) }
-    guard let to = open(at: p, first) else { return }
+    guard let to = inChat ? .chat : open(at: p, first) else { return }
     if case .field(let v) = to { hadKeys = v === first } else { hadKeys = first?.isDescendant(of: reader.panel.view) == true }
     reader.call?.end()   // one microphone
     reader.callBar.hide()
@@ -105,8 +114,8 @@ import MarginCore
     bar.show(text, busy: busy, buttons: [(button, press)], tap: {}, close: press)
   }
 
-  /// The text that is open, the one with the keys first; else a new one: a text in the Text tool, a note on a live deck, or an
-  /// Ask box, at the pointer or in the middle of what is seen.
+  /// Tapped: a text there, a note on a live deck. Else the text that is open, the one with the keys first; else a new one: a text in the
+  /// Text and Dictate tools, a note on a live deck, or an Ask box, at the pointer or in the middle of what is seen.
   private func open(at p: CGPoint?, _ first: UIView?) -> Place? {
     let r = reader, chat = r.chat != nil || r.talk != nil
     var field: Place? { (r.texts.input ?? r.liveMarks.card?.input).map(Place.field) }
@@ -116,7 +125,7 @@ import MarginCore
       if chat { return .chat }
     }
     let at = p ?? r.pointer ?? CGPoint(x: r.pdfView.bounds.midX, y: r.pdfView.bounds.midY)
-    if r.tool == .text { r.texts.tap(at: at) } else { r.ask(at: at) }
+    if r.tool == .text || r.live == nil && (p != nil || r.tool == .dictate) { r.texts.tap(at: at) } else { r.ask(at: at) }
     return field ?? (r.chat == nil ? nil : .chat)
   }
 

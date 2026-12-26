@@ -1,8 +1,8 @@
 import UIKit
 import MarginCore
 
-/// The palette a squeeze of the Pencil shows where it hovers: the tools (the current one filled), the colours, the
-/// pen's widths and the line guide. Picking a tool closes it; the rest change in place.
+/// The palette a squeeze of the Pencil shows where it hovers: the tools (the current one filled), what a
+/// finger's tap does, the colours, the pen's width and the line guide. Picking a tool closes it; the rest change in place.
 final class ToolPalette: UIViewController, UIPopoverPresentationControllerDelegate {
   weak var reader: ReaderController?
   let stack = UIStackView()
@@ -52,21 +52,39 @@ final class ToolPalette: UIViewController, UIPopoverPresentationControllerDelega
       b.isSelected = on   // also for the UI tests
       return b
     }
-    stack.addArrangedSubview(row(Tool.allCases.map { t in
+    /// Which of the two hands a row is for; the Mac has one.
+    func title(_ s: String) {
+      guard !ReaderController.mac else { return }
+      let l = UILabel()
+      l.text = s
+      l.font = .preferredFont(forTextStyle: .caption1)
+      l.textColor = .secondaryLabel
+      stack.addArrangedSubview(l)
+      stack.setCustomSpacing(4, after: l)
+    }
+    title("Pencil")
+    stack.addArrangedSubview(row(Tool.allCases.filter { $0 != .dictate || Ear.works }.map { t in
       let (name, icon) = ReaderController.toolNames[t]!
       return button(name, UIImage(systemName: icon), on: r.picked == .tool(t)) { [weak self] in
         r.tool = t
         self?.dismiss(animated: true)
       }
     }))
+    if !ReaderController.mac {
+      title("Finger's tap")
+      stack.addArrangedSubview(row(ReaderController.taps.map { t in
+        let (_, name, icon) = ReaderController.tapNames[t]!
+        let b = button(name, UIImage(systemName: icon), on: t == r.fingerTap) { [weak self] in r.fingerTap = t; self?.build() }
+        b.accessibilityLabel = "Finger: \(name)"
+        return b
+      }))
+    }
     stack.addArrangedSubview(row(ReaderController.colors.map { c in
       let dot = UIImage(systemName: c == r.color ? "checkmark.circle.fill" : "circle.fill")?
         .withTintColor(ReaderController.uiColor(c), renderingMode: .alwaysOriginal)
       return button(c.capitalized, dot, on: false) { [weak self] in r.color = c; self?.build() }
     }))
-    stack.addArrangedSubview(row(ReaderController.inkWidths.map { w in
-      button(w.formatted(), ReaderController.line(w), on: w == r.inkWidth) { [weak self] in r.inkWidth = w; self?.build() }
-    }))
+    stack.addArrangedSubview(widths(r))
     let looks: [(LineGuide.Look, String)] = [(.off, "None"), (.ruler, "Ruler"), (.window, "Dim")]
     let follows: [(LineGuide.Follow, String)] = [(.drag, "Drag"), (.hover, "Follow")]
     stack.addArrangedSubview(row(looks.map { l, name in
@@ -75,6 +93,36 @@ final class ToolPalette: UIViewController, UIPopoverPresentationControllerDelega
       button(name, nil, on: r.guide.follow == f) { [weak self] in r.guide.follow = f; self?.build() }
     }))
     view.layoutIfNeeded()
-    preferredContentSize = CGSize(width: 560, height: stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height + 28)
+    preferredContentSize = CGSize(width: 650, height: stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height + 28)
+  }
+
+  /// The pen's width, in tenths of a point: a line that thick, the slider and the number. The slider runs on a logarithm, so half of it
+  /// is for the thin ones.
+  private func widths(_ r: ReaderController) -> UIStackView {
+    let line = UIImageView(), number = UILabel(), slider = UISlider(), all = ReaderController.inkWidths
+    func show() {
+      line.image = ReaderController.line(r.inkWidth)
+      number.text = r.inkWidth.formatted(.number.precision(.fractionLength(1)))
+      slider.accessibilityValue = number.text
+    }
+    slider.minimumValue = Float(log(all.lowerBound))
+    slider.maximumValue = Float(log(all.upperBound))
+    slider.value = Float(log(r.inkWidth))
+    slider.accessibilityLabel = "Pen Width"
+    slider.addAction(UIAction { [weak slider] _ in
+      guard let slider else { return }
+      r.inkWidth = min(max((exp(Double(slider.value)) * 10).rounded() / 10, all.lowerBound), all.upperBound)
+      show()
+    }, for: .valueChanged)
+    show()
+    number.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption1).pointSize, weight: .regular)
+    line.tintColor = ReaderController.uiColor(r.color)
+    line.contentMode = .center
+    line.widthAnchor.constraint(equalToConstant: 36).isActive = true
+    number.widthAnchor.constraint(equalToConstant: 28).isActive = true
+    let s = UIStackView(arrangedSubviews: [line, slider, number])
+    s.spacing = 10
+    s.alignment = .center
+    return s
   }
 }

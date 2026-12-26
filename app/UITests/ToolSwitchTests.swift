@@ -161,9 +161,14 @@ final class ToolSwitchTests: XCTestCase {
     XCTAssertTrue(app.popovers.buttons["Pen"].isSelected)
     app.popovers.buttons["Green"].tap()
     XCTAssertTrue(app.staticTexts["tool"].label.hasSuffix("green"))
-    XCTAssertTrue(app.popovers.buttons["2.5"].isSelected)
-    app.popovers.buttons["6"].tap()
-    XCTAssertTrue(app.popovers.buttons["6"].isSelected)
+    let width = app.popovers.sliders["Pen Width"]
+    XCTAssertEqual(width.value as? String, "2.5")
+    width.adjust(toNormalizedSliderPosition: 0)
+    XCTAssertEqual(width.value as? String, "0.9")
+    XCTAssertTrue(app.popovers.buttons["Finger: Bars"].isSelected)
+    app.popovers.buttons["Finger: Ask"].tap()
+    XCTAssertTrue(app.popovers.buttons["Finger: Ask"].isSelected)
+    XCTAssertTrue(app.popovers.buttons["Pen"].isSelected)   // the Pencil keeps its own
     app.popovers.buttons["Ruler"].tap()
     XCTAssertTrue(app.otherElements["lineGuide"].waitForExistence(timeout: 3))
     let shot = XCTAttachment(screenshot: app.screenshot())
@@ -185,9 +190,10 @@ final class ToolSwitchTests: XCTestCase {
     app.launch()
     XCTAssertTrue(app.staticTexts["tool"].waitForExistence(timeout: 5))
     app.buttons["Tools"].tap()
-    app.buttons["Pen Width"].tap()
-    XCTAssertTrue(app.buttons["6"].waitForExistence(timeout: 3))
-    XCTAssertTrue(app.buttons["6"].isSelected)
+    app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Pen Width'")).firstMatch.tap()
+    XCTAssertTrue(width.waitForExistence(timeout: 3))
+    XCTAssertEqual(width.value as? String, "0.9")
+    XCTAssertTrue(app.popovers.buttons["Finger: Ask"].isSelected)
     let menu = XCTAttachment(screenshot: app.screenshot())
     menu.name = "widths"
     menu.lifetime = .keepAlways

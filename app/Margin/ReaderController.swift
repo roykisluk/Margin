@@ -72,16 +72,19 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
   }
   private var inkColor = "blue", highlightColor = "yellow"
-  static let inkWidths: [Double] = [1.5, 2.5, 4, 6, 9]
+  static let inkWidths: ClosedRange<Double> = 0.9...9   // PencilKit draws no thinner pen
   /// The pen's width in page points, kept on this device.
-  var inkWidth = inkWidths.first { $0 == UserDefaults.standard.double(forKey: "inkWidth") } ?? 2.5 {
+  var inkWidth = min(max(UserDefaults.standard.object(forKey: "inkWidth") as? Double ?? 2.5, inkWidths.lowerBound), inkWidths.upperBound) {
     didSet { UserDefaults.standard.set(inkWidth, forKey: "inkWidth"); toolChanged() }
   }
   /// What a finger's tap on the page does, kept on this iPad.
   var fingerTap = UserDefaults.standard.string(forKey: "fingerTap").flatMap(FingerTap.init) ?? .bars {
     didSet { UserDefaults.standard.set(fingerTap.rawValue, forKey: "fingerTap") }
   }
-  static let tapNames: [FingerTap: String] = [.bars: "Hide or Show the Bars", .dictate: "Dictate", .ask: "Ask", .text: "Type Text"]
+  static let tapNames: [FingerTap: (name: String, short: String, icon: String)] = [
+    .bars: ("Hide or Show the Bars", "Bars", "menubar.rectangle"), .dictate: ("Dictate", "Dictate", "mic"),
+    .ask: ("Ask", "Ask", "square.dashed"), .text: ("Type Text", "Text", "character.cursor.ibeam")]
+  static let taps = FingerTap.allCases.filter { $0 != .dictate || Ear.works }
   /// A width as a line that thick.
   static func line(_ width: Double) -> UIImage {
     UIGraphicsImageRenderer(size: CGSize(width: 28, height: 12)).image { _ in
@@ -94,8 +97,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   ]))
 
   func toolChanged() {
-    if picked != .tool(.text) { texts.end() }
-    texts.pan.isEnabled = tool == .text
+    if !putsText { texts.end() }
+    texts.pan.isEnabled = putsText
     pencilPan.isEnabled = picked == .tool(.ask) && live == nil
     liveMarks.pan.isEnabled = liveShape != nil
     liveMarks.pan.allowedTouchTypes = (live != nil ? fingerPan : highlightPan).allowedTouchTypes   // in a paper a finger scrolls
@@ -110,8 +113,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
   }
 
+  /// A tap with the tool in hand puts a text on the page, typed or spoken.
+  private var putsText: Bool { tool == .text || tool == .dictate }
+
   static let toolNames: [Tool: (String, String)] = [.ask: ("Ask Box", "square.dashed"), .highlight: ("Highlight", "highlighter"),
-                                                    .pen: ("Pen", "pencil.tip"), .text: ("Text", "character.cursor.ibeam"), .eraser: ("Eraser", "eraser"),
+                                                    .pen: ("Pen", "pencil.tip"), .text: ("Text", "character.cursor.ibeam"), .dictate: ("Dictate", "mic"), .eraser: ("Eraser", "eraser"),
                                                     .laser: ("Laser", "light.max")]
 
   static let shapeIcons: [LiveShape: String] = [.arrow: "arrow.up.right", .line: "line.diagonal", .draw: "scribble",
@@ -122,6 +128,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     case .shape(let s): (s.rawValue.capitalized, shapeIcons[s]!)
     }
   }
+
+  /// Without Dictate where nothing can be heard.
+  static func offered(live: Bool) -> [(key: Character, pick: Pick)] { picks(live: live).filter { $0.pick != .tool(.dictate) || Ear.works } }
 
   /// The tool or the shape in use.
   var picked: Pick {
@@ -159,8 +168,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     guard keysAreOurs, let k = presses.first?.key, k.modifierFlags.isDisjoint(with: [.command, .control, .alternate]) else {
       return super.pressesBegan(presses, with: event)
     }
-    if Ear.works, letter(typed: k.charactersIgnoringModifiers, key: k.keyCode.rawValue) == dictationKey { return dictation.toggle(typing: true) }
-    guard !typing, let p = pick(typed: k.charactersIgnoringModifiers, key: k.keyCode.rawValue, live: live != nil) else {
+    // V picks Dictate as the other letters do; it speaks at once into a text that is open and on a live deck, and stops
+    if Ear.works, letter(typed: k.charactersIgnoringModifiers, key: k.keyCode.rawValue) == dictationKey, typing || live != nil {
+      return dictation.toggle(typing: true)
+    }
+    guard !typing, let p = pick(typed: k.charactersIgnoringModifiers, key: k.keyCode.rawValue, live: live != nil), p != .tool(.dictate) || Ear.works else {
       return super.pressesBegan(presses, with: event)
     }
     picked = p
@@ -185,7 +197,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }
 
   func toolsMenu() -> [UIMenuElement] {
-    let tools = picks(live: live != nil).map { key, p in
+    let tools = Self.offered(live: live != nil).map { key, p in
       let (name, icon) = Self.look(p)
       return UIAction(title: "\(name) (\(key.uppercased()))", image: UIImage(systemName: icon), state: p == picked ? .on : .off) { [weak self] _ in
         self?.picked = p
@@ -195,9 +207,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       UIAction(title: c.capitalized, image: UIImage(systemName: "circle.fill")?.withTintColor(Self.uiColor(c), renderingMode: .alwaysOriginal),
                state: c == color ? .on : .off) { [weak self] _ in self?.color = c }
     }
-    let widths = UIMenu(title: "Pen Width", image: UIImage(systemName: "lineweight"), children: Self.inkWidths.map { w in
-      UIAction(title: w.formatted(), image: Self.line(w), state: w == inkWidth ? .on : .off) { [weak self] _ in self?.inkWidth = w }
-    })
+    // a menu holds no slider: the palette has it
+    let widths = UIAction(title: "Pen Width", subtitle: inkWidth.formatted(), image: Self.line(inkWidth)) { [weak self] _ in self?.showPalette(at: nil) }
     let roomy = UIAction(title: "Room to Write Beside Pages", image: UIImage(systemName: "arrow.left.and.right.square"),
                          state: room ? .on : .off) { [weak self] _ in self?.room.toggle() }
     let looks: [(LineGuide.Look, String)] = [(.off, "Off"), (.ruler, "Ruler"), (.window, "Dim Around Line")]
@@ -210,11 +221,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
         UIAction(title: name, state: guide.follow == f ? .on : .off) { [weak self] _ in self?.guide.follow = f }
       }),
     ])
-    let taps = UIMenu(title: "Finger Tap", image: UIImage(systemName: "hand.tap"), children: FingerTap.allCases.filter { $0 != .dictate || Ear.works }.map { t in
-      UIAction(title: Self.tapNames[t]!, state: t == fingerTap ? .on : .off) { [weak self] _ in self?.fingerTap = t }
+    let taps = UIMenu(title: "Finger Tap", subtitle: Self.tapNames[fingerTap]!.name, image: UIImage(systemName: "hand.tap"), children: Self.taps.map { t in
+      UIAction(title: Self.tapNames[t]!.name, state: t == fingerTap ? .on : .off) { [weak self] _ in self?.fingerTap = t }
     })
     return [UIMenu(options: .displayInline, children: tools), UIMenu(options: .displayInline, children: colors),
-            UIMenu(options: .displayInline, children: [widths, roomy, line] + (Self.mac ? [] : [taps]))]
+            UIMenu(options: .displayInline, children: [widths, roomy, line] + (Self.mac ? [] : [taps]) + (Ear.works ? [dictation.languages] : []))]
   }
 
   /// The Pencil's double tap and squeeze do what the person chose for them in Settings > Apple Pencil: switch to the
@@ -368,6 +379,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     note.textColor = .secondaryLabel
     note.accessibilityIdentifier = "note"
     for v in [thumbs, note, editBar] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+    returnButton.translatesAutoresizingMaskIntoConstraints = false
+    view.insertSubview(returnButton, belowSubview: column)
     view.insertSubview(editBar, belowSubview: column)   // where the column covers the page, not over the chat's own buttons
     for b in [callBar, dictation.bar] { b.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(b) }   // always in sight, so over the column, but below the chat's buttons
     let g = view.safeAreaLayoutGuide
@@ -385,6 +398,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       editBar.widthAnchor.constraint(lessThanOrEqualToConstant: 300),
       dictation.bar.centerXAnchor.constraint(equalTo: pdfView.centerXAnchor), dictation.bar.topAnchor.constraint(equalTo: g.topAnchor, constant: 60),
       dictation.bar.widthAnchor.constraint(lessThanOrEqualTo: pdfView.widthAnchor, multiplier: 0.8),
+      returnButton.centerXAnchor.constraint(equalTo: pdfView.centerXAnchor), returnButton.bottomAnchor.constraint(equalTo: thumbs.topAnchor, constant: -8),
       callBar.trailingAnchor.constraint(equalTo: pdfView.trailingAnchor, constant: -12), callTop, callWide,
       callBar.leadingAnchor.constraint(greaterThanOrEqualTo: pdfView.leadingAnchor, constant: 12),
     ])
@@ -426,7 +440,6 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
                       primaryAction: UIAction { [weak self] _ in self?.showPages(self?.thumbs.isHidden == true) }),
       CheatSheet.button(),
     ]
-    if Ear.works { barItems.insert(dictation.item, at: 3) }
     showBarItems()
   }
 
@@ -446,6 +459,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// the left.
   func showBarItems() {
     let send = (editor == nil ? [] : [sendItem]) + (canCall ? [callItem] : [])
+    var barItems = barItems
+    if Ear.works, live != nil { barItems.insert(dictation.item, at: 3) }   // a live deck has no chat and no Dictate tool
     navigationItem.rightBarButtonItems = traitCollection.horizontalSizeClass == .compact
       ? (barItems[..<1] + send + barItems[1...]).reversed() : barItems.dropLast(3) + send + barItems.suffix(3)   // before Find
   }
@@ -611,6 +626,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     guard let id = current?.id else { return }
     show(doc, title: title ?? "")
     recents.update(id) { $0.page = page($0.page) }
+    if let b = back { back?.page = page(b.page) }
     if let c = chat { chat?.page = page(c.page) }
     if let r = run, r.pdf == id { r.q.page = page(r.q.page) }
     if let r = recents.list.first(where: { $0.id == id }) { fill(r) }
@@ -637,7 +653,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     texts.end()
     savePlace()
     marks.flush()
-    if isMovingFromParent { editor?.leave(); liveMarks.leave() }
+    if isMovingFromParent { editor?.leave(); liveMarks.leave(); forgetBack() }
   }
 
   override func viewDidDisappear(_ animated: Bool) {
@@ -676,7 +692,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
     if g === edgePan || g === gripPan || g === texts.pan || g === twoFingerTap || g is UIHoverGestureRecognizer { return true }
-    if g === pageTap { return tool == .text || texts.typing || marks.hit(at: g.location(in: pdfView), in: pdfView) != nil }
+    if g === pageTap { return putsText || texts.typing || marks.hit(at: g.location(in: pdfView), in: pdfView) != nil }
     if g === columnPan {   // only a drag to the right; up and down scroll the list or the chat
       let v = columnPan.velocity(in: view)
       return v.x > abs(v.y)
@@ -699,7 +715,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     let p = g.location(in: pdfView), hit = marks.hit(at: p, in: pdfView)
     if dictation.stop() { return }
     if texts.typing { return texts.end() }   // this click only ends it
-    if tool == .text { return finger && hit == nil && fingerTap != .bars ? tapFinger(at: p) : texts.tap(at: p) }
+    if putsText {
+      if finger, hit == nil, fingerTap != .bars { return tapFinger(at: p) }
+      return tool == .text ? texts.tap(at: p) : dictation.start(at: p)
+    }
     if let v = hit as? PageText {
       if tool == .eraser { changeTexts(remove: [v.box], name: "Erase Text") } else { texts.open(v.box) }
     } else if let b = hit as? LiveBubble {
@@ -722,7 +741,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     if fingerTap == .bars || columnOpen || liveMarks.openID != nil { return toggleBars() }
     if let page = pdfView.page(for: p, nearest: false), page.annotation(at: pdfView.convert(p, to: page))?.type == "Link" { return }   // it opens
     switch fingerTap {
-    case .dictate where Ear.works: dictation.start(at: p)
+    case .dictate where Ear.works: dictation.start(at: p)   // a text there, as the Dictate tool does
     case .ask: ask(at: p)
     case .text: texts.tap(at: p)
     default: toggleBars()
@@ -1111,6 +1130,49 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     pdfView.layoutIfNeeded()
     let frame = pdfView.convert(page.bounds(for: pdfView.displayBox), from: page)
     sv.contentOffset.y += frame.minY + CGFloat(r.y) * pdfView.scaleFactor - pdfView.safeAreaInsets.top
+  }
+
+  /// Where the person was before `jump`, while the Return button shows.
+  private var back: (page: Int, y: Double, scale: Double)?
+  private var backGoes: DispatchWorkItem?
+  private(set) lazy var returnButton: UIButton = {
+    var c = UIButton.Configuration.filled()
+    c.title = "Return"
+    c.image = UIImage(systemName: "arrow.uturn.backward")
+    c.imagePadding = 6
+    c.cornerStyle = .capsule
+    let b = UIButton(configuration: c, primaryAction: UIAction { [weak self] _ in
+      guard let self else { return }
+      if let b = back, var r = current { (r.page, r.y, r.scale) = b; restore(r) }
+      forgetBack()
+    })
+    b.isHidden = true
+    return b
+  }()
+
+  private func forgetBack() {
+    backGoes?.cancel()
+    back = nil
+    returnButton.isHidden = true
+  }
+
+  /// Brings a part of a page (in the page's fractions) to the middle of the view. For half a minute a Return button leads back to where the
+  /// person was, also after a second jump.
+  func jump(to i: Int, _ part: CGRect) {
+    guard let page = pdfView.document?.page(at: i), let sv = scrollPan?.view as? UIScrollView, let from = back ?? place() else { return }
+    pdfView.go(to: page)
+    pdfView.layoutIfNeeded()
+    let f = shownFrame(page), inset = sv.adjustedContentInset
+    func kept(_ v: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { max(low, min(v, high)) }
+    sv.contentOffset = CGPoint(
+      x: kept(sv.contentOffset.x + f.minX + part.midX * f.width - pdfView.bounds.midX, -inset.left, max(-inset.left, sv.contentSize.width + inset.right - sv.bounds.width)),
+      y: kept(sv.contentOffset.y + f.minY + part.midY * f.height - pdfView.bounds.midY, -inset.top, max(-inset.top, sv.contentSize.height + inset.bottom - sv.bounds.height)))
+    forgetBack()
+    back = from
+    returnButton.isHidden = false
+    let w = DispatchWorkItem { [weak self] in self?.forgetBack() }
+    backGoes = w
+    DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: w)
   }
 
   // MARK: Ask Claude in the selection's menu
@@ -1679,10 +1741,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     if let id = current?.id, let r = recents.list.first(where: { $0.id == id }) { restore(r) }
   }
 
-  struct Show: Encodable { let id: String, page: Int, number: Int, text: String, turns: [Turn], running: String?, canAsk: Bool, canEdit: Bool }
+  struct Show: Encodable { let id: String, page: Int, number: Int, text: String, turns: [Turn], running: String?, canAsk: Bool, canEdit: Bool, mic = Ear.works }
   struct ShowTalk: Encodable {
     struct Turn: Encodable { let id: String, role: String, content: String, parent: String?, commit: String?, undone: Bool? }
-    let id: String, page: Int, edit = true, box: Bool, turns: [Turn], running: String?, canAsk: Bool
+    let id: String, page: Int, edit = true, box: Bool, turns: [Turn], running: String?, canAsk: Bool, mic = Ear.works
   }
   struct Piece: Encodable { let id: String, text: String }
   struct Failure: Encodable { let id: String, message: String }
@@ -1728,6 +1790,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   func handle(_ m: [String: Any]) {
     if ["ask", "typed"].contains(m["type"] as? String) { dictation.leave() }
+    if m["type"] as? String == "mic" { return dictation.toggleInChat() }
     if let talk { return handleTalk(talk, m) }
     switch m["type"] as? String {
     case "ask" where m["edit"] as? Bool == true: change(parent: m["parent"] as? String, m["question"] as? String ?? "", quote: m["quote"] as? String)

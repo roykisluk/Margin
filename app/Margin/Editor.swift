@@ -517,11 +517,25 @@ import MarginCore
       let again = r.talk.map { t in [("Send Again", { [weak self] in self?.result = nil; self?.again(t); self?.render() })] } ?? []
       let undo = r.commit.map { c in [("Undo", { [weak self] in self?.result = nil; self?.undo(c) })] } ?? []
       bar.show(r.text, busy: !rounds.isEmpty, buttons: r.state == "done" ? undo + reply : r.state == "failed" ? again + reply : reply + again,
-               tap: open ?? { [weak self] in self?.read(r) }, close: { [weak self] in self?.result = nil; self?.render() })
+               tap: r.talk.map { t in { [weak self] in self?.jump(t) } } ?? { [weak self] in self?.read(r) }, close: { [weak self] in self?.result = nil; self?.render() })
     } else if let r = rounds.first {
       let more = rounds.count > 1 ? " · \(rounds.count - 1) more waiting" : ""
-      bar.show((r.page.map { "Editing page \($0 + 1)…" } ?? "Undoing an edit…") + more, busy: true, tap: {})
+      bar.show((r.page.map { "Editing page \($0 + 1)…" } ?? "Undoing an edit…") + more, busy: true,
+               tap: { [weak self] in if let t = r.talk { self?.jump(t) } })
     } else { bar.hide() }
+  }
+
+  /// To the marks a talk is about, or where they were.
+  private func jump(_ id: String) {
+    guard let t = talks.first(where: { $0.id == id }), let page = reader.pdfView.document?.page(at: t.page) else { return }
+    let size = page.bounds(for: .cropBox), H = page.rotation % 180 == 0 ? size.height : size.width, W = reader.shownFrame(page).width / reader.shownFrame(page).height * H
+    var part = CGRect.null
+    if let b = t.box { part = CGRect(x: b.x, y: b.y, width: b.w, height: b.h) }
+    if let d = try? PKDrawing(data: t.ink), !d.strokes.isEmpty {
+      part = part.union(CGRect(x: d.bounds.minX / W, y: d.bounds.minY / H, width: d.bounds.width / W, height: d.bounds.height / H))
+    }
+    for x in t.texts { part = part.union(CGRect(x: x.x, y: x.y, width: 0.1, height: 0.02)) }
+    reader.jump(to: t.page, part.isNull ? CGRect(x: 0, y: 0, width: 1, height: 0) : part)   // only spoken about: the page's top
   }
 
   /// The whole note (the bar shows twelve lines), and the way to clear it.
@@ -591,6 +605,7 @@ final class EditBar: UIVisualEffectView {
     #else
     let middle = UITapGestureRecognizer(target: self, action: #selector(close))
     middle.buttonMaskRequired = .button(3)
+    middle.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]   // a finger has no buttons, and its tap would close the card too
     addGestureRecognizer(middle)
     #endif
     let line = UIStackView(arrangedSubviews: [spin, label]), all = UIStackView(arrangedSubviews: [line, row])

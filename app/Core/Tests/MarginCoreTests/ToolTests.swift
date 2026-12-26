@@ -25,13 +25,13 @@ final class ToolTests: XCTestCase {
 
   func testLettersPick() {
     func got(_ keys: [String], live: Bool) -> [Pick?] { keys.map { pick(typed: $0, key: 0, live: live) } }
-    XCTAssertEqual(got(["b", "h", "d", "a", "l", "c", "t", "e", "k", "D", "x"], live: false),
-                   [.tool(.ask), .tool(.highlight), .tool(.pen), .shape(.arrow), .shape(.line), .shape(.circle), .tool(.text), .tool(.eraser),
+    XCTAssertEqual(got(["b", "h", "d", "a", "l", "c", "t", "v", "e", "k", "D", "x"], live: false),
+                   [.tool(.ask), .tool(.highlight), .tool(.pen), .shape(.arrow), .shape(.line), .shape(.circle), .tool(.text), .tool(.dictate), .tool(.eraser),
                     .tool(.laser), .tool(.pen), nil])
     XCTAssertEqual(got(["a", "l", "d", "c", "b", "t", "h", "e", "k", "B", "x"], live: true),
                    [.shape(.arrow), .shape(.line), .shape(.draw), .shape(.circle), .shape(.box), .tool(.text), .tool(.highlight), .tool(.eraser),
                     .tool(.laser), .shape(.box), nil])
-    for live in [true, false] { XCTAssertEqual(Set(picks(live: live).map(\.key)).count, 9) }   // no letter twice
+    for live in [true, false] { XCTAssertEqual(Set(picks(live: live).map(\.key)).count, live ? 9 : 10) }   // no letter twice
   }
 
   /// Hebrew: what the same keys type, with the keys' numbers (A is 4).
@@ -42,8 +42,9 @@ final class ToolTests: XCTestCase {
     XCTAssertNil(pick(typed: "", key: 80, live: false))   // an arrow key
   }
 
-  func testDictationKeyIsFreeAndWorksInHebrew() {
-    for live in [false, true] { XCTAssertNil(picks(live: live).first { $0.key == dictationKey }) }
+  func testDictationKeyIsFreeOnALiveDeckAndWorksInHebrew() {
+    XCTAssertNil(picks(live: true).first { $0.key == dictationKey })
+    XCTAssertEqual(pick(typed: "ה", key: 25, live: false), .tool(.dictate))
     XCTAssertEqual(letter(typed: "V", key: 25), dictationKey)
     XCTAssertEqual(letter(typed: "ה", key: 25), dictationKey)
     XCTAssertNil(letter(typed: "", key: 41))

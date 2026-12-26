@@ -84,7 +84,7 @@ final class CheatSheetTests: XCTestCase {
     shut()
     let letters = all.compactMap { $0.key.wholeMatch(of: /(.+) \(([A-Z])\)/)?.output }
     XCTAssertEqual(letters.count, 10)
-    for (_, name, key) in letters where name != "Dictate" {   // `DictationTests` presses that one
+    for (_, name, key) in letters {
       app.typeKey(key.lowercased(), modifierFlags: [])
       usleep(500_000)
       let shape = app.staticTexts["liveTool"].label, tool = app.staticTexts["tool"].label

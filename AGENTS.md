@@ -745,3 +745,23 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   view for its undo manager; `Overlay` answered with an empty one, there to keep PencilKit's own steps out. Fix: that undo manager still
   takes no steps, but hands undo and redo to the reader's. A finger's stroke in the simulator does not move the first responder, so
   `-fingerPencil` now does it by hand; and a three-finger swipe there starts a box drag, which takes the keys back, so the test double-taps.
+- 2026-12-26. The person's list of the day. (1) The pen's width is a slider in the palette (Tools > Pen Width opens it), 0.9 to 9 points in
+  tenths, on a logarithm so half of it is for thin lines. PencilKit's pen draws nothing thinner (`PKInkingTool.InkType.pen.validWidthRange`
+  begins at 0.88); only its monoline goes to 0.5, without pressure. (2) A tap on Claude's reply goes to the marks it was about (`jump`), and Return, at the bottom
+  for 30 s, goes back to where the person was reading; a second jump keeps the first place. Reply still opens the talk. (3) Dictation is two things: a
+  microphone in the chat's ask box, and a tool beside Text (V): a tap puts a text on the page and listens. So the finger's tap and the
+  Pencil are chosen apart, in two rows of the palette. ⌘ D still speaks into whatever is open. On a live deck V is as before, as its
+  letters are Claude's shapes.
+- 2026-12-26. Symptom (person): the call's voice is too robotic. Root cause: `AVSpeechSynthesizer` has only the plain voices unless the
+  person downloads a better one, and an app cannot do that for them. Fix: the relay may have a voice (`RELAY_VOICE`, `relay/voice.py`: Kokoro, on
+  the processor), and `Voice.swift` fetches each English sentence while the one before is said. Measured on an old 4-core desktop:
+  0.6 s for a short sentence, 1.6 s for one of 4.5 s; 5 s to start. No voice there, too slow, or Hebrew: the system's voice as before. The
+  relay stays standard library only: the voice is a program of its own, started at the first sentence and ended after 15 idle minutes. Its sound is
+  played outside the audio engine that listens, so voice processing would turn it down: `voiceProcessingOtherAudioDuckingConfiguration`
+  is at its lowest. Not checked: echo cancelling and loudness on a real iPad.
+- 2026-12-26. Symptom: a tap on Claude's card did not jump, it closed the card. Root cause: `buttonMaskRequired = .button(3)` says nothing about a
+  finger, which has no buttons: the middle click's recognizer took every tap. Fix: `allowedTouchTypes` with the indirect pointer only.
+- 2026-12-26. Test traps. (a) 14 dictation tests failed in a build copy because the git-ignored `app/Margin/Info.plist` of this folder, an old
+  one without the microphone text, was copied over the one xcodegen had made: leave it out of the copy (`rsync --exclude Info.plist`).
+  (b) After `typeKey("d", modifierFlags: .command)` XCUITest leaves ⌘ down, so a tap on a row of the library selects it: do not use ⌘ keys
+  before such a tap. (c) Three simulators at once took this Mac's load over 100 and made a 20 s wait fail: two are enough.

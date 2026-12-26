@@ -66,6 +66,7 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
         mac ? ("Select text (Box off)", "Right-click it, then Ask Claude") : ("Select text", "Ask Claude is first in its menu"),
         ("Return", "Send"),
         ("⇧ Return", "New line"),
+      ] + (Ear.works ? [("The microphone in a chat", "Speak your question; send it by hand")] : []) + [
         ("In full", "The whole argument, step by step"),
         ("An older answer", "The button under it starts a branch there"),
         ("Select in an answer", "Ask about that passage"),
@@ -74,7 +75,7 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
         ("Marks on a document", "Pen or text: Claude changes its source when you turn the page or tap Send Marks"),
         ("A box on a document", "Say what to change, or ask; Only Ask never changes the file"),
         ("Its edits", "In the column with the questions: answer Claude, or undo"),
-        ("Its reply on the page", "Swipe it up or middle-click it to close it"),
+        ("Its reply on the page", "\(mac ? "Click" : "Tap") it to go to your marks, and Return to come back; swipe it up or middle-click it to close it"),
       ]) + (ReaderController.relay == nil || !Ear.works ? [] : [
         ("The phone button", "Talk with Claude while you mark the page; talk over it to stop it"),
       ])),
@@ -87,11 +88,9 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
         ("⇧ ⌘ Z", "Redo"),
         ("⌘ ?", "Help menu, with this sheet in it"),
       ] + (Ear.works ? [("⌘ D", "Dictate, or stop: also while you type")] : [])),
-      Section(title: "Tools, and their letters on a keyboard", rows: picks(live: false).map { key, p in
+      Section(title: "Tools, and their letters on a keyboard", rows: ReaderController.offered(live: false).map { key, p in
         ("\(ReaderController.look(p).name) (\(key.uppercased()))", what(p))
-      } + (Ear.works ? [("Dictate (\(dictationKey.uppercased()))",
-                         "Speak instead of typing; the same key, or Esc, stops. \(mac ? "Right-click" : "Hold") the microphone for Hebrew")] : [])
-        + [("Esc", "Back to the start: Ask Box")] + (mac ? [] : [
+      } + [("Esc", "Back to the start: Ask Box")] + (mac ? [] : [
         ("Pencil double tap", what(UIPencilInteraction.preferredTapAction)),
         ("Pencil squeeze", what(UIPencilInteraction.preferredSqueezeAction)),
       ])),
@@ -126,6 +125,7 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
     case .tool(.highlight): "Drag over text; \(ReaderController.mac ? "click" : "tap") a highlight to recolour or delete it"
     case .tool(.pen): "Write on the page, in a colour and a width from Tools"
     case .tool(.text): ReaderController.mac ? "Click and type; click a text to change it, drag it to move" : "Tap and type; tap a text to change it, drag it to move"
+    case .tool(.dictate): "\(ReaderController.mac ? "Click" : "Tap") and speak: a text there. Esc or a \(ReaderController.mac ? "click" : "tap") stops; for Hebrew, Tools > Spoken Language"
     case .tool(.eraser): "Rubs out strokes, texts and highlights"
     case .tool(.laser): "A red dot to point with; nothing stays"
     case .shape: "Drag to draw one in the pen's colour and width"

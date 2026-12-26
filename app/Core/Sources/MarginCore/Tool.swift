@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// What the Pencil (and, on the Mac, the mouse) does on the page. A finger scrolls and selects in every tool. The laser
 /// leaves nothing behind: a red dot and a trail that fades, for showing a page to others.
-public enum Tool: String, CaseIterable { case ask, highlight, pen, text, eraser, laser }
+public enum Tool: String, CaseIterable { case ask, highlight, pen, text, dictate, eraser, laser }
 
 /// The current tool and the one before it: the Pencil's double tap goes back and forth between the two.
 public struct ToolHistory {
@@ -27,7 +27,7 @@ public func picks(live: Bool) -> [(key: Character, pick: Pick)] {
   live ? [("a", .shape(.arrow)), ("l", .shape(.line)), ("d", .shape(.draw)), ("c", .shape(.circle)), ("b", .shape(.box)),
           ("t", .tool(.text)), ("h", .tool(.highlight)), ("e", .tool(.eraser)), ("k", .tool(.laser))]
        : [("b", .tool(.ask)), ("h", .tool(.highlight)), ("d", .tool(.pen)), ("a", .shape(.arrow)), ("l", .shape(.line)),
-          ("c", .shape(.circle)), ("t", .tool(.text)), ("e", .tool(.eraser)), ("k", .tool(.laser))]
+          ("c", .shape(.circle)), ("t", .tool(.text)), (dictationKey, .tool(.dictate)), ("e", .tool(.eraser)), ("k", .tool(.laser))]
 }
 
 /// What a key picks. `key`: as in `letter`.
@@ -43,7 +43,7 @@ public func letter(typed: String, key: Int) -> Character? {
   return (4...29).contains(key) ? Character(UnicodeScalar(UInt8(97 + key - 4))) : nil
 }
 
-/// Starts and stops dictation, in a paper and on a live deck: no tool, so not in `picks`.
+/// Picks Dictate in a paper. On a live deck, where that is no tool, it starts a spoken note at once; everywhere it stops dictation.
 public let dictationKey: Character = "v"
 
 /// A phrase that was heard, as it goes in after `before` (nil: at the start): a space between them, but none before a full stop.
@@ -54,7 +54,8 @@ public func dictated(_ phrase: String, after before: Character?) -> String {
   return " " + line
 }
 
-/// What a finger's tap on the page does; the Pencil keeps the tool that is picked.
+/// What a finger's tap on the page does, whatever tool the Pencil has. `bars`: nothing of its own, so in Text and Dictate a finger does as the
+/// Pencil does.
 public enum FingerTap: String, CaseIterable { case bars, dictate, ask, text }
 
 /// The way a pen goes to draw an arrow, a line or a circle in one stroke, from where the drag began to where it ended; `head`:

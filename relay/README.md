@@ -63,6 +63,14 @@ Repositories Claude may only read go into `~/.local/share/claude-relay/repos`. T
 question, so never put a folder there that you work in. A mark like "use the latest plot" also looks there, in each repository's
 `figures/`, and copies the plot into the document's own folder whose name begins with `fig`.
 
+## A natural voice for calls
+
+In a call Margin speaks with the device's own voice, which is plain unless you downloaded a better one (on the iPad: Settings >
+Accessibility > Read & Speak > Voices). The relay can speak English more naturally, with the open model
+[Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), on the processor; no graphics card is needed. Install
+[uv](https://docs.astral.sh/uv/), run `uv run --script relay/voice.py "Hello."` once (it fetches about 400 MB and writes `hello.wav`), and
+give the relay `RELAY_VOICE="uv run --script <this folder>/relay/voice.py"`, with the full path of `uv`. Hebrew stays with the device's voice.
+
 ## Remove it
 
     relay/setup-mac.sh --undo
@@ -82,5 +90,6 @@ exist only there; the script says which folder to delete.
 | `POST /v1/edits` | `{id, document, page, text, model, images: [page, page with marks]}` or `{id, document, undo: commit}` |
 | `GET /v1/edits/<id>` | `{state, note, commit}`; state is `queued`, `working`, `done`, `unchanged` or `failed` |
 | `GET /v1/edits?document=<name>` | The edits that can be undone, newest first |
+| `POST /v1/speech` | `{text}`: the sentence as a WAV file, with `RELAY_VOICE` only |
 
 Settings, as environment variables: the top of `relay.py`.

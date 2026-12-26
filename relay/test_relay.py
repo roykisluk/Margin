@@ -1,5 +1,5 @@
 """python3 test_relay.py — the request checks and how a conversation becomes one user message (no claude needed)."""
-import http.client, json, os, socket, stat, subprocess, tempfile, threading, time
+import http.client, json, os, socket, stat, subprocess, sys, tempfile, threading, time
 import relay
 from relay import answer_only, check, command, lines, pull, repositories, user_message
 
@@ -302,7 +302,27 @@ with tempfile.TemporaryDirectory() as d:
     started = time.time()
     assert {"Alone2/new3.typ", "Talks2/new3.typ", "Talks/talk.typ"} <= set(listed()) and time.time() - started < 8
     silent.close()
+    # the voice: none unless it is set; one program for all sentences, started again when it has ended
+    assert call("POST", "/v1/speech", {"text": "Hello."})[0] == 404
+    open(d + "/voice.py", "w").write("""import json, os, sys
+for line in sys.stdin:
+    text = json.loads(line)
+    if text == "end": sys.exit()
+    wav = b"" if text == "?" else f"{os.getpid()} {text}".encode()
+    sys.stdout.buffer.write(len(wav).to_bytes(4, "big") + wav); sys.stdout.flush()
+""")
+    relay.VOICE = f"{sys.executable} {d}/voice.py"
+    say = lambda text: call("POST", "/v1/speech", {"text": text})
+    first, second = say("One."), say("Zwei,\nßß.")
+    assert first[0] == second[0] == 200 and second[1].decode().endswith("Zwei,\nßß.") and first[1].split()[0] == second[1].split()[0]
+    assert say("?")[0] == 502 and say("Two.")[1].split()[0] == first[1].split()[0]   # a sentence it cannot say does not end it
+    relay.SPEAKER.p.kill(); relay.SPEAKER.p.wait()
+    assert say("Three.")[1].endswith(b"Three.")
+    assert say("end")[0] == 502 and say(" ")[0] == 400 and say(7)[0] == 400 and say("x" * 2001)[0] == 400
+    relay.VOICE = "/nowhere/voice"; relay.SPEAKER.p = None
+    assert say("One.")[0] == 502
     relay.ALLOW = {"me@example.com"}
+    assert say("One.")[0] == 403
     assert call("POST", "/v1/edits", job)[0] == 403 and call("GET", "/v1/documents")[0] == 403
     assert call("GET", "/v1/documents", **{"Tailscale-User-Login": "me@example.com"})[0] == 200
     server.shutdown(); server.server_close()

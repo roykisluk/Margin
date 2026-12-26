@@ -1,7 +1,8 @@
 // The app's chat panel: one question's chat as a tree (tree.js), set up as reader.js sets it up for a box.
 // Swift calls panel.show({id, page, number, text, turns, running, canAsk}), panel.stream({id, text}) and
 // panel.error({id, message}); id is a user turn's id. (panel.dictate: below.) The page posts {type: "ask", parent, question, quote},
-// {type: "retry", id}, {type: "stop"}, {type: "delete"}, {type: "close"} and {type: "wide"} to Swift.
+// {type: "retry", id}, {type: "stop"}, {type: "delete"}, {type: "close"} and {type: "wide"} to Swift. With `mic: true` the ask box
+// has a microphone, which posts {type: "mic"}; panel.mic(on) says whether it listens.
 // With `canEdit: true` (a document that Claude edits) an ask may carry `edit: true`: a change to make. That is what a new box
 // asks for, with a quiet "Only Ask" beside it; in a question already asked, "Change the File" is the quiet one.
 // With `edit: true` it shows an edit of a document and what was said about it instead: one line of turns, no branches, and
@@ -120,6 +121,24 @@
     b.textContent = S.turns.length ? "Change the File" : "Only Ask";
   }
 
+  // The microphone beside the ask box.
+  let listening = false;
+  function mic() {
+    const row = dock && dock.querySelector(".tq-row");
+    if (!row || !S) return;
+    let b = row.querySelector(".mic");
+    if (!b) {
+      b = document.createElement("button"); b.type = "button"; b.className = "iconbtn mic";
+      b.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+      b.onmousedown = (e) => e.preventDefault();   // the box keeps the keys
+      b.onclick = () => post({ type: "mic" });
+      row.insertBefore(b, row.lastChild);
+    }
+    b.hidden = !S.mic; b.disabled = !S.canAsk && !listening;
+    b.classList.toggle("on", listening);
+    b.setAttribute("aria-label", listening ? "Stop Dictating" : "Dictate");
+  }
+
   $x("close").onclick = () => post({ type: "close" });
   $x("wide").onclick = () => post({ type: "wide" });   // the column covers the window, or goes back beside the page
   const del = $x("del");
@@ -151,6 +170,7 @@
       const go = dock && dock.querySelector(".tq-btn.primary");
       if (go) go.textContent = s.edit ? "Reply" : s.canEdit && !s.turns.length ? "Send" : "Ask";
       if (go) quiet(go.closest("form"));
+      mic();
       if (s.running && V.focus !== s.running) V.setFocus(s.running);   // as reader.js does when it asks
       else if (fresh) scrollTo(0, 0);
     },
@@ -179,6 +199,7 @@
       ta.dispatchEvent(new Event("input", { bubbles: true }));
       said = done ? null : { turn, ta, from, value: ta.value, end: ta.selectionEnd };
     },
+    mic(on) { listening = on; mic(); },
     type() { const ta = askBox(); if (ta) ta.focus(); },
     typesetAll() { chat.querySelectorAll(".ans").forEach((el) => typeset(el)); },
   };

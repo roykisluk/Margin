@@ -156,7 +156,11 @@ import UIKit
     try session.setActive(true)
     let engine = AVAudioEngine()
     self.engine = engine
-    if echo { try engine.inputNode.setVoiceProcessingEnabled(true) }
+    if echo {
+      try engine.inputNode.setVoiceProcessingEnabled(true)
+      // Claude's voice does not come out of this engine, so it would be turned down as another app's music is
+      engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+    }
     func run() throws {
       let format = engine.inputNode.outputFormat(forBus: 0)
       guard format.sampleRate > 0, format.channelCount > 0 else { throw EarError("no microphone was found.") }

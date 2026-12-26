@@ -257,11 +257,24 @@ final class StubAnswers: URLProtocol {
   /// document's pages say "Edited page"; the next one undoes it. With `-unsure` the first edit changes nothing and asks back; with
   /// `-slow` none is ever done, with `-later` each takes 20 s, with `-fails` the first one fails, with `-wordy` every answer is
   /// the same few lines.
+  /// The relay's voice: two seconds without a sound, as 16-bit mono WAV.
+  private var silence: Data {
+    var wav = Data("RIFF".utf8)
+    func add(_ v: Int, _ bytes: Int) { for i in 0..<bytes { wav.append(UInt8(v >> (8 * i) & 255)) } }
+    add(36 + 32_000, 4)
+    wav += Data("WAVEfmt ".utf8)
+    for (v, bytes) in [(16, 4), (1, 2), (1, 2), (8_000, 4), (16_000, 4), (2, 2), (16, 2)] { add(v, bytes) }
+    wav += Data("data".utf8)
+    add(32_000, 4)
+    return wav + Data(count: 32_000)
+  }
+
   static let document = "Talks/labor/main.typ"
   static var edited = false, looks = 0, edits = 0
   static var before = Data(), after = Data()   // set by `demo()`
   private func fixed() -> Data? {
     let path = request.url?.path ?? ""
+    if path.hasSuffix("/speech") { return silence }
     if path.hasSuffix("/repositories") { return Data(#"{"repositories":["Model code"]}"#.utf8) }
     if path.hasSuffix("/documents") { return Data("{\"documents\":[\"\(Self.document)\",\"Lectures/Botany/syllabus.tex\",\"Talks/archive/growth/main.typ\"]}".utf8) }
     if path.hasSuffix("/pdf") { return Self.edited ? Self.after : Self.before }

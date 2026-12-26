@@ -234,12 +234,20 @@ final class CallTests: XCTestCase {
     launch(silence(30))
     call.tap()
     wait("call", "label == 'Listening'")
-    app.typeKey("v", modifierFlags: [])
+    box()
+    app.webViews.buttons["Dictate"].tap()
     wait("dictation", "label == 'Listening…'")
     XCTAssertFalse(app.staticTexts["call"].exists)
     call.tap()
     wait("call", "label == 'Listening'")
     XCTAssertFalse(app.staticTexts["dictation"].exists)
+  }
+
+  /// Draws an Ask box, which opens the chat.
+  func box() {
+    app.typeKey("b", modifierFlags: [])
+    write(0.4)
+    XCTAssertTrue(app.webViews.buttons["Dictate"].waitForExistence(timeout: 5))
   }
 
   func testLeavingEndsTheCall() {

@@ -40,6 +40,38 @@ final class EditTests: XCTestCase {
     wait("edit", "Undone.")
   }
 
+  /// A tap on Claude's reply goes to where the marks were, and Return, there for half a minute, back to where the person was reading.
+  func testReplyLeadsToTheMarks() {
+    launch(["-document"])
+    let place = app.staticTexts["place"], back = app.buttons["Return"], card = app.staticTexts["edit"]
+    wait("tool", "pen blue")
+    write()
+    wait("ink", "0 1")
+    app.navigationBars.buttons["Send Marks"].tap()
+    wait("edit", "Edited the page.")
+    XCTAssertFalse(back.exists)
+    app.navigationBars.buttons["Pages"].tap()
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.96)).tap()
+    app.navigationBars.buttons["Pages"].tap()
+    sleep(2)
+    let reading = place.label
+    XCTAssertFalse(reading.hasPrefix("0 "), reading)
+    card.tap()
+    XCTAssertTrue(back.waitForExistence(timeout: 3))
+    sleep(1)
+    XCTAssertTrue(place.label.hasPrefix("0 "), place.label)
+    XCTAssertTrue(card.exists)
+    let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = "return"; a.lifetime = .keepAlways; add(a)
+    back.tap()
+    XCTAssertTrue(back.waitForNonExistence(timeout: 3))
+    sleep(1)
+    XCTAssertEqual(place.label, reading)
+    card.tap()
+    XCTAssertTrue(back.waitForExistence(timeout: 3))
+    XCTAssertTrue(back.waitForNonExistence(timeout: 35))
+    XCTAssertTrue(place.label.hasPrefix("0 "), place.label)
+  }
+
   /// What Claude says is a card at the page's side. A swipe up, a scroll up or a middle click hides it and nothing more: the
   /// answer still comes, the same one twice too, and the edit stays in the column.
   func side(_ orientation: UIDeviceOrientation, _ args: [String]) {

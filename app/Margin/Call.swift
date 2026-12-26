@@ -1,4 +1,3 @@
-import AVFAudio
 import PDFKit
 import PencilKit
 import UIKit
@@ -7,7 +6,7 @@ import MarginCore
 /// Talking with Claude about the PDF on screen while the pen marks it. What is said goes with the page and its marks: outside edit
 /// mode as a question in a conversation of its own, which stays in the list; in edit mode as a change to make (`Editor.say`). The
 /// answers are spoken, and talking over one stops it. When a turn is over: `CallTurns`.
-@MainActor final class Call: NSObject, AVSpeechSynthesizerDelegate {
+@MainActor final class Call {
   unowned let reader: ReaderController
   /// The paper's text, read once: a long one takes a while.
   let paper: Task<Paper?, Never>
@@ -23,9 +22,7 @@ import MarginCore
   private var sending = false
   private var last = ""             // what was heard last
   private var shown = ""
-  private var queue: [AVSpeechUtterance] = []
-  /// Kept beyond the call, whose last sentence it says.
-  private static let voice = AVSpeechSynthesizer()
+  private let voice = Voice.shared
   private static var now: Double { ProcessInfo.processInfo.systemUptime }
 
   init(_ reader: ReaderController) {
@@ -33,8 +30,12 @@ import MarginCore
     pdf = reader.current?.id
     let url = reader.pdfView.document?.documentURL, title = reader.title ?? ""
     paper = Task.detached { url.flatMap { PDFDocument(url: $0) }.map { Paper(title: title, document: $0) } }
-    super.init()
-    Self.voice.delegate = self
+    voice.wake()
+    voice.saying = { [weak self] in
+      guard let self else { return }
+      turns.voice($0, at: Self.now)
+      show()
+    }
     UIApplication.shared.isIdleTimerDisabled = true   // nobody touches the screen while talking
     ear.heard = { [weak self] in self?.heard($0, $1) }
     ear.ended = { [weak self] in self?.end("\($0) The call has ended.") }
@@ -55,7 +56,7 @@ import MarginCore
     guard reader.call === self else { return }
     clock?.invalidate()
     hush()
-    Self.voice.delegate = nil   // it does not notice when its delegate is gone, and crashes at the next sentence
+    voice.saying = nil
     ear.heard = nil
     ear.ended = nil
     UIApplication.shared.isIdleTimerDisabled = false
@@ -64,9 +65,9 @@ import MarginCore
       let bar = reader.callBar, ok = { [weak bar] in bar?.hide(); return () }
       bar.show(why, busy: false, buttons: [("OK", ok)], tap: {}, close: ok)
     } else { reader.callBar.hide() }
-    Task { [ear] in
+    Task { [ear, voice] in
       await ear.stop()   // it lets go of the sound, so the last words come after
-      if let why, UIApplication.shared.applicationState == .active { Self.voice.speak(Self.utterance(why)) }
+      if let why, UIApplication.shared.applicationState == .active { voice.say(why) }
     }
   }
 
@@ -192,46 +193,15 @@ import MarginCore
 
   private func say(_ all: [String]) {
     for s in all {
-      let u = Self.utterance(s)
       turns.voice(s, at: Self.now)   // already now: from here on the question can't be taken back
-      queue.append(u)
-      Self.voice.speak(u)
+      voice.say(s)
     }
-  }
-
-  private static func utterance(_ s: String) -> AVSpeechUtterance {
-    let u = AVSpeechUtterance(string: s), language = isRightToLeft(s) ? "he-IL" : "en-US"
-    // a better voice than the system's own choice only if one was downloaded; the plain ones have the joke voices among them
-    u.voice = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == language && $0.quality != .default }.max { $0.quality.rawValue < $1.quality.rawValue }
-      ?? AVSpeechSynthesisVoice(language: language)
-    #if DEBUG
-    if CommandLine.arguments.contains("-ear") { u.volume = 0 }   // no voice out of the UI tests
-    #endif
-    return u
   }
 
   private func hush() {
-    guard !queue.isEmpty else { return }
-    queue = []
-    Self.voice.stopSpeaking(at: .immediate)
+    guard voice.busy else { return }
+    voice.stop()
     turns.voice(nil, at: Self.now)
-  }
-
-  // Apple does not say on which thread these come.
-  nonisolated func speechSynthesizer(_ v: AVSpeechSynthesizer, didStart u: AVSpeechUtterance) {
-    let id = ObjectIdentifier(u)
-    DispatchQueue.main.async { [self] in
-      if let u = queue.first(where: { ObjectIdentifier($0) == id }) { turns.voice(u.speechString, at: Self.now) }
-    }
-  }
-  nonisolated func speechSynthesizer(_ v: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
-    let id = ObjectIdentifier(u)
-    DispatchQueue.main.async { [self] in
-      guard let i = queue.firstIndex(where: { ObjectIdentifier($0) == id }) else { return }
-      queue.remove(at: i)
-      if queue.isEmpty { turns.voice(nil, at: Self.now) }
-      show()
-    }
   }
 
   // MARK: the bar
@@ -239,12 +209,12 @@ import MarginCore
   private func show() {
     let now = turns.words, thinking = run != nil && run === reader.run && run?.unsaid == false
     let state = !listening ? "Starting the call…" : away && !muted ? "Paused: another app is in front" : turns.waiting.first.map { reader.editor == nil ? "Waiting for the last answer" : "Waiting: page \($0.page + 1) is being edited" }
-      ?? (muted ? "Muted" : !queue.isEmpty ? "Speaking" : thinking ? "Thinking…" : "Listening")
+      ?? (muted ? "Muted" : voice.busy ? "Speaking" : thinking ? "Thinking…" : "Listening")
     let words = now.isEmpty ? turns.waiting.last?.words ?? last : now
     let text = words.isEmpty ? state : "\(state)\n\(words.count > 60 ? "…" + words.suffix(60) : words)"
     guard text != shown else { return }
     shown = text
-    reader.callBar.show(text, busy: !listening || thinking && queue.isEmpty, buttons: [
+    reader.callBar.show(text, busy: !listening || thinking && !voice.busy, buttons: [
       (muted ? "Unmute" : "Mute", { [weak self] in self?.muted.toggle(); self?.show() }),
       ("End", { [weak self] in self?.end() }),
     ], tap: {}, close: {})   // a swipe must not hide the way to hang up

@@ -1,7 +1,8 @@
 import XCTest
 
 /// Dictation and what a finger's tap does, with words from the app's stand-in for the microphone (`-ear "phrase|phrase"`, a word
-/// each 0.1 s). `-tap dictate`: the choice in Tools > Finger Tap. The bar that says it listens is `dictation`.
+/// each 0.1 s). `-tap dictate`: the choice in Tools > Finger Tap. The bar that says it listens is `dictation`. ⌘ D speaks at once, V picks the
+/// Dictate tool, and the chat has a microphone.
 final class DictationTests: XCTestCase {
   let app = XCUIApplication()
   let words = "Why is this|. And how"
@@ -19,9 +20,20 @@ final class DictationTests: XCTestCase {
   var field: XCUIElement { app.textViews["textBox"] }
   var note: XCUIElement { app.textViews["liveNote"] }
   var bar: XCUIElement { app.staticTexts["dictation"] }
-  var mic: XCUIElement { app.navigationBars.buttons["Dictate"] }
+  var mic: XCUIElement { app.webViews.buttons["Dictate"] }
+  var micOn: XCUIElement { app.webViews.buttons["Stop Dictating"] }
   var asked: XCUIElement { app.webViews.staticTexts["The marked area on p. 1"] }
   func key(_ k: String) { app.typeKey(k, modifierFlags: []) }
+  /// ⌘ D. XCUITest's first ⌘ keys to an app it launched again never arrive, so it is pressed until it has worked.
+  func commandD(until done: () -> Bool) {
+    for _ in 0..<4 {
+      app.typeKey("d", modifierFlags: .command)
+      for _ in 0..<8 { if done() { return }; usleep(250_000) }
+    }
+    XCTFail("⌘ D did nothing")
+  }
+  func speak() { commandD { bar.exists } }
+  func quiet() { commandD { !bar.exists } }
   func at(_ x: Double, _ y: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
 
   func waitFor(_ e: XCUIElement, _ value: String, file: StaticString = #filePath, line: UInt = #line) {
@@ -39,16 +51,16 @@ final class DictationTests: XCTestCase {
     add(a)
   }
 
-  /// V opens an Ask box, the words land in it, and stay after the second V; nothing is sent. Then the box has the keys: a "v" is
+  /// ⌘ D opens an Ask box, the words land in it, and stay after the second ⌘ D; nothing is sent. Then the box has the keys: a "v" is
   /// a letter, and what is typed goes on where the words end.
   func testKeyOpensTheAskBox() {
     launch()
-    key("v")
+    speak()
     XCTAssertTrue(asked.waitForExistence(timeout: 5))
     waitFor(box, "Why is this. And how")
     XCTAssertEqual(bar.label, "Listening…")
     shot("listening")
-    key("v")
+    quiet()
     XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
     wait(for: [expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: box)], timeout: 5)
     box.typeText(" v")
@@ -68,7 +80,7 @@ final class DictationTests: XCTestCase {
     app.navigationBars.buttons["Send Marks"].tap()
     wait(for: [expectation(for: NSPredicate(format: "label BEGINSWITH 'I moved the red square'"), evaluatedWith: card)], timeout: 20)
     let top = card.frame.minY
-    key("v")
+    speak()
     waitFor(box, "Why is this. And how")
     XCTAssertEqual(bar.label, "Listening…")
     shot(beside ? "beside the reply" : "above the reply")
@@ -83,7 +95,7 @@ final class DictationTests: XCTestCase {
     let middle = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -60)))
     XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
-    XCTAssertFalse(mic.isSelected)
+    XCTAssertTrue(mic.exists)
     XCTAssertEqual(card.frame.minY, top, accuracy: 1)
   }
   func testReplyBesideTheBar() { besideTheReply(.landscapeLeft, column: 0.25, beside: true) }
@@ -92,14 +104,14 @@ final class DictationTests: XCTestCase {
 
   func testEscStops() {
     launch()
-    key("v")
+    speak()
     waitFor(box, "Why is this. And how")
     app.buttons["esc"].tap()
     XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
     XCTAssertEqual(box.value as? String, "Why is this. And how")
   }
 
-  /// The button, with the reply box open and something in it: the words go in after that, and sending is still by hand.
+  /// The chat's microphone, with the reply box open and something in it: the words go in after that, and sending is still by hand.
   func testButtonInAnOpenReply() {
     launch()
     app.buttons["Box"].tap()
@@ -113,7 +125,8 @@ final class DictationTests: XCTestCase {
     box.typeText("Tell me")
     mic.tap()
     waitFor(box, "Tell me Why is this. And how")
-    mic.tap()
+    shot("microphone in the chat")
+    micOn.tap()
     XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
     XCTAssertEqual(box.value as? String, "Tell me Why is this. And how")
     XCTAssertTrue(answer.label.hasPrefix("Answer 1:"))
@@ -124,7 +137,7 @@ final class DictationTests: XCTestCase {
   /// Typing in the box while it listens ends it, and nothing heard later is put in.
   func testTypingStops() {
     launch(ear: Array(repeating: "word", count: 200).joined(separator: " "))
-    key("v")
+    speak()
     XCTAssertTrue(asked.waitForExistence(timeout: 5))
     sleep(1)
     box.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -135,14 +148,14 @@ final class DictationTests: XCTestCase {
     XCTAssertEqual(box.value as? String, left)
   }
 
-  /// With the Text tool a new text on the page; V again and it can be corrected; it is kept as any text.
+  /// With the Text tool a new text on the page; ⌘ D again and it can be corrected; it is kept as any text.
   func testTextTool() {
     launch()
     tool("t", "text")
-    key("v")
+    speak()
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     waitFor(field, "Why is this. And how")
-    key("v")
+    quiet()
     XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
     field.typeText("!")
     at(0.8, 0.25).tap()
@@ -164,7 +177,8 @@ final class DictationTests: XCTestCase {
   /// Leaving the paper ends it.
   func testLeavingStops() {
     launch()
-    key("v")
+    tool("v", "dictate")   // not ⌘ D: XCUITest leaves ⌘ down, and a tap with it selects a row of the library
+    at(0.4, 0.6).tap()
     XCTAssertTrue(bar.waitForExistence(timeout: 5))
     app.navigationBars.buttons["Library"].tap()
     app.staticTexts["Demo"].firstMatch.tap()
@@ -174,7 +188,36 @@ final class DictationTests: XCTestCase {
 
   // MARK: a finger's tap
 
-  /// Dictate: a tap opens the box and listens, the next one stops. The Pencil still draws, and its pen stays picked.
+  /// The Dictate tool: a tap puts a text there and listens, the next one stops, one more ends the text, and it is kept as any text. The
+  /// finger's own choice wins over the tool.
+  func testDictateTool() {
+    launch()
+    tool("v", "dictate")
+    XCTAssertFalse(bar.exists)
+    at(0.4, 0.6).tap()
+    waitFor(field, "Why is this. And how")
+    XCTAssertEqual(bar.label, "Listening…")
+    XCTAssertFalse(asked.exists)
+    shot("dictate tool")
+    at(0.7, 0.3).tap()
+    XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+    at(0.7, 0.3).tap()
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["texts"].label.hasSuffix("Why is this. And how"), app.staticTexts["texts"].label)
+    app.navigationBars.buttons["Tools"].tap()
+    let item = app.buttons["Dictate (V)"]
+    XCTAssertTrue(item.waitForExistence(timeout: 3))
+    XCTAssertTrue(item.isSelected)
+    shot("tools menu")
+
+    launch(["-tap", "text"])
+    tool("v", "dictate")
+    at(0.4, 0.6).tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertFalse(bar.exists)
+  }
+
+  /// Dictate: a tap puts a text there and listens, the next one stops. The Pencil still draws, and its pen stays picked.
   func testFingerDictatesPenDraws() {
     launch(["-tap", "dictate", "-fingerPencil"])
     tool("d", "pen")
@@ -184,12 +227,12 @@ final class DictationTests: XCTestCase {
 
     launch(["-tap", "dictate"])
     tool("d", "pen")
-    at(0.5, 0.6).tap()
-    XCTAssertTrue(asked.waitForExistence(timeout: 5))
-    waitFor(box, "Why is this. And how")
     at(0.3, 0.6).tap()
+    waitFor(field, "Why is this. And how")
+    XCTAssertFalse(asked.exists)
+    at(0.3, 0.3).tap()
     XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
-    XCTAssertEqual(box.value as? String, "Why is this. And how")
+    XCTAssertEqual(field.value as? String, "Why is this. And how")
     XCTAssertTrue(app.staticTexts["tool"].label.hasPrefix("pen"))
   }
 
@@ -238,7 +281,7 @@ final class DictationTests: XCTestCase {
   func testChoiceStays() {
     launch()
     app.navigationBars.buttons["Tools"].tap()
-    app.buttons["Finger Tap"].tap()
+    app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Finger Tap'")).firstMatch.tap()
     shot("finger tap menu")
     app.buttons["Ask"].firstMatch.tap()
     app.terminate()
@@ -251,10 +294,11 @@ final class DictationTests: XCTestCase {
     XCTAssertTrue(asked.waitForExistence(timeout: 5))
   }
 
-  /// A long press on the microphone offers the languages.
+  /// Tools offers the languages.
   func testLanguages() {
     launch()
-    mic.press(forDuration: 1)
+    app.navigationBars.buttons["Tools"].tap()
+    app.buttons["Spoken Language"].tap()
     XCTAssertTrue(app.buttons["Hebrew"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["English"].isSelected)
     XCTAssertFalse(bar.exists)

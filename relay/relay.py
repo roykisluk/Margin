@@ -12,11 +12,13 @@ Under RELAY_EDIT are other clones, whose Typst and LaTeX documents Claude may ch
 marks on it (POST /v1/edits), Claude makes the marked changes in the source, the relay builds the PDF, commits and
 pushes. Each edit is one commit, and can be undone. See "Editing documents" below and in README.md.
 
+With RELAY_VOICE, POST /v1/speech says a sentence in a natural voice (voice.py), for the app's calls.
+
 Not supported: tools (Claude Code's are off), prefill, sampling parameters, max_tokens (Claude Code sets its own).
 Earlier turns of a conversation are written into the last user message, since `claude -p` takes only user turns.
 Standard library only.
 """
-import json, os, posixpath, queue, re, shutil, subprocess, sys, tempfile, threading, time, uuid
+import json, os, posixpath, queue, re, shlex, shutil, subprocess, sys, tempfile, threading, time, uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,6 +32,7 @@ EDIT = os.environ.get("RELAY_EDIT", "")   # a folder of clones whose documents C
 BUILD = os.environ.get("RELAY_BUILD") or os.path.expanduser("~/.cache/claude-relay")   # the PDFs, outside the clones
 TYPST = os.environ.get("RELAY_TYPST", "typst")
 LATEXMK = os.environ.get("RELAY_LATEXMK", "latexmk")
+VOICE = os.environ.get("RELAY_VOICE", "")   # the command that runs voice.py; empty = none, and the app speaks in its device's own voice
 PULL = threading.Lock()
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 
@@ -731,6 +734,38 @@ def answer_only(events):
             step, looking = [], False
 
 
+class Speaker:
+    """The program behind RELAY_VOICE, started at the first sentence and again if it has ended (it does after a while without
+    work, to give its memory back). It reads a JSON string per line and answers each with a WAV file, its length in 4 bytes before it."""
+    def __init__(self):
+        self.lock, self.p = threading.Lock(), None
+
+    def say(self, text):
+        with self.lock:
+            for _ in range(2):   # it may have ended just now
+                try:
+                    if self.p is None or self.p.poll() is not None:
+                        self.p = subprocess.Popen(shlex.split(VOICE), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                    self.p.stdin.write(json.dumps(text).encode() + b"\n")
+                    self.p.stdin.flush()
+                    head = self.p.stdout.read(4)
+                    wav = self.p.stdout.read(int.from_bytes(head, "big"))
+                    if head and not wav:
+                        raise Problem("The voice could not say this.")
+                    if head and len(wav) == int.from_bytes(head, "big"):
+                        return wav
+                except OSError:
+                    pass
+                if self.p:
+                    self.p.kill()
+                    self.p.wait()
+                    self.p = None
+        raise Problem("The relay's voice did not start: see its log.")
+
+
+SPEAKER = Speaker()
+
+
 def lines(p, wait=15):
     """The process's output lines, and None after each `wait` seconds of silence."""
     q = queue.Queue()
@@ -799,12 +834,29 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, error("invalid_request_error", problem))
         self.reply(202, submit(job))
 
+    def post_speech(self):
+        if not VOICE:
+            self.close_connection = True
+            return self.reply(404, error("not_found_error", "This relay has no voice."))
+        try:
+            text = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)))).get("text")
+        except (ValueError, AttributeError):
+            text = None
+        if not isinstance(text, str) or not text.strip() or len(text) > 2000:
+            return self.reply(400, error("invalid_request_error", "send {\"text\": a sentence, at most 2000 characters}"))
+        try:
+            self.send(200, "audio/wav", SPEAKER.say(text))
+        except Problem as e:
+            self.reply(502, error("api_error", str(e)))
+        except (BrokenPipeError, ConnectionResetError):
+            pass   # the person talked over it
+
     def do_POST(self):
-        if self.path == "/v1/edits":
+        if self.path in ("/v1/edits", "/v1/speech"):
             if not self.allowed():
                 self.close_connection = True
                 return self.reply(403, error("permission_error", "not allowed"))
-            return self.post_edit()
+            return self.post_edit() if self.path == "/v1/edits" else self.post_speech()
         if self.path.split("?")[0] != "/v1/messages":
             return self.reply(404, error("not_found_error", "no such path"))
         if not self.allowed():
