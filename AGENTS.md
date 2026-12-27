@@ -23,11 +23,8 @@ steps (`README.md`), and `tools/pack.py`, which rebuilds the packed files the pa
   `pack.py`, publish a copy, test it on claude.ai, and only then replace `expected.sha256` with its hashes and note
   it in `LESSONS.md`.
 - The web page runs only on claude.ai. The app is the version for elsewhere; it has its own design.
-- `reader.js`, `reader.css` and `tree.js` are copies of Carrel's `reader/`, where they are maintained. Fix them there
-  and copy them here. Once the app works only `tree.js` stays, and a change to it or to the prompt is copied by hand
-  between the two projects.
-- Carrel's app compiles `app/Margin/*.swift` and `MarginCore` from this repository. After changing them, build Carrel
-  too: the command is in Carrel's `AGENTS.md`.
+- `reader.js`, `reader.css` and `tree.js` are maintained here (since 2026-12-27; they came from Carrel, a sister project that is now
+  archived). Once the app works only `tree.js` stays.
 - The relay is in `relay/` (since 2026-12-25): one file, standard library only, and it must run on macOS's own Python 3.9. Before a
   commit there, `/usr/bin/python3 relay/test_relay.py` and `relay/test_setup.py` must end with `ok` (stand-ins only: no Claude, no
   Tailscale, no launchd job). Older entries in `LESSONS.md` call it ClaudeRelay, "outside this repository". In it Claude never writes a figure
@@ -40,7 +37,7 @@ steps (`README.md`), and `tools/pack.py`, which rebuilds the packed files the pa
   waits in one go.
 - Xcode's MCP server allows folders, and a new one brings a permission request: copy the sources to
   `~/.local/state/xcode-builds/<project>/` (allowed once for everything in it) and build there.
-- A Mac window for a test comes from a copy with the bundle ID `app.margin.livetest` (Carrel's: `app.margin.carreltest`), never
+- A Mac window for a test comes from a copy with the bundle ID `app.margin.livetest`, never
   from the installed app: macOS sends those two to the second desktop.
 - The Mac app is updated without asking (the person's standing yes, 2026-12-27): once a change to the app is tested and pushed, build
   Release for Mac Catalyst into `app/build.noindex/mac` and put it in `/Applications/Margin.app`. Copy it beside the old app first
@@ -68,7 +65,7 @@ The short form of `LESSONS.md`. A date finds the full entry there (`grep -n "^- 
   keyboard (12-24); `-nodrag` for a library row's menu, `sleep(1)` after typing before a tap near the keyboard (12-25); no ⌘ key
   before a tap on a library row (12-26).
 - Xcode's MCP server: choose the run destination before every run and again after `xcodegen`; a new test needs `buildForTesting`, a
-  new file also needs the project closed and opened again; Margin's and Carrel's projects never open together (12-21, 12-24, 12-25).
+  new file also needs the project closed and opened again (12-21, 12-24, 12-25).
 - A build copy leaves out `app/Margin/Info.plist` (12-26). Simulator runtimes gone: `xcrun simctl runtime scan-and-mount` (12-25).
 
 **The iPad**

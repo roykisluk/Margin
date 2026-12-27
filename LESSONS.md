@@ -780,3 +780,6 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
 - 2026-12-27. Symptom: `SidebarTests.testColumnSwipesAndCloses` and three `DictationTests` failed after the new tests of the column's edge had run on that simulator.
   Root cause: those tests drag the column wider, past 85% the second time, and the app keeps `columnShare` and `columnFull` for next time. Fix: `-demo` clears
   both. A test that changes a kept setting needs it cleared there. `EditTests` (21) takes longer than the 500 s limit on one simulator: run it in two halves.
+- 2026-12-27. Decision (the person's yes): the rules about Carrel are out of `AGENTS.md`, since that project is archived. Its app is no longer built after a change
+  here, and `tree.js`, `reader.js` and `reader.css` are maintained in this repository. The code still has what Carrel's app used (the old ask
+  boxes in `panel.js`, its own first screen in `MarginApp.swift`): left alone, it does no harm.
