@@ -1,1 +1,1 @@
-See @AGENTS.md: the rules and the lesson log for this repository.
+See @AGENTS.md: the rules for this repository. The lesson log is `LESSONS.md`; search it, do not load it whole.
