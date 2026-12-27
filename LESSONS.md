@@ -735,4 +735,6 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   Tests: Core, `ReadingListTests` (4), and the library, reading and sharing UI tests in the simulator; Mac and Carrel only compiled. On the iPad Air
   11-inch (M4) simulator two of three runs of the new tests waited 60 s at each step once the item's form had been open ("App animations complete
   notification not received"), one so long that it hit the 500 s limit; the third did not, nor did any run on the iPad Pro 11-inch (M5). Cause
-  not found; the app's processor use during such a wait was not measured. Not checked: the Mac app by hand, two real devices on one chats folder.
+  not found; the app's processor use during such a wait was not measured. The Release build is in
+  /Applications and a copy of it started and stayed up on the Mac. Not checked: its reading list screens on the Mac, two real devices on one
+  chats folder.
