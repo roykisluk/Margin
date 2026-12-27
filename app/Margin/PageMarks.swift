@@ -76,7 +76,10 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
     pending = [:]
     for (page, data) in p { onInk(page, data) }
   }
-  var openID: String? { didSet { refresh() } }
+  var openID: String? { didSet { if draft?.id != openID { draft = nil }; refresh() } }
+  /// The question being typed about a box just drawn: its box shows from the start, not once it is asked (and saved). It goes when
+  /// another question opens or the chat closes.
+  var draft: Question?
   var onOpen: (String, PDFPage) -> Void = { _, _ in }
   private let overlays = NSHashTable<Overlay>.weakObjects()
 
@@ -203,8 +206,9 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
         }
       }
       for t in marks.texts where t.page == i && t.id != marks.typed { canvas.insertSubview(PageText(t), belowSubview: ink) }
-      let numbers = Dictionary(marks.questions.sorted(by: PageMarks.reading).enumerated().map { ($1.id, $0 + 1) }, uniquingKeysWith: { a, _ in a })
-      for q in marks.questions where q.page == i && q.rect != .page {   // a call's is about the whole page: no box
+      let questions = marks.questions + [marks.draft].compactMap { $0 }.filter { d in !marks.questions.contains { $0.id == d.id } }
+      let numbers = Dictionary(questions.sorted(by: PageMarks.reading).enumerated().map { ($1.id, $0 + 1) }, uniquingKeysWith: { a, _ in a })
+      for q in questions where q.page == i && q.rect != .page {   // a call's is about the whole page: no box
         let m = Mark(q.rect, numbers[q.id] ?? 0, open: q.id == marks.openID)
         m.onTap = { [weak marks, weak page] in if let page { marks?.onOpen(q.id, page) } }
         m.isUserInteractionEnabled = marks.pen == nil   // in Pen and Eraser the Pencil writes over a question's box too

@@ -200,4 +200,49 @@ final class SidebarTests: XCTestCase {
     XCTAssertTrue(side.waitForNonExistence(timeout: 2))
     XCTAssertTrue(app.buttons["Questions"].isHittable)   // the bars stayed
   }
+
+  /// The page follows the column's edge while the grip is dragged: always beside it (never back to the middle of the window), with
+  /// the same page at the top. The Debug probe "follow": how far the page was from the middle of its room at worst (-1: no drag).
+  func testPageFollowsTheGrip() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-demo", "-mark"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["place"].waitForExistence(timeout: 5))
+    app.buttons["Questions"].tap()
+    XCTAssertTrue(app.tables["sidebar"].waitForExistence(timeout: 2))
+    sleep(1)
+    let before = app.staticTexts["place"].label, side = app.tables["sidebar"].frame.minX
+    let grip = app.descendants(matching: .any)["grip"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    grip.press(forDuration: 0.1, thenDragTo: grip.withOffset(CGVector(dx: -150, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.1)
+    sleep(1)
+    XCTAssertLessThan(app.tables["sidebar"].frame.minX, side - 100)
+    XCTAssertEqual(app.staticTexts["place"].label.split(separator: " ").first, before.split(separator: " ").first)
+    let off = Int(app.staticTexts["follow"].label) ?? -1
+    XCTAssertTrue((0...2).contains(off), "\(off)")
+  }
+
+  /// A page zoomed past the width stays where it is, across as well, while the grip is dragged.
+  func testZoomedPageStaysUnderTheGrip() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-demo", "-mark"]
+    app.launch()
+    let place = app.staticTexts["place"]
+    XCTAssertTrue(place.waitForExistence(timeout: 5))
+    app.buttons["Questions"].tap()
+    XCTAssertTrue(app.tables["sidebar"].waitForExistence(timeout: 2))
+    sleep(2)
+    for _ in 0..<5 { app.typeKey("=", modifierFlags: .command); sleep(1) }
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.7))   // across, away from the page's edge
+      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
+    sleep(2)
+    func mark() -> [Double] { app.staticTexts["marks"].label.split(separator: "\n").first.map { $0.split(separator: " ").compactMap { Double($0) } } ?? [] }
+    let before = mark(), scale = place.label.split(separator: " ").last
+    let grip = app.descendants(matching: .any)["grip"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    grip.press(forDuration: 0.1, thenDragTo: grip.withOffset(CGVector(dx: -100, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.1)
+    sleep(2)
+    XCTAssertNotEqual(scale, "0.00")
+    XCTAssertEqual(place.label.split(separator: " ").last, scale)
+    XCTAssertEqual(mark()[0], before[0], accuracy: 2)
+    XCTAssertEqual(mark()[1], before[1], accuracy: 2)
+  }
 }

@@ -17,6 +17,7 @@ final class PanelTests: XCTestCase {
       .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.475)))
     XCTAssertTrue(app.webViews.staticTexts["The marked area on p. 1"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.webViews.buttons["Only Ask"].exists)   // a paper is not edited: a box only asks
+    XCTAssertTrue(app.staticTexts["marks"].label.hasSuffix(" open"), "the box does not show before its question is asked")
   }
 
   var answer: String { app.staticTexts["answer"].label }
@@ -180,6 +181,23 @@ final class PanelTests: XCTestCase {
     shot("offline")
     app.webViews.buttons["Retry"].tap()
     waitAnswer { $0.hasPrefix("Answer 2:") }
+  }
+
+  /// A box drawn and left without a question leaves nothing on the page.
+  func testUnaskedBoxGoes() {
+    launch()
+    shot("new question")
+    app.webViews.buttons["Back to questions"].tap()
+    sleep(1)
+    XCTAssertEqual(app.staticTexts["marks"].label, "")
+  }
+
+  /// One tap on a question offered in a new chat asks it.
+  func testOfferedQuestion() {
+    launch()
+    app.webViews.buttons["Show me a numerical example"].tap()
+    waitAnswer { $0.hasPrefix("Answer 1:") }
+    XCTAssertFalse(app.webViews.buttons["Show me a numerical example"].exists)
   }
 
   /// Delete asks twice, then the question and its mark are gone.

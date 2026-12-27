@@ -11,7 +11,10 @@
   "use strict";
   const post = (m) => window.webkit.messageHandlers.margin.postMessage(m);
   const DEFAULT_Q = "Explain this in plain words";   // what an empty first question asks, as in reader.js
+  const STARTS = [DEFAULT_Q, "Show me a numerical example", "Walk me through it step by step"];   // offered in a new question
   const IN_FULL = "Answer in full this time: the whole argument, step by step.";
+  const ARROW = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg>';
+  const SQUARE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>';
   const MODELS = { "claude-opus-5-6": "Opus 5.6", "claude-opus-5-5": "Opus 5.5" };
   const chat = document.getElementById("chat"), head = document.querySelector("header");
   // Carrel's app bundles this panel with its own copy of tree.js: until that copy has the dock, the old ask boxes stay.
@@ -23,7 +26,14 @@
   let typesetChain = Promise.resolve();
   function typeset(el) {
     if (!window.MathJax || !MathJax.typesetPromise) return;
-    typesetChain = typesetChain.then(() => (el.isConnected ? MathJax.typesetPromise([el]) : null)).catch(() => {});
+    typesetChain = typesetChain.then(() => (el.isConnected ? MathJax.typesetPromise([el]).then(() => fitMath(el)) : null)).catch(() => {});
+  }
+  // An equation wider than the chat is drawn smaller (panel.html), but to no less than half: below that it could not be read.
+  function fitMath(el) {
+    el.querySelectorAll('mjx-container[display="true"] > svg').forEach((s) => {
+      const w = s.getAttribute("width");
+      if (/^[\d.]+ex$/.test(w)) s.style.minWidth = parseFloat(w) * 0.5 + "ex";
+    });
   }
   function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
   const MATH_RE = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<![\\$])\$(?![\s$])(?:[^$\n\\]|\\.)+?(?<!\s)\$)/g;
@@ -69,7 +79,7 @@
       canAsk: () => S.canAsk,
       state: (node) => (S.running === node.id ? "running" : ""),
       noAnswer: (node) => errors.get(node.id),
-      stop: S.edit ? null : () => post({ type: "stop" }),   // the relay finishes an edit it has begun
+      stop: S.edit || dock ? null : () => post({ type: "stop" }),   // the relay finishes an edit it has begun
       // a partial answer (stopped, cut off, or the app closed) can be asked again
       tools: (node) => {
         if (S.edit) {
@@ -121,6 +131,37 @@
     b.textContent = S.turns.length ? "Change the File" : "Only Ask";
   }
 
+  // What to ask, in a question with nothing asked yet: one tap asks it.
+  function starts() {
+    const old = chat.querySelector(".starts"); if (old) old.remove();
+    if (S.edit || S.canEdit || S.turns.length || !S.canAsk) return;
+    const w = document.createElement("div"); w.className = "starts";
+    for (const q of STARTS) {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = q;
+      b.onclick = () => post({ type: "ask", parent: null, question: q, quote: null, edit: false });
+      w.append(b);
+    }
+    V.el.append(w);
+  }
+
+  // The ask box's button: an arrow; words where it matters which of two things it does (a document that Claude edits). While an
+  // answer comes, Stop is in its place (the relay finishes an edit it has begun, so not for one).
+  function send(go) {
+    const word = S.edit ? "Reply" : S.canEdit && !S.turns.length ? "Send" : "Ask", words = S.edit || S.canEdit;
+    if (words) go.textContent = word; else go.innerHTML = ARROW;
+    go.classList.toggle("words", !!words);
+    go.setAttribute("aria-label", word);
+    let stop = go.parentElement.querySelector(".stop");
+    if (!stop) {
+      stop = document.createElement("button"); stop.type = "button"; stop.className = "tq-btn primary stop"; stop.innerHTML = SQUARE;
+      stop.setAttribute("aria-label", "Stop");
+      stop.onclick = () => post({ type: "stop" });
+      go.after(stop);
+    }
+    stop.hidden = S.edit || !S.running;
+    go.hidden = !stop.hidden;
+  }
+
   // The microphone beside the ask box.
   let listening = false;
   function mic() {
@@ -132,7 +173,7 @@
       b.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
       b.onmousedown = (e) => e.preventDefault();   // the box keeps the keys
       b.onclick = () => post({ type: "mic" });
-      row.insertBefore(b, row.lastChild);
+      row.insertBefore(b, row.querySelector(".primary"));
     }
     b.hidden = !S.mic; b.disabled = !S.canAsk && !listening;
     b.classList.toggle("on", listening);
@@ -161,17 +202,17 @@
       if (fresh) { errors = new Map(); mount(); }
       head.hidden = false;
       document.body.classList.toggle("edit", !!s.edit);
-      $x("close").textContent = s.edit ? "‹ Back" : "‹ Questions";
-      head.querySelector(".t").textContent = s.edit ? "Edit" : "Question " + s.number;
-      head.querySelector(".s").textContent = "p. " + (s.page + 1);
+      $x("close").querySelector("span").textContent = s.edit ? "Back" : "Questions";
+      head.querySelector(".t").textContent = s.edit ? "Edit" : s.number;
+      head.querySelector(".s").textContent = "Page " + (s.page + 1);
       del.hidden = !s.turns.length || !!s.running;
       box.textContent = s.edit && !s.box ? "Your marks on p. " + (s.page + 1) : "The marked area on p. " + (s.page + 1);
       const off = !fresh && askBox() && askBox().disabled;   // while an answer comes, which takes the cursor away
       V.draw(s.turns);
       if (off && !askBox().disabled) post({ type: "ready" });
       const go = dock && dock.querySelector(".tq-btn.primary");
-      if (go) go.textContent = s.edit ? "Reply" : s.canEdit && !s.turns.length ? "Send" : "Ask";
-      if (go) quiet(go.closest("form"));
+      if (go) { send(go); quiet(go.closest("form")); }
+      if (dock) starts();
       mic();
       if (s.running && V.focus !== s.running) V.setFocus(s.running);   // as reader.js does when it asks
       else if (fresh) scrollTo(0, 0);

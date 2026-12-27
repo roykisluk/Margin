@@ -1097,6 +1097,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     dictation.scrolled()
     #if DEBUG
     _ = marksProbe
+    _ = followProbe
     _ = answerProbe
     _ = branchProbe
     _ = toolProbe
@@ -1645,9 +1646,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       dragging = true
       sizeColumn(view.bounds.size)
       column.isHidden = false
-      if opening { sidebar.reload() } else { keepingPlace { pdfRight.constant = 0 } }   // the page widens under it
+      if opening { sidebar.reload() }
+      holdPlace()
     case .changed:
       columnX.constant = min(0, max(-w, (opening ? 0 : -w) + g.translation(in: view).x))
+      if traitCollection.horizontalSizeClass != .compact, !columnFull { pageFollows() }
     default:
       dragging = false
       let v = g.velocity(in: view).x
@@ -1674,18 +1677,31 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     return over
   }
 
-  /// The grip follows the finger (or the pointer); the page under the column reflows once, when it lets go.
+  #if DEBUG
+  var worstGap: CGFloat = -1   // no drag yet
+  #endif
+  /// The page ends at the column's edge while a drag moves it, down to a quarter of the window; past that the column goes over it.
+  private func pageFollows() {
+    pdfRight.constant = max(columnX.constant, -0.75 * view.bounds.width)
+    putPlace()
+    #if DEBUG
+    if let page = pdfView.currentPage { worstGap = max(worstGap, abs(shownFrame(page).midX - max(column.frame.minX, view.bounds.width / 4) / 2).rounded()) }
+    #endif
+  }
+
+  /// The grip follows the finger (or the pointer), and the page follows the grip.
   @objc func dragGrip(_ g: UIPanGestureRecognizer) {
     let size = view.bounds.size
     switch g.state {
     case .began:
       dragging = true
       gripStart = columnW.constant
-      keepingPlace { pdfRight.constant = 0 }   // the column lies over the page while it moves
+      holdPlace()
     case .changed:
       let w = min(size.width, max(size.width * 0.2, gripStart - g.translation(in: view).x))
       columnW.constant = w
       columnX.constant = -w
+      pageFollows()
     default:
       dragging = false
       let share = columnW.constant / size.width
@@ -1710,9 +1726,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     let was = chat != nil || talk != nil
     talk = nil
     chat = q
+    let new = q.turns.isEmpty
+    marks.draft = new ? q : nil
     marks.openID = q.id
     showChat()
-    let new = q.turns.isEmpty
     if was { readyToType(new: new) } else { slideIn { [weak self] in self?.readyToType(new: new) } }
   }
 
@@ -1769,10 +1786,31 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   /// The page stays where it was while the panes beside it change.
   func keepingPlace(_ change: () -> Void) {
-    savePlace()
+    holdPlace()
     change()
+    putPlace()
+  }
+
+  /// Where the page was when a change beside it began, and how far across a page zoomed past the width was.
+  private var held: (r: Recent, x: CGFloat?)?
+
+  private func holdPlace() {
+    savePlace()
+    held = recents.list.first { $0.id == current?.id }.map { ($0, acrossRange == nil ? nil : (scrollPan?.view as? UIScrollView)?.contentOffset.x) }
+  }
+
+  private func putPlace() {
     view.layoutIfNeeded()
-    if let id = current?.id, let r = recents.list.first(where: { $0.id == id }) { restore(r) }
+    guard let held else { return }
+    restore(held.r)
+    if let x = held.x, let range = acrossRange { (scrollPan?.view as? UIScrollView)?.contentOffset.x = min(range.upperBound, max(range.lowerBound, x)) }
+  }
+
+  /// How far the page can go across; nil when it is no wider than the view.
+  private var acrossRange: ClosedRange<CGFloat>? {
+    guard let sv = scrollPan?.view as? UIScrollView else { return nil }
+    let low = -sv.adjustedContentInset.left, high = sv.contentSize.width + sv.adjustedContentInset.right - sv.bounds.width
+    return high > low + 1 ? low...high : nil
   }
 
   struct Show: Encodable { let id: String, page: Int, number: Int, text: String, turns: [Turn], running: String?, canAsk: Bool, canEdit: Bool, mic = Ear.works }
@@ -1968,6 +2006,17 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     var read = { "" }
     override var accessibilityLabel: String? { get { read() } set {} }
   }
+
+  /// While a drag moved the column: how far the page's middle was from the middle of the room beside the column, at most.
+  lazy var followProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 0, y: 40, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "follow"
+    l.accessibilityIdentifier = "follow"
+    l.read = { [weak self] in String(Int(self?.worstGap ?? -2)) }
+    view.addSubview(l)
+    return l
+  }()
 
   lazy var marksProbe: Probe = {
     let l = Probe(frame: CGRect(x: 0, y: 20, width: 200, height: 20))

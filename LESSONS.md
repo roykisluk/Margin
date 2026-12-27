@@ -760,3 +760,23 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
 - 2026-12-27. Decision (asked for by the person): the Mac app is updated after every tested and pushed change, without asking; the steps are a rule in
   `AGENTS.md`. The session that made the change does it, not the launchd job: that job stops early when the iPad is not reachable, and whether macOS
   lets a background job replace an app in /Applications was not tried. The build with every letter typed, the automatic cursor and the zoom keys is installed.
+- 2026-12-27. The chat's new look and three faults (asked for by the person). (1) Symptom: a box vanished when the finger was lifted and came back only once
+  its question was asked. Root cause: `PageMarks` drew saved questions only, and a question is saved when it is asked. Fix: `PageMarks.draft`, the
+  question being typed about; it goes when `openID` moves on, so every way out of a chat clears it. (2) Symptom: the page jumped to the middle of the
+  window when a drag of the column's edge began, and back when it ended. Root cause: the drag gave the page the whole window
+  (`pdfRight` 0) and narrowed it once at the end, because laying PDFKit out on every step "would stutter" (2026-12-13), which nobody had measured.
+  Measured in the simulator, 3-page demo: 3 ms a step, 3.8 at most. Fix: the page follows the edge (`pageFollows`), also while the column is swiped
+  in or out. The place is read once, when the drag begins (`holdPlace`): `savePlace` writes a file. A page zoomed past the width now keeps its place
+  across too. Not measured: a long scanned PDF, the iPad itself. Still one step: the column opened or closed with its button moves the page once, after the slide.
+  (3) Symptom: an answer's equation scrolled sideways in a wide chat. Root cause: paragraphs were at most 65ch wide, whatever the chat's width, and
+  an equation wider than that scrolled. Fix: the chat is a column of up to 720 points in the middle, and an equation too wide for it is drawn
+  smaller, to half size at least (`fitMath`); only past that does it scroll.
+- 2026-12-27. The chat's look: the ask box is one rounded field with the microphone and a round button in it, which is Stop while an answer comes; in a document that
+  Claude edits the button keeps its word (Send, Reply), since there it matters which of two things it does. A new question offers three to tap. The styles are in
+  `panel.html`, under `#chat` and `#dock`, over those of `tree.js`, which is unchanged. To look at the panel without a simulator: open a copy of
+  `panel.html` in headless Chrome beside `Web/lib/*.js`, `tree.js` and `panel.js`, with a stand-in for `window.webkit.messageHandlers.margin`, and call `panel.show`.
+- 2026-12-27. `xcodebuild test` works without Xcode's MCP server and opens no Device Hub with `-DVTiPhoneSimulatorAlwaysLaunchInCoreSimulatorSession=YES` on its command
+  line. A wrong class name after `-only-testing:` runs no test and still says "TEST EXECUTE SUCCEEDED": count the tests that passed.
+- 2026-12-27. Symptom: `SidebarTests.testColumnSwipesAndCloses` and three `DictationTests` failed after the new tests of the column's edge had run on that simulator.
+  Root cause: those tests drag the column wider, past 85% the second time, and the app keeps `columnShare` and `columnFull` for next time. Fix: `-demo` clears
+  both. A test that changes a kept setting needs it cleared there. `EditTests` (21) takes longer than the 500 s limit on one simulator: run it in two halves.

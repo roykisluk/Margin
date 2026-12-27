@@ -110,6 +110,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     reader.inkWidth = 2.5
     reader.fingerTap = args.firstIndex(of: "-tap").flatMap { FingerTap(rawValue: args[$0 + 1]) } ?? .bars
     Ear.language = "en-US"
+    for k in ["columnShare", "columnFull"] { UserDefaults.standard.removeObject(forKey: k) }   // else a test that drags the column wider leaves it so for the next
     reader.recents.forget()   // no removals noted: they would reach the shared folder at the next normal launch
     for f in (try? fm.contentsOfDirectory(at: ReaderController.documents, includingPropertiesForKeys: nil)) ?? [] {
       try? fm.removeItem(at: f)
