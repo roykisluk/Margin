@@ -1121,9 +1121,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     recents.update(id) { $0.page = p.page; $0.y = p.y; $0.scale = p.scale }
   }
 
-  /// The scale first: changing it moves the page. Fit (0) keeps `autoScales`, so a rotation still fits the width.
+  /// A page past the end (a reading list's, written by hand) shows the last one. The scale first: changing it moves the page. Fit (0) keeps `autoScales`, so a rotation still fits the width.
   func restore(_ r: Recent) {
-    guard let page = pdfView.document?.page(at: r.page), let sv = scrollPan?.view as? UIScrollView else { return }
+    guard let doc = pdfView.document, let page = doc.page(at: max(0, min(r.page, doc.pageCount - 1))), let sv = scrollPan?.view as? UIScrollView else { return }
     view.layoutIfNeeded()
     if r.scale > 0 { pdfView.scaleFactor = CGFloat(r.scale) } else { pdfView.autoScales = true }
     pdfView.go(to: page)

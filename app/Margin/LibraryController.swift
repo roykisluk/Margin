@@ -4,10 +4,10 @@ import MarginCore
 
 /// The first screen: every PDF opened, pinned ones first, then last opened first (or by name), in folders. A name and a folder are the
 /// library's own labels: the file itself is never renamed or moved. The same controller with `folder` set shows one
-/// folder; the top level shows the folders first.
+/// folder; the top level shows the way to the reading lists, then the folders first.
 final class LibraryController: UICollectionViewController, UIDocumentPickerDelegate, UICollectionViewDragDelegate,
                                UICollectionViewDropDelegate {
-  enum Item: Hashable { case folder(String), paper(String) }
+  enum Item: Hashable { case reading, folder(String), paper(String) }
 
   let reader: ReaderController
   let folder: String?
@@ -38,6 +38,11 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
       guard let self else { return }
       var c = cell.defaultContentConfiguration()
       switch item {
+      case .reading:
+        c.text = "Reading Lists"
+        c.image = UIImage(systemName: "list.number")
+        c.secondaryText = "What to read, in which order"
+        cell.accessories = [.disclosureIndicator()]
       case .folder(let f):
         c.text = f
         c.image = UIImage(systemName: "folder")
@@ -111,12 +116,19 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     snap.appendSections([0])
     snap.appendItems(pinned.map { .paper($0.id) } + (folder == nil ? recents.folders.map(Item.folder) : [])
                      + rest.map { .paper($0.id) })
+    let empty = snap.itemIdentifiers.isEmpty
+    if folder == nil, !empty { snap.insertItems([.reading], beforeItem: snap.itemIdentifiers[0]) }
     snap.reconfigureItems(snap.itemIdentifiers)
     source.apply(snap, animatingDifferences: view.window != nil) { [weak self] in self?.showChosen() }
-    if snap.itemIdentifiers.isEmpty {
+    if empty {
       var c = UIContentUnavailableConfiguration.empty()
       c.text = folder == nil ? "No PDFs yet" : "Empty folder"
       c.secondaryText = folder == nil ? "Tap Open, or open a PDF with Margin from Files or Mail." : nil
+      if folder == nil {   // the lists may hold what has no PDF yet
+        c.button = .plain()
+        c.button.title = "Reading Lists"
+        c.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.showLists() }
+      }
       contentUnavailableConfiguration = c
     } else { contentUnavailableConfiguration = nil }
   }
@@ -125,10 +137,12 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     if cv.isEditing { return showChosen() }
     cv.deselectItem(at: ip, animated: true)
     switch source.itemIdentifier(for: ip) {
+    case .reading?: showLists()
     case .folder(let f)?:
       navigationController?.pushViewController(LibraryController(reader: reader, folder: f), animated: true)
     case .paper?:
       guard let r = paper(ip) else { return }
+      reader.adjust = nil   // a reading list's page for a paper that did not open
       reader.open(r)
       navigationController?.pushViewController(reader, animated: true)
     case nil: break
@@ -212,10 +226,11 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
 
   override func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt ips: [IndexPath],
                                point: CGPoint) -> UIContextMenuConfiguration? {
-    guard let ip = ips.first, let item = source.itemIdentifier(for: ip) else { return nil }
+    guard let ip = ips.first, let item = source.itemIdentifier(for: ip), item != .reading else { return nil }
     return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
       guard let self else { return nil }
       switch item {
+      case .reading: return nil
       case .folder(let f):
         return UIMenu(children: [
           UIAction(title: "Rename", image: UIImage(systemName: "pencil")) { [weak self] _ in
@@ -235,7 +250,7 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
           UIAction(title: "Rename", image: UIImage(systemName: "pencil")) { [weak self] _ in
             self?.askName("Rename", r.name) { new in self?.change(rs) { $0.name = new } }
           },
-        ]) + [moveMenu(rs)] + (one ? [repositoryMenu(r)] : []) + [
+        ]) + [moveMenu(rs), readingMenu(rs)] + (one ? [repositoryMenu(r)] : []) + [
           UIAction(title: one ? "Remove from Library" : "Remove \(rs.count) from Library", image: UIImage(systemName: "trash"),
                    attributes: .destructive) { [weak self] _ in self?.remove(rs) },
         ])
@@ -256,6 +271,61 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
     UIMenu(title: "Move to", image: UIImage(systemName: "folder"), children: moves(rs).map { m in
       UIAction(title: m.title, image: UIImage(systemName: m.icon)) { _ in m.go() }
     })
+  }
+
+  // MARK: reading lists
+
+  func showLists() {
+    let v = ReadingListsView(store: { [reader] in reader.lists }, open: { [weak self] l in self?.show(l) })
+    navigationController?.pushViewController(ReadingListController(rootView: v), animated: true)
+  }
+
+  func show(_ l: ReadingList) {
+    let v = ReadingListView(id: l.id, store: { [reader] in reader.lists }, library: { [reader] in reader.recents.list },
+                            open: { [weak self] i in self?.open(i) })
+    navigationController?.pushViewController(ReadingListController(rootView: v), animated: true)
+  }
+
+  /// The item's paper, at the first page written down, if there is one.
+  func open(_ i: ReadingItem) {
+    guard let r = recents.list.first(where: { $0.id == i.paper }), navigationController?.topViewController !== reader else { return }
+    reader.adjust = firstPage(i.pages).map { p in { if $0.id == r.id { $0.page = p; $0.y = 0 } } }
+    reader.open(r)
+    navigationController?.pushViewController(reader, animated: true)
+  }
+
+  func readingMenu(_ rs: [Recent]) -> UIMenu {
+    UIMenu(title: "Add to Reading List", image: UIImage(systemName: "list.number"), children: [
+      UIDeferredMenuElement.uncached { [weak self] done in
+        guard let self else { return done([]) }
+        done(reader.lists.load().map { l in UIAction(title: l.name) { [weak self] _ in self?.add(rs, to: l) } }
+          + [UIAction(title: "New List…", image: UIImage(systemName: "plus")) { [weak self] _ in
+            self?.askName("New Reading List", "") { name in
+              guard let self else { return }
+              let l = ReadingList(name: name)
+              do { try self.reader.lists.save(l); self.add(rs, to: l) } catch { self.notSaved(error) }
+            }
+          }])
+      },
+    ])
+  }
+
+  /// One paper asks for its pages and the note; several go in as they are.
+  func add(_ rs: [Recent], to l: ReadingList) {
+    let items = rs.map { ReadingItem(paper: $0.id, title: $0.name) }
+    guard items.count == 1 else {
+      do { try reader.lists.update(l.id) { $0.items += items } } catch { notSaved(error) }
+      return
+    }
+    present(UIHostingController(rootView: ReadingItemForm(item: items[0], papers: recents.list) { [reader] i in
+      try reader.lists.update(l.id) { $0.items.append(i) }
+    }), animated: true)
+  }
+
+  func notSaved(_ error: Error) {
+    let a = UIAlertController(title: "The reading list was not saved", message: error.localizedDescription, preferredStyle: .alert)
+    a.addAction(UIAlertAction(title: "OK", style: .default))
+    present(a, animated: true)
   }
 
   /// The repository Claude may read when this paper is asked about, from the relay's list, asked for when the menu opens.

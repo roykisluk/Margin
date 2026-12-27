@@ -725,3 +725,14 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   -25308); it could again half an hour later, cause not known. Fix: a second build that names the iPad, with
   `-allowProvisioningDeviceRegistration`; the old profile is put aside and goes back when no new one can be made. A lost one is still in
   the last build: `Margin.app/embedded.mobileprovision`.
+- 2026-12-27. Reading lists (asked for by the person; design and rejected ways: `docs/plans/2026-12-27-reading-lists.md`). One file per list in
+  the chats folder, `ReadingLists/<id>.json`, not a field of `library.json`: an older Margin decodes that file and writes it again, so what it
+  does not know is lost. Symptom in a Core test: two devices' changes within one second left only one. Root cause: `ChatStore.encoder`
+  writes whole seconds, so the two were a tie and this device's own won. Fix: these files keep the date as a number with its fraction.
+  Known limit: the later change of a list replaces the whole list. An item opens its paper through `ReaderController.adjust`, which is checked
+  against the paper's id and cleared by a tap in the library, since a paper that does not open leaves it set for the next one. The page is
+  written by hand, so `restore` now shows the last page for one past the end.
+  Tests: Core, `ReadingListTests` (4), and the library, reading and sharing UI tests in the simulator; Mac and Carrel only compiled. On the iPad Air
+  11-inch (M4) simulator two of three runs of the new tests waited 60 s at each step once the item's form had been open ("App animations complete
+  notification not received"), one so long that it hit the 500 s limit; the third did not, nor did any run on the iPad Pro 11-inch (M5). Cause
+  not found; the app's processor use during such a wait was not measured. Not checked: the Mac app by hand, two real devices on one chats folder.
