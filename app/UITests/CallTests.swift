@@ -255,7 +255,7 @@ final class CallTests: XCTestCase {
     call.tap()
     wait("call", "label == 'Listening'")
     app.navigationBars.buttons.element(boundBy: 0).tap()
-    app.cells.firstMatch.tap()
+    app.cells.staticTexts["Demo"].firstMatch.tap()   // the first row is the reading lists'
     XCTAssertTrue(call.waitForExistence(timeout: 10))
     XCTAssertFalse(app.staticTexts["call"].exists)
   }

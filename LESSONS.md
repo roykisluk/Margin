@@ -738,3 +738,22 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   not found; the app's processor use during such a wait was not measured. The Release build is in
   /Applications and a copy of it started and stayed up on the Mac. Not checked: its reading list screens on the Mac, two real devices on one
   chats folder.
+- 2026-12-27. Symptom: with a keyboard on the iPad some letters never reached the chat's ask box: a b c d e h k l t v, the letters that pick
+  tools. Root cause: `pressesBegan` sees every key first and asks `textHasKeys`, which looked for a `UITextInput` among the first responders;
+  for a box in a web page `UIResponder.first` is the `WKWebView`, which is none (iOS 27.2), so the reader kept the letter and picked a tool.
+  Fix: the chat is known by place (`chatHasKeys`: inside the panel). `DictationTests` typed a "v" there with `typeText` and passed all
+  along, so `typeText` seems to go past `pressesBegan` (not looked into): test letters with `typeKey` (`PanelTests.testEveryLetterIsTyped`).
+- 2026-12-27. The ask box has the cursor by itself (asked for by the person; `readyToType`): in a new question always; in one opened again, and once an
+  answer is there (the box is disabled while it comes, which takes the cursor away), only with a keyboard attached (`GCKeyboard`), since the one on
+  the screen would cover what is read. A drag with a tool, or a tap on the page (it closes the chat), gives the letters back to the tools.
+  Symptom on the way: the chat stood 20 points too far right, "Ask" cut off. Root cause: the web view got the keys while the column was still
+  sliding in, and scrolled itself to the box. Fix: only once the slide has ended.
+- 2026-12-27. Zoom by key (asked for by the person, for the Mac): ⌘ +, ⌘ - and ⌘ 0 (fit width), in the View menu and on the iPad's keyboard; the top of
+  the view stays where it is (`zoom(to:)` goes through `restore`). The system's Format menu is removed: its Bigger and Smaller have the same
+  keys. ⌘ = is a key command of the reader too, so ⌘ + needs no ⇧. Test: `ReadingTests.testKeysZoom` (simulator). Not checked: the
+  keys and the menu in the real Mac window, and whether a trackpad's pinch zooms there, as the cheat sheet says.
+- 2026-12-27. Symptom: `CallTests.testLeavingEndsTheCall` failed two commits after the reading lists. Root cause: it tapped the library's first row, which is
+  "Reading Lists" now; only the library, reading and sharing tests had run for that change. Fix: tap the row by its name. After a change to
+  the library, run every UI test that goes through it (`grep "cells.firstMatch"`). `DictationTests.testReplyBelowTheBarInLandscape` fails on the iPad
+  Pro 11 (M5) simulator in older versions too, and passes on the iPad Air 11 (M4): run it there. Likely the wider screen, where the card fits
+  beside the bar (not looked into). All 149 UI tests passed for this version, on one simulator or the other.

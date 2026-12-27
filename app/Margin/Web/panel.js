@@ -166,7 +166,9 @@
       head.querySelector(".s").textContent = "p. " + (s.page + 1);
       del.hidden = !s.turns.length || !!s.running;
       box.textContent = s.edit && !s.box ? "Your marks on p. " + (s.page + 1) : "The marked area on p. " + (s.page + 1);
+      const off = !fresh && askBox() && askBox().disabled;   // while an answer comes, which takes the cursor away
       V.draw(s.turns);
+      if (off && !askBox().disabled) post({ type: "ready" });
       const go = dock && dock.querySelector(".tq-btn.primary");
       if (go) go.textContent = s.edit ? "Reply" : s.canEdit && !s.turns.length ? "Send" : "Ask";
       if (go) quiet(go.closest("form"));

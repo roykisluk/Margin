@@ -9,6 +9,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
   override func buildMenu(with builder: UIMenuBuilder) {
     super.buildMenu(with: builder)
     guard builder.system == .main else { return }
+    builder.remove(menu: .format)   // its Bigger and Smaller have the zoom's keys, and nothing here has a font to change
+    builder.insertChild(UIMenu(options: .displayInline, children: [
+      UIKeyCommand(title: "Zoom In", action: #selector(ReaderController.zoomIn), input: "+", modifierFlags: .command),
+      UIKeyCommand(title: "Zoom Out", action: #selector(ReaderController.zoomOut), input: "-", modifierFlags: .command),
+      UIKeyCommand(title: "Fit Width", action: #selector(ReaderController.zoomToFit), input: "0", modifierFlags: .command),
+    ]), atStartOfMenu: .view)
     builder.replaceChildren(ofMenu: .help) { _ in
       [UIKeyCommand(title: CheatSheet.name, action: #selector(cheatSheet), input: "?", modifierFlags: .command)]
     }

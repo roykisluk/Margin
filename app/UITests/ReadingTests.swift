@@ -67,6 +67,23 @@ final class ReadingTests: XCTestCase {
     XCTAssertEqual(place(), before)
   }
 
+  func testKeysZoom() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-demo"]
+    app.launch()
+    let place = app.staticTexts["place"]   // "page y scale", scale 0 at fit width
+    XCTAssertTrue(place.waitForExistence(timeout: 5))
+    sleep(2)
+    func press(_ k: String) -> Double { app.typeKey(k, modifierFlags: .command); sleep(2); return Double(place.label.split(separator: " ").last!)! }
+    XCTAssertTrue(place.label.hasSuffix(" 0.00"), place.label)
+    let one = press("="), two = press("+")
+    XCTAssertGreaterThan(one, 0)
+    XCTAssertEqual(two / one, 1.25, accuracy: 0.02)
+    XCTAssertTrue(place.label.hasPrefix("0 "), place.label)   // still on page 1
+    XCTAssertEqual(press("-"), one, accuracy: 0.02)
+    XCTAssertEqual(press("0"), 0)
+  }
+
   func testTapTogglesBars() {
     launch(["-demo"])
     _ = place()

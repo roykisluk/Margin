@@ -1,4 +1,5 @@
 import UIKit
+import GameController
 import UIKit.UIGestureRecognizerSubclass
 import PDFKit
 import PencilKit
@@ -156,6 +157,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     if Ear.works, pdfView.document != nil, presentedViewController == nil {   // also while a text has the keys
       all.append(UIKeyCommand(title: "Dictate", action: #selector(dictate), input: "d", modifierFlags: .command))
     }
+    all.append(UIKeyCommand(input: "=", modifierFlags: .command, action: #selector(zoomIn)))   // ⌘ + without ⇧; the menu has the rest
     let start = picked == .tool(.ask) && boxMode == Self.mac   // nothing to put away: Esc stays the system's
     guard dictation.on || keysAreOurs && (live != nil || !start) else { return all }
     let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapeKey))
@@ -187,9 +189,12 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   /// The search field, or the chat. The PDF's own view counts as text too, but nothing is typed there.
   private var textHasKeys: Bool {
-    guard let v = UIResponder.first as? UIView, v is UITextInput else { return false }
-    return !v.isDescendant(of: pdfView)
+    guard let v = UIResponder.first as? UIView else { return false }
+    return chatHasKeys || v is UITextInput && !v.isDescendant(of: pdfView)
   }
+
+  /// Asked by place, not by type: for its ask box the web view itself answers, which is no `UITextInput`.
+  private var chatHasKeys: Bool { (UIResponder.first as? UIView)?.isDescendant(of: panel.view) == true }
 
   @objc private func escapeKey() {
     if dictation.stop(typing: true) { return }
@@ -326,6 +331,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     marks.onLiveTap = { [weak self] id in self?.liveMarks.tapped(id) }
     panel.onMessage = { [weak self] in self?.handle($0) }
     setUpColumn()
+    _ = GCKeyboard.coalesced   // the first look only starts the search for keyboards (`readyToType`)
 
     for (g, types) in [(pencilPan, Self.pencilTypes), (fingerPan, [.direct, .indirectPointer])] {
       g.allowedTouchTypes = types.map { $0.rawValue as NSNumber }
@@ -1132,6 +1138,20 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     sv.contentOffset.y += frame.minY + CGFloat(r.y) * pdfView.scaleFactor - pdfView.safeAreaInsets.top
   }
 
+  // MARK: zoom by key (the View menu's), for a mouse, which cannot pinch
+
+  @objc func zoomIn() { zoom(to: pdfView.scaleFactor * 1.25) }
+  @objc func zoomOut() { zoom(to: pdfView.scaleFactor / 1.25) }
+  @objc func zoomToFit() { zoom(to: 0) }
+
+  /// 0 fits the width. What is at the top of the view stays there.
+  private func zoom(to scale: CGFloat) {
+    guard var r = current, let p = place() else { return }
+    (r.page, r.y) = (p.page, p.y)
+    r.scale = scale == 0 ? 0 : Double(min(pdfView.maxScaleFactor, max(pdfView.minScaleFactor, scale)))
+    restore(r)
+  }
+
   /// Where the person was before `jump`, while the Return button shows.
   private var back: (page: Int, y: Double, scale: Double)?
   private var backGoes: DispatchWorkItem?
@@ -1187,6 +1207,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }
 
   override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    if [#selector(zoomIn), #selector(zoomOut), #selector(zoomToFit)].contains(action) { return pdfView.document != nil }
     if [#selector(askSelection), #selector(highlightSelection), #selector(copy(_:))].contains(action) {
       return !(pdfView.currentSelection?.string ?? "").isEmpty
     }
@@ -1593,7 +1614,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   /// Opens or closes the column. Opening slides it in over the page, then the page narrows; closing widens the page
   /// under it first, then slides it out. Closing also closes the question in it. The page keeps its place.
-  func setColumn(_ open: Bool, animated: Bool = true) {
+  func setColumn(_ open: Bool, animated: Bool = true, then: @escaping () -> Void = {}) {
     columnOpen = open
     sizeColumn(view.bounds.size)
     if !open { talk = nil; if chat != nil { chat = nil; marks.openID = nil } }
@@ -1607,6 +1628,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       self.view.layoutIfNeeded()
     } completion: { _ in
       guard self.columnOpen == open, !self.dragging else { return }
+      defer { then() }
       if open { self.keepingPlace { self.fit(self.view.bounds.size) } }
       else { self.column.isHidden = true; self.panel.view.isHidden = true }
     }
@@ -1690,7 +1712,18 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     chat = q
     marks.openID = q.id
     showChat()
-    if !was { slideIn() }
+    let new = q.turns.isEmpty
+    if was { readyToType(new: new) } else { slideIn { [weak self] in self?.readyToType(new: new) } }
+  }
+
+  /// The chat's ask box gets the keys without a tap. A question asked before is opened to be read, so there only with a keyboard
+  /// attached: the one on the screen would cover it. Not at once: dictation opens the chat too, and then keeps the keys itself.
+  private func readyToType(new: Bool = false) {
+    DispatchQueue.main.async { [self] in
+      guard chat != nil || talk != nil, new || Self.mac || GCKeyboard.coalesced != nil, !dictation.on, call == nil, presentedViewController == nil
+      else { return }
+      panel.takeKeys()
+    }
   }
 
   /// Opens an edit and what was said about it (`Editor.talks`) in the same place, at its page (`go`: false where the person just
@@ -1703,16 +1736,17 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     talk = id
     showTalk()
     if go, let page = pdfView.document?.page(at: t.page), middlePage != t.page { pdfView.go(to: page) }
-    if !was { slideIn() }
+    if was { readyToType() } else { slideIn { [weak self] in self?.readyToType() } }
   }
 
-  private func slideIn() {
+  /// `then`: once it stands still. A web view that gets the keys while it is still off the screen scrolls to its box, and stays shifted.
+  private func slideIn(then: @escaping () -> Void) {
     panel.view.isHidden = false
     if columnOpen {   // slides in over the list
       panel.view.transform = CGAffineTransform(translationX: columnW.constant, y: 0)
-      UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0) { self.panel.view.transform = .identity }
+      UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0) { self.panel.view.transform = .identity } completion: { _ in then() }
     } else {
-      setColumn(true)
+      setColumn(true, then: then)
     }
   }
 
@@ -1791,6 +1825,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   func handle(_ m: [String: Any]) {
     if ["ask", "typed"].contains(m["type"] as? String) { dictation.leave() }
     if m["type"] as? String == "mic" { return dictation.toggleInChat() }
+    if m["type"] as? String == "ready" { return chatHasKeys ? readyToType() : () }   // not if the person went back to the page meanwhile
     if let talk { return handleTalk(talk, m) }
     switch m["type"] as? String {
     case "ask" where m["edit"] as? Bool == true: change(parent: m["parent"] as? String, m["question"] as? String ?? "", quote: m["quote"] as? String)

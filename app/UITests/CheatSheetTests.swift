@@ -112,6 +112,7 @@ final class CheatSheetTests: XCTestCase {
       XCTAssertTrue(shown("1 of 3"))
     }
     var ink: String { app.staticTexts["ink"].label }
+    var scale: String { app.staticTexts["place"].label.split(separator: " ").last.map(String.init) ?? "" }   // 0.00 at fit width
     func line() {
       app.typeKey("l", modifierFlags: [])
       app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.55))
@@ -123,6 +124,9 @@ final class CheatSheetTests: XCTestCase {
       "⌘ F": { find() },
       "⌘ G": { find(); press("g") { shown("2 of 3") } },
       "⇧ ⌘ G": { find(); press("g", [.command, .shift]) { shown("3 of 3") } },
+      "⌘ +": { press("+") { !scale.isEmpty && scale != "0.00" } },
+      "⌘ -": { press("-") { !scale.isEmpty && scale != "0.00" } },
+      "⌘ 0": { press("+") { scale != "0.00" }; press("0") { scale == "0.00" } },
       "⌘ C": { [self] in
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.16)).press(forDuration: 1)
         let before = UIPasteboard.general.changeCount

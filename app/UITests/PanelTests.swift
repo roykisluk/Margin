@@ -43,6 +43,41 @@ final class PanelTests: XCTestCase {
     add(a)
   }
 
+  /// A keyboard's letters all go into the ask box: none of them picks a tool while the chat has the keys.
+  func testEveryLetterIsTyped() {
+    launch()
+    let box = app.webViews.textViews.firstMatch
+    type(box, "")
+    let tool = app.staticTexts["tool"].label, all = "abcdefghijklmnopqrstuvwxyz"
+    for l in all { app.typeKey(String(l), modifierFlags: []) }
+    sleep(1)
+    XCTAssertEqual((box.value as? String)?.lowercased(), all)   // iPadOS may make the first one a capital
+    XCTAssertEqual(app.staticTexts["tool"].label, tool)
+  }
+
+  /// The ask box has the cursor with no tap in it: for a new question, once the answer is there, and in a question opened again.
+  func testChatIsReadyToType() {
+    launch()
+    let box = app.webViews.textViews.firstMatch
+    func ready() { wait(for: [expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: box)], timeout: 5) }
+    ready()
+    let ask = app.webViews.buttons["Ask"].firstMatch
+    XCTAssertLessThanOrEqual(ask.frame.maxX, app.frame.maxX - 8, "the chat is shifted")
+    app.typeText("What is beta?")
+    XCTAssertEqual(box.value as? String, "What is beta?")
+    app.typeKey("\n", modifierFlags: [])   // typed as text it would be a line break
+    waitAnswer { $0.hasPrefix("Answer 1:") }
+    ready()
+    app.typeText("And rho?")
+    XCTAssertEqual(box.value as? String, "And rho?")
+    shot("ready")
+    app.webViews.buttons["Back to questions"].tap()
+    app.cells.firstMatch.tap()
+    ready()
+    app.typeText("Thanks")
+    XCTAssertTrue((box.value as? String)?.hasSuffix("Thanks") == true, box.value as? String ?? "")
+  }
+
   /// An empty question asks the default one; the answer's equation is drawn by MathJax (no "$" left as text); a
   /// follow-up continues from it, and a second question from the same answer makes two branches.
   func testAskFollowUpAndBranch() {
