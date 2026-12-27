@@ -757,3 +757,6 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   the library, run every UI test that goes through it (`grep "cells.firstMatch"`). `DictationTests.testReplyBelowTheBarInLandscape` fails on the iPad
   Pro 11 (M5) simulator in older versions too, and passes on the iPad Air 11 (M4): run it there. Likely the wider screen, where the card fits
   beside the bar (not looked into). All 149 UI tests passed for this version, on one simulator or the other.
+- 2026-12-27. Decision (asked for by the person): the Mac app is updated after every tested and pushed change, without asking; the steps are a rule in
+  `AGENTS.md`. The session that made the change does it, not the launchd job: that job stops early when the iPad is not reachable, and whether macOS
+  lets a background job replace an app in /Applications was not tried. The build with every letter typed, the automatic cursor and the zoom keys is installed.
