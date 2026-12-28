@@ -12,6 +12,9 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer PATH=/opt/homebr
 CONF=~/.config/margin STATE=~/.local/state/margin
 SRC=$STATE/src
 APP=$SRC/app/build.noindex/Build/Products/Release-iphoneos/Margin.app
+# Optional: a script that makes a device visible over Tailscale while this one runs (Xcode finds devices only on its own network;
+# how: https://dev.to/kvnpt/how-to-remotely-iterate-deploy-your-sideloaded-ios-apps-over-tailnet-jak). Without it, nothing changes.
+BRIDGE=~/.local/state/device-bridge/bridge.py
 PLIST=~/Library/LaunchAgents/app.margin.reinstall.plist
 mkdir -p "$CONF" "$STATE"
 
@@ -61,6 +64,7 @@ DEVICE=$(cat "$CONF/device" 2>/dev/null) || fail "No iPad set: put its UDID in ~
 git -C "$SRC" fetch -q origin || fail "Could not fetch main from GitHub"
 # Nothing to do: the iPad has main, and the profile has 6 days or more.
 [ "$(cat "$STATE/installed" 2>/dev/null)" = "$(git -C "$SRC" rev-parse origin/main)" ] && [ "$(days_left)" -ge 6 ] && exit 0
+[ ! -f "$BRIDGE" ] || /usr/bin/python3 "$BRIDGE" start "$DEVICE" $$ >> "$STATE/build.log" 2>&1
 # The Mac can miss a device for a few seconds, so look up to 5 times.
 for try in 1 2 3 4 5; do
   xcrun devicectl list devices 2>/dev/null | grep "$DEVICE" | grep -qwE "connected|available" && break

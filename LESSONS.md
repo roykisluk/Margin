@@ -783,3 +783,7 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
 - 2026-12-27. Decision (the person's yes): the rules about Carrel are out of `AGENTS.md`, since that project is archived. Its app is no longer built after a change
   here, and `tree.js`, `reader.js` and `reader.css` are maintained in this repository. The code still has what Carrel's app used (the old ask
   boxes in `panel.js`, its own first screen in `MarginApp.swift`): left alone, it does no harm.
+- 2026-12-28. `tools/reinstall.sh` can reach the iPad over Tailscale (corrects 12-13, "Tailscale itself cannot carry the install"): if a
+  bridge script is at `~/.local/state/device-bridge/bridge.py`, it announces the iPad on the Mac's own address and relays to it while the job
+  runs. Tried through launchd with the iPad unplugged and `unavailable`: installed on the first try. The iPad must be awake, on some Wi-Fi,
+  with Tailscale on. The bridge is not in this repository; without it the job works as before.
