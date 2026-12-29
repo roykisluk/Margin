@@ -164,6 +164,51 @@ final class EditTests: XCTestCase {
     XCTAssertFalse(send.isEnabled)
   }
 
+  /// Struck-out words are a mark too: they go with the page, the picture shows the line, and it goes once acted on. A highlight
+  /// is the person's own: it is not sent and stays.
+  func testStrikethroughIsSent() {
+    launch(["-document"])
+    wait("tool", "pen blue")
+    let send = app.navigationBars.buttons["Send Marks"], shown = app.staticTexts["highlights"]
+    func over(_ key: String, _ y: Double) {
+      app.typeKey(key, modifierFlags: [])
+      sleep(1)
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: y)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: y)))
+      sleep(2)
+    }
+    over("h", 0.16)
+    XCTAssertTrue(shown.label.hasSuffix("yellow 0"), shown.label)
+    XCTAssertFalse(send.isEnabled)
+    over("s", 0.19)
+    XCTAssertTrue(shown.label.contains("strike"), shown.label)
+    XCTAssertTrue(send.isEnabled)
+    send.tap()
+    wait("editSent", "page 1: 1 strokes, texts: ")
+    wait("edit", "Edited the page.")
+    XCTAssertFalse(shown.label.contains("strike"), shown.label)
+    XCTAssertTrue(shown.label.hasSuffix("yellow 0"), shown.label)
+    XCTAssertFalse(send.isEnabled)
+  }
+
+  /// Claude changed nothing: the line stays, and Undo takes it off the page's marks.
+  func testStrikethroughStaysWhenNothingChanged() {
+    launch(["-document", "-unsure"])
+    wait("tool", "pen blue")
+    app.typeKey("s", modifierFlags: [])
+    sleep(1)
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.16)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.16)))
+    sleep(2)
+    let send = app.navigationBars.buttons["Send Marks"]
+    send.tap()
+    wait("edit", "I changed nothing: which of the two do you mean?")
+    XCTAssertTrue(app.staticTexts["highlights"].label.hasSuffix("strike"))
+    XCTAssertTrue(send.isEnabled)
+    app.navigationBars.buttons["Undo"].tap()
+    sleep(1)
+    XCTAssertEqual(app.staticTexts["highlights"].label, "")
+    XCTAssertFalse(send.isEnabled)
+  }
+
   /// Pen and text go together; what was typed after Send stays for the next time.
   func testTextTypedMeanwhileStays() {
     launch(["-document"])

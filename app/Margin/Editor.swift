@@ -3,7 +3,7 @@ import PDFKit
 import PencilKit
 import MarginCore
 
-/// Edit mode, on for a document the relay builds (`Recent.document`): the pen's marks and the typed texts on a page are changes to make. Once
+/// Edit mode, on for a document the relay builds (`Recent.document`): the pen's marks, the typed texts and the struck-out words on a page are changes to make. Once
 /// the person moves on to another page, or taps Send, the page goes to the relay with its marks; Claude changes the
 /// source there, and the new PDF takes the old one's place, with the marks it acted on gone. Marks can be written on
 /// other pages meanwhile. Pages go one at a time, in the order sent. It outlives the PDF's time on screen: an edit under
@@ -168,11 +168,14 @@ import MarginCore
     if showing { reader.marks.flush() }
     let saved = reader.annotations.load(id)   // not `reader.marks`: another document may be shown
     let marked = Set(saved.ink.filter { !$0.value.data.isEmpty }.keys).union(saved.texts.map(\.page))
+      .union(saved.highlights.filter { $0.strike == true }.map(\.page))
     let notes = earlierNotes(before: page, marked: marked, talks: talks, since: Date(timeIntervalSinceNow: -Self.sitting))
     guard !notes.isEmpty, let doc = PDFDocument(url: Self.file(id)) else { return [] }
     return notes.enumerated().compactMap { i, n in
       let ink = n.talk?.ink ?? saved.ink[n.page]?.data ?? Data(), texts = n.talk?.texts ?? saved.texts.filter { $0.page == n.page }
-      let drawing = (try? PKDrawing(data: ink)) ?? PKDrawing(), room = n.talk?.box == nil ? reader.marks.room : 0
+      var drawing = (try? PKDrawing(data: ink)) ?? PKDrawing()
+      if n.talk == nil { drawing = Self.struck(saved.highlights, n.page, doc.page(at: n.page), room: 0, on: drawing) }
+      let room = n.talk?.box == nil ? reader.marks.room : 0
       guard let data = n.talk.flatMap({ seen[$0.id] })
               ?? Self.page(n.page, of: doc, room: room).flatMap({ Self.noted($0, drawing, texts, n.talk?.box, room: room) }),
             let picture = UIImage(data: data) else { return nil }
@@ -193,7 +196,26 @@ import MarginCore
   }
 
   private func marks(on page: Int) -> (PKDrawing, [TextBox]) {
-    (reader.marks.ink[page].flatMap { try? PKDrawing(data: $0) } ?? PKDrawing(), reader.marks.texts.filter { $0.page == page })
+    let ink = reader.marks.ink[page].flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
+    return (Self.struck(reader.marks.highlights, page, reader.pdfView.document?.page(at: page), room: reader.marks.room, on: ink),
+            reader.marks.texts.filter { $0.page == page })
+  }
+
+  /// A page's ink with its strikethroughs as strokes of the pen: for Claude, and in a talk, they are ink from here on. An `EditTalk`
+  /// needs no new field for them, which an older version would drop. `room`: what `page` was widened by.
+  private static func struck(_ all: [Highlight], _ i: Int, _ page: PDFPage?, room: CGFloat, on ink: PKDrawing) -> PKDrawing {
+    guard let page else { return ink }
+    let b = page.bounds(for: .cropBox), turned = page.rotation % 180 != 0
+    let W = (turned ? b.height : b.width) / (1 + 2 * room), H = turned ? b.width : b.height
+    return ink.appending(PKDrawing(strokes: all.filter { $0.strike == true && $0.page == i }.flatMap { h in
+      h.rects.map(\.struck).map { r in
+        let y = (r.y + r.h / 2) * H, thick = max(r.h * H, 3.2)   // the pen of width 2.5: PencilKit draws a thinner stroke so pale that it is hard to see
+        let points = penPath(.line, from: CGPoint(x: r.x * W, y: y), to: CGPoint(x: (r.x + r.w) * W, y: y), head: 0).enumerated().map { n, p in
+          PKStrokePoint(location: p, timeOffset: Double(n) * 0.01, size: CGSize(width: thick, height: thick), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+        }
+        return PKStroke(ink: PKInk(.pen, color: ReaderController.uiColor(h.color, ink: true)), path: PKStrokePath(controlPoints: points, creationDate: h.createdAt))
+      }
+    }))
   }
 
   /// The document as its repository has it now, if that is not what is shown. With no connection the last copy stays.
@@ -206,9 +228,10 @@ import MarginCore
 
   private func marked(_ page: Int) -> Bool {
     reader.marks.ink[page]?.isEmpty == false || reader.marks.texts.contains { $0.page == page }
+      || reader.marks.highlights.contains { $0.page == page && $0.strike == true }
   }
 
-  /// A page's ink or texts changed.
+  /// A page's ink, texts or strikethroughs changed.
   func wrote(_ page: Int) {
     if marked(page) { pending.wrote(on: page, middle: reader.middlePage ?? page) } else { pending.erased(page) }
     render()
@@ -285,6 +308,9 @@ import MarginCore
 
   /// A text by what it says and where, not by its page or date, which change when a build moves it.
   static func key(_ t: TextBox) -> String { "\(t.id) \(t.x) \(t.y) \(t.color) \(t.text)" }
+
+  /// A strikethrough as its strokes are known (`struck`): by when it was made, and a line's six points.
+  static func key(_ h: Highlight) -> String { "\(Int((h.createdAt.timeIntervalSinceReferenceDate * 1000).rounded())) 6" }
 
   static func keys(_ t: EditTalk) -> Set<String> {
     Set(((try? PKDrawing(data: t.ink))?.strokes ?? []).map(Self.key) + t.texts.map(Self.key))

@@ -530,9 +530,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       || sv.map { $0.isTracking || $0.isDecelerating || $0.isZooming } ?? false
   }
 
-  /// What belongs to the pages of a document that was built again moves along with them, in the saved files: its ink and
-  /// texts (less those `gone` says were acted on, by `Editor.key`), highlights and questions. Returns the pages that have ink or
-  /// texts now.
+  /// What belongs to the pages of a document that was built again moves along with them, in the saved files: its ink,
+  /// texts and strikethroughs (less those `gone` says were acted on, by `Editor.key`), highlights and questions. Returns the pages
+  /// that have ink, texts or strikethroughs now.
   @discardableResult func movePages(id: String, map to: (Int) -> Int, gone: (Int, String) -> Bool = { _, _ in false }) -> Set<Int> {
     let saved = annotations.load(id)
     var ink: [Int: PKDrawing] = [:]
@@ -545,11 +545,16 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       let d = ink[p]?.dataRepresentation() ?? Data()
       if d != (saved.ink[p]?.data ?? Data()) { try? annotations.saveInk(PageInk(page: p, data: d), id) }
     }
-    for var h in saved.highlights where to(h.page) != h.page {
+    var marked = Set(ink.keys)
+    for var h in saved.highlights {
+      if h.strike == true {
+        if gone(h.page, Editor.key(h)) { try? annotations.delete(h, id); continue }
+        marked.insert(to(h.page))
+      }
+      if to(h.page) == h.page { continue }
       h.page = to(h.page); h.updatedAt = Date()
       try? annotations.save(h, id)
     }
-    var marked = Set(ink.keys)
     for var t in saved.texts {
       if gone(t.page, Editor.key(t)) { try? annotations.delete(t, id); continue }
       marked.insert(to(t.page))
@@ -1266,6 +1271,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     for h in remove { try? annotations.delete(h, pdf) }
     for h in added { try? annotations.save(h, pdf) }
     marks.highlights = annotations.load(pdf).highlights
+    let struck = Set((add + remove).filter { $0.strike == true }.map(\.page))
+    for p in struck { editor?.wrote(p); call?.wrote(p) }
+    if !struck.isEmpty { editor?.moved() }
     // the step back: what was removed or replaced comes back, what is new goes
     let back = remove + added.compactMap { before[$0.id] }, drop = added.filter { before[$0.id] == nil }
     undo.registerUndo(withTarget: self) { [pdf] r in

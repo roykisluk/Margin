@@ -72,7 +72,7 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
         ("Select in an answer", "Ask about that passage"),
         (mac ? "Click a box" : "Tap a box", "Open its chat again"),
       ] + (ReaderController.relay == nil ? [] : [
-        ("Marks on a document", "Pen or text: Claude changes its source when you turn the page or tap Send Marks"),
+        ("Marks on a document", "Pen, text or strikethrough: Claude changes its source when you turn the page or tap Send Marks"),
         ("A box on a document", "Say what to change, or ask; Only Ask never changes the file"),
         ("Its edits", "In the column with the questions: answer Claude, or undo"),
         ("Its reply on the page", "\(mac ? "Click" : "Tap") it to go to your marks, and Return to come back; swipe it up or middle-click it to close it"),

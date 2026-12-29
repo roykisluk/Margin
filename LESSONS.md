@@ -791,4 +791,9 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   Eraser, the tap's menu and the shared folder are the highlighter's own code. It has files of its own, `s-<id>.json`: an older version would
   drop the field from an `h-` file and turn the line into a highlight. The line is in the pen's colour (yellow does not show on white) and lies
   at 0.56 to 0.64 of the line's box (`MarkRect.struck`), looked at in the simulator. It is always level: on text that runs up the page it
-  is wrong. In an edit document it is a note of the person's own, as a highlight is; Claude is not told of it. Open: whether it should mean "delete this".
+  is wrong. In an edit document it is a mark for
+  Claude, "delete this" (the person's yes, the same day), while a highlight stays a note of the person's own. `Editor.struck` turns it into strokes
+  of the pen when marks are gathered, so the picture, the talk, a reply and an earlier page's note need nothing of their own, and `EditTalk`
+  no new field. The relay's prompt already says that a line through words deletes them. A stroke made so is known by the strikethrough's
+  `createdAt` (whole seconds, once saved) and its six points: two made within one second count as one mark. Seen only in the picture
+  itself (`marked.jpg`), not by any test: a stroke 2 points thick came out as a hairline, so it is at least 3.2 thick.
