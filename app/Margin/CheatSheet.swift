@@ -87,7 +87,7 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
         ("⌘ -", "Zoom out"),
         ("⌘ 0", "Fit the width"),
         ("⌘ C", "Copy the selected text"),
-        ("⌘ Z", "Undo writing, a shape or a highlight"),
+        ("⌘ Z", "Undo writing, a shape, a highlight or a strikethrough"),
         ("⇧ ⌘ Z", "Redo"),
         ("⌘ ?", "Help menu, with this sheet in it"),
       ] + (Ear.works ? [("⌘ D", "Dictate, or stop: also while you type")] : [])),
@@ -126,10 +126,11 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
     switch p {
     case .tool(.ask): "Draw a box and ask about it"
     case .tool(.highlight): "Drag over text; \(ReaderController.mac ? "click" : "tap") a highlight to recolour or delete it"
+    case .tool(.strike): "Drag over text to cross it out; \(ReaderController.mac ? "click" : "tap") the line to recolour or delete it"
     case .tool(.pen): "Write on the page, in a colour and a width from Tools"
     case .tool(.text): ReaderController.mac ? "Click and type; click a text to change it, drag it to move" : "Tap and type; tap a text to change it, drag it to move"
     case .tool(.dictate): "\(ReaderController.mac ? "Click" : "Tap") and speak: a text there. Esc or a \(ReaderController.mac ? "click" : "tap") stops; for Hebrew, Tools > Spoken Language"
-    case .tool(.eraser): "Rubs out strokes, texts and highlights"
+    case .tool(.eraser): "Rubs out strokes, texts, highlights and strikethroughs"
     case .tool(.laser): "A red dot to point with; nothing stays"
     case .shape: "Drag to draw one in the pen's colour and width"
     }

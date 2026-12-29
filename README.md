@@ -14,7 +14,7 @@ about it. The answer stays beside the page, and the box stays on it: tap it next
   edits the source, builds it again and shows the new page. On the Mac you can also mark a Typst deck live, with Claude Code (below).
 - **Speak.** Dictate a question or a note, or call Claude and talk about the page while you mark it. Both are new, from December 2026,
   and have had little use so far.
-- **Read.** Pen, shapes, highlighter, typed notes, wider margins to write in, a line guide and a laser pointer. When you only read a
+- **Read.** Pen, shapes, highlighter, strikethrough, typed notes, wider margins to write in, a line guide and a laser pointer. When you only read a
   PDF, its file is never changed.
 - **Reading lists.** Write down what to read, in which order, which pages and why; a tap opens the paper at the first of them. An item
   can also be a title you have no PDF of yet.

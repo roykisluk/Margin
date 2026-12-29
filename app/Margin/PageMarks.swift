@@ -327,7 +327,8 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
     required init?(coder: NSCoder) { fatalError() }
   }
 
-  /// One line of a highlight, multiplied over the text as a highlighter pen would be.
+  /// One line of a highlight, multiplied over the text as a highlighter pen would be; or a line through it. The view covers
+  /// the text in both, for taps and the Eraser.
   final class Shade: UIView {
     var onTap = {}
     let highlight: Highlight
@@ -337,9 +338,21 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
       highlight = h
       self.rect = rect
       super.init(frame: .zero)
-      backgroundColor = ReaderController.uiColor(h.color).withAlphaComponent(0.4)
-      layer.compositingFilter = "multiplyBlendMode"
       isUserInteractionEnabled = false
+      if h.strike == true {
+        line.backgroundColor = ReaderController.uiColor(h.color, ink: true)
+        addSubview(line)
+      } else {
+        backgroundColor = ReaderController.uiColor(h.color).withAlphaComponent(0.4)
+        layer.compositingFilter = "multiplyBlendMode"
+      }
+    }
+
+    private let line = UIView()
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      let r = MarkRect(x: 0, y: 0, w: bounds.width, h: bounds.height).struck
+      line.frame = CGRect(x: r.x, y: r.y, width: r.w, height: r.h)
     }
 
     required init?(coder: NSCoder) { fatalError() }

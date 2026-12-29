@@ -20,7 +20,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   var saveSoon: DispatchWorkItem?
   let pencilPan = BoxPan()
   let fingerPan = BoxPan()
-  let highlightPan = BoxPan()   // the Highlight tool: the Pencil, or the Mac's mouse, drags over text
+  let highlightPan = BoxPan()   // the Highlight and Strikethrough tools: the Pencil, or the Mac's mouse, drags over text
   /// Pen and Eraser: alongside the page's canvas. The Eraser's drag also removes the highlights it passes over; on the Mac
   /// it keeps PDFKit's text selection from taking the mouse (the canvas's own drawing is not made to wait: `BoxPan`).
   let inkPan = BoxPan()
@@ -63,7 +63,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
   }
   static let colors = ["yellow", "green", "pink", "blue"]
-  /// The colour of the tool in hand. The highlighter has its own; the pen, the shapes and the texts share one.
+  /// The colour of the tool in hand. The highlighter has its own; the pen, the shapes, the texts and the strikethrough share one.
   var color: String {
     get { tool == .highlight ? highlightColor : inkColor }
     set {
@@ -103,7 +103,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     pencilPan.isEnabled = picked == .tool(.ask) && live == nil
     liveMarks.pan.isEnabled = liveShape != nil
     liveMarks.pan.allowedTouchTypes = (live != nil ? fingerPan : highlightPan).allowedTouchTypes   // in a paper a finger scrolls
-    highlightPan.isEnabled = tool == .highlight
+    highlightPan.isEnabled = tool == .highlight || tool == .strike
     inkPan.isEnabled = tool == .pen || tool == .eraser
     laserPan.isEnabled = tool == .laser
     boxMode = picked == .tool(.ask) && Self.mac && live == nil   // also sets the scroll pan's touches for the tool
@@ -117,7 +117,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// A tap with the tool in hand puts a text on the page, typed or spoken.
   private var putsText: Bool { tool == .text || tool == .dictate }
 
-  static let toolNames: [Tool: (String, String)] = [.ask: ("Ask Box", "square.dashed"), .highlight: ("Highlight", "highlighter"),
+  static let toolNames: [Tool: (String, String)] = [.ask: ("Ask Box", "square.dashed"), .highlight: ("Highlight", "highlighter"), .strike: ("Strikethrough", "strikethrough"),
                                                     .pen: ("Pen", "pencil.tip"), .text: ("Text", "character.cursor.ibeam"), .dictate: ("Dictate", "mic"), .eraser: ("Eraser", "eraser"),
                                                     .laser: ("Laser", "light.max")]
 
@@ -732,7 +732,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     } else if let m = hit as? PageMarks.Mark {
       m.onTap()
     } else if let v = hit as? PageMarks.Shade {
-      if tool == .eraser { changeHighlights(remove: [v.highlight], name: "Erase Highlight") } else { v.onTap() }
+      if tool == .eraser { changeHighlights(remove: [v.highlight], name: "Erase \(Self.noun(v.highlight))") } else { v.onTap() }
     }
   }
 
@@ -1204,12 +1204,13 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     builder.insertChild(UIMenu(options: .displayInline, children: [
       UICommand(title: "Ask Claude", image: UIImage(systemName: "sparkles"), action: #selector(askSelection)),
       UICommand(title: "Highlight", image: UIImage(systemName: "highlighter"), action: #selector(highlightSelection)),
+      UICommand(title: "Strikethrough", image: UIImage(systemName: "strikethrough"), action: #selector(strikeSelection)),
     ]), atStartOfMenu: .root)
   }
 
   override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
     if [#selector(zoomIn), #selector(zoomOut), #selector(zoomToFit)].contains(action) { return pdfView.document != nil }
-    if [#selector(askSelection), #selector(highlightSelection), #selector(copy(_:))].contains(action) {
+    if [#selector(askSelection), #selector(highlightSelection), #selector(strikeSelection), #selector(copy(_:))].contains(action) {
       return !(pdfView.currentSelection?.string ?? "").isEmpty
     }
     return super.canPerformAction(action, withSender: sender)
@@ -1227,8 +1228,12 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     if let sel = pdfView.currentSelection { highlight(sel, color: highlightColor) }
   }
 
+  @objc func strikeSelection() {
+    if let sel = pdfView.currentSelection { highlight(sel, color: inkColor, strike: true) }
+  }
+
   /// One highlight per page the selection touches, one rect per line, in fractions of the page as shown (as `ask`).
-  func highlight(_ sel: PDFSelection, color: String) {
+  func highlight(_ sel: PDFSelection, color: String, strike: Bool = false) {
     guard let doc = pdfView.document else { return }
     let lines = sel.selectionsByLine()
     var made: [Highlight] = []
@@ -1239,9 +1244,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
         guard !c.isNull, c.width > 0, c.height > 0 else { return nil }
         return MarkRect(x: (c.minX - pr.minX) / pr.width, y: (c.minY - pr.minY) / pr.height, w: c.width / pr.width, h: c.height / pr.height)
       }
-      if !rects.isEmpty { made.append(Highlight(page: doc.index(for: page), color: color, rects: rects)) }
+      if !rects.isEmpty { made.append(Highlight(page: doc.index(for: page), color: color, rects: rects, strike: strike ? true : nil)) }
     }
-    changeHighlights(add: made, name: "Highlight")
+    changeHighlights(add: made, name: strike ? "Strikethrough" : "Highlight")
     pdfView.clearSelection()
   }
 
@@ -1318,7 +1323,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   func undoChanged() { undoItem.isEnabled = undo.canUndo || undo.canRedo }
 
-  /// The text between where the drag began and where it is now is selected as it moves, and highlighted when it ends.
+  /// The text between where the drag began and where it is now is selected as it moves, and highlighted or struck out when it ends.
   /// Under 8 points is a slip.
   @objc func dragHighlight(_ g: BoxPan) {
     let p = g.location(in: pdfView), s = g.start
@@ -1328,7 +1333,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     switch g.state {
     case .began, .changed: pdfView.setCurrentSelection(sel, animate: false)
     case .ended:
-      if hypot(p.x - s.x, p.y - s.y) >= 8, let sel, !(sel.string ?? "").isEmpty { highlight(sel, color: color) }
+      if hypot(p.x - s.x, p.y - s.y) >= 8, let sel, !(sel.string ?? "").isEmpty { highlight(sel, color: color, strike: tool == .strike) }
       else { pdfView.clearSelection() }
     default: pdfView.clearSelection()
     }
@@ -1374,11 +1379,14 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
     changeTexts(remove: marks.shownTexts.filter(crossed).map(\.box), name: "Erase Text")
     let hit = Set(marks.shownShades.filter(crossed).map(\.highlight.id))
-    guard !hit.isEmpty else { return }
-    changeHighlights(remove: marks.highlights.filter { hit.contains($0.id) }, name: "Erase Highlight")
+    let gone = marks.highlights.filter { hit.contains($0.id) }
+    guard let h = gone.first else { return }
+    changeHighlights(remove: gone, name: "Erase \(Self.noun(h))")
   }
 
-  /// A tapped highlight: another colour, or Delete.
+  private static func noun(_ h: Highlight) -> String { h.strike == true ? "Strikethrough" : "Highlight" }
+
+  /// A tapped highlight or strikethrough: another colour, or Delete.
   func editHighlight(_ h: Highlight, from v: UIView) {
     guard presentedViewController == nil else { return }
     let a = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
@@ -1386,11 +1394,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       a.addAction(UIAlertAction(title: c.capitalized, style: .default) { [self] _ in
         var n = h
         n.color = c
-        changeHighlights(add: [n], name: "Highlight Colour")
+        changeHighlights(add: [n], name: "\(Self.noun(h)) Colour")
       })
     }
     a.addAction(UIAlertAction(title: "Delete", style: .destructive) { [self] _ in
-      changeHighlights(remove: [h], name: "Delete Highlight")
+      changeHighlights(remove: [h], name: "Delete \(Self.noun(h))")
     })
     a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
     a.popoverPresentationController?.sourceView = v
@@ -2118,7 +2126,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     return b
   }
 
-  /// For the UI tests: each highlighted line on screen, as "x y w h colour page" in the view's points.
+  /// For the UI tests: each highlighted line on screen, as "x y w h colour page" (and "strike") in the view's points.
   lazy var highlightsProbe: Probe = {
     let l = Probe(frame: CGRect(x: 0, y: 120, width: 200, height: 20))
     l.alpha = 0.02
@@ -2128,7 +2136,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       guard let self else { return "" }
       return marks.shownShades.map { v in
         let r = v.convert(v.bounds, to: self.view)
-        return String(format: "%.0f %.0f %.0f %.0f %@ %d", r.minX, r.minY, r.width, r.height, v.highlight.color, v.highlight.page)
+        return String(format: "%.0f %.0f %.0f %.0f %@ %d", r.minX, r.minY, r.width, r.height, v.highlight.color, v.highlight.page) + (v.highlight.strike == true ? " strike" : "")
       }.joined(separator: "\n")
     }
     view.addSubview(l)

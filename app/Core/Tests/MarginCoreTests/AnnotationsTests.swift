@@ -17,6 +17,20 @@ final class AnnotationsTests: XCTestCase {
     XCTAssertEqual(s.load(pdf).highlights, [h("x")])
   }
 
+  /// A strikethrough is a file of its own kind, on both devices and as a tombstone, so an older version never rewrites one.
+  func testStrikeHasItsOwnFile() throws {
+    let local = tempDir(), shared = tempDir(), other = tempDir()
+    let a = AnnotationStore(local: local, shared: shared), b = AnnotationStore(local: other, shared: shared)
+    var s = h("x"); s.strike = true
+    try a.save(s, pdf)
+    XCTAssertEqual(b.load(pdf).highlights, [s])
+    try a.delete(s, pdf)
+    XCTAssertEqual(b.load(pdf).highlights, [])
+    for f in [local, shared, other] {
+      XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: f.appendingPathComponent("Annotations/\(pdf)").path), ["s-x.json"])
+    }
+  }
+
   func testLastChangeWins() throws {
     let shared = tempDir(), local = tempDir()
     let a = AnnotationStore(local: local, shared: shared), b = AnnotationStore(local: tempDir(), shared: shared)

@@ -25,13 +25,13 @@ final class ToolTests: XCTestCase {
 
   func testLettersPick() {
     func got(_ keys: [String], live: Bool) -> [Pick?] { keys.map { pick(typed: $0, key: 0, live: live) } }
-    XCTAssertEqual(got(["b", "h", "d", "a", "l", "c", "t", "v", "e", "k", "D", "x"], live: false),
-                   [.tool(.ask), .tool(.highlight), .tool(.pen), .shape(.arrow), .shape(.line), .shape(.circle), .tool(.text), .tool(.dictate), .tool(.eraser),
+    XCTAssertEqual(got(["b", "h", "s", "d", "a", "l", "c", "t", "v", "e", "k", "D", "x"], live: false),
+                   [.tool(.ask), .tool(.highlight), .tool(.strike), .tool(.pen), .shape(.arrow), .shape(.line), .shape(.circle), .tool(.text), .tool(.dictate), .tool(.eraser),
                     .tool(.laser), .tool(.pen), nil])
-    XCTAssertEqual(got(["a", "l", "d", "c", "b", "t", "h", "e", "k", "B", "x"], live: true),
-                   [.shape(.arrow), .shape(.line), .shape(.draw), .shape(.circle), .shape(.box), .tool(.text), .tool(.highlight), .tool(.eraser),
+    XCTAssertEqual(got(["a", "l", "d", "c", "b", "t", "h", "s", "e", "k", "B", "x"], live: true),
+                   [.shape(.arrow), .shape(.line), .shape(.draw), .shape(.circle), .shape(.box), .tool(.text), .tool(.highlight), .tool(.strike), .tool(.eraser),
                     .tool(.laser), .shape(.box), nil])
-    for live in [true, false] { XCTAssertEqual(Set(picks(live: live).map(\.key)).count, live ? 9 : 10) }   // no letter twice
+    for live in [true, false] { XCTAssertEqual(Set(picks(live: live).map(\.key)).count, live ? 10 : 11) }   // no letter twice
   }
 
   /// Hebrew: what the same keys type, with the keys' numbers (A is 4).

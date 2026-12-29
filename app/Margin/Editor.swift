@@ -319,8 +319,9 @@ import MarginCore
   static func shade(_ all: [Highlight], _ size: CGSize, room: CGFloat) {
     let w = size.width / (1 + 2 * room)
     for h in all {
-      ReaderController.uiColor(h.color).withAlphaComponent(0.4).setFill()
-      for r in h.rects { UIRectFillUsingBlendMode(CGRect(x: (room + r.x) * w, y: r.y * size.height, width: r.w * w, height: r.h * size.height), .multiply) }
+      let strike = h.strike == true
+      (strike ? ReaderController.uiColor(h.color, ink: true) : ReaderController.uiColor(h.color).withAlphaComponent(0.4)).setFill()
+      for r in strike ? h.rects.map(\.struck) : h.rects { UIRectFillUsingBlendMode(CGRect(x: (room + r.x) * w, y: r.y * size.height, width: r.w * w, height: r.h * size.height), strike ? .normal : .multiply) }
     }
   }
 

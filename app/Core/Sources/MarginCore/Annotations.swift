@@ -1,6 +1,7 @@
 import Foundation
 
 /// A highlight on one page: one rect per line of text, as fractions of the page as shown (like `Question.rect`).
+/// With `strike` it is a line through the text instead.
 public struct Highlight: Codable, Identifiable, Equatable {
   public var id: String
   public var page: Int            // from 0
@@ -9,11 +10,18 @@ public struct Highlight: Codable, Identifiable, Equatable {
   public var createdAt: Date
   public var updatedAt: Date
   public var deleted: Bool?
+  public var strike: Bool?        // only in `s-` files, which an older version skips: it would drop the field from an `h-` one
   public init(id: String = Question.newID(), page: Int, color: String, rects: [MarkRect], createdAt: Date = Date(),
-              updatedAt: Date? = nil, deleted: Bool? = nil) {
+              updatedAt: Date? = nil, deleted: Bool? = nil, strike: Bool? = nil) {
     self.id = id; self.page = page; self.color = color; self.rects = rects
-    self.createdAt = createdAt; self.updatedAt = updatedAt ?? createdAt; self.deleted = deleted
+    self.createdAt = createdAt; self.updatedAt = updatedAt ?? createdAt; self.deleted = deleted; self.strike = strike
   }
+}
+
+extension MarkRect {
+  /// The line through a line of text: a little below the middle, where the small letters are.
+  /// ponytail: always level; text that runs up the page would need an upright one.
+  public var struck: MarkRect { MarkRect(x: x, y: y + h * 0.56, w: w, h: h * 0.08) }
 }
 
 /// Text typed on a page. `x` and `y` are fractions of the page as shown: the top of the text and the side it is read from, the
@@ -60,16 +68,16 @@ public struct PaperAnnotations: Equatable {
 
 /// One file each, and a deleted one stays as a tombstone.
 protocol Kept: Codable, Identifiable where ID == String {
-  static var prefix: String { get }
+  var prefix: String { get }
   var createdAt: Date { get }
   var updatedAt: Date { get set }
   var deleted: Bool? { get set }
 }
-extension Highlight: Kept { static let prefix = "h-" }
-extension TextBox: Kept { static let prefix = "t-" }
-extension EditTalk: Kept { static let prefix = "e-" }
+extension Highlight: Kept { var prefix: String { strike == true ? "s-" : "h-" } }
+extension TextBox: Kept { var prefix: String { "t-" } }
+extension EditTalk: Kept { var prefix: String { "e-" } }
 
-/// `<folder>/Annotations/<pdfID>/h-<id>.json`, `t-<id>.json`, `e-<id>.json` and `ink-<page>.json` (an older version skips the kinds
+/// `<folder>/Annotations/<pdfID>/h-<id>.json`, `s-<id>.json` (struck out), `t-<id>.json`, `e-<id>.json` and `ink-<page>.json` (an older version skips the kinds
 /// it does not know and leaves them alone), in the app's own folder and, if picked, the
 /// shared one; merged like `ChatStore` (the later `updatedAt` wins; a deleted highlight stays as a tombstone).
 public final class AnnotationStore {
@@ -95,15 +103,15 @@ public final class AnnotationStore {
     var all = mine
     for (id, t) in theirs where all[id].map({ t.updatedAt > $0.updatedAt }) ?? true { all[id] = t }
     for (id, t) in all {
-      if mine[id].map({ $0.updatedAt < t.updatedAt }) ?? true { try? write(t, T.prefix + id, pdf, to: local) }
-      if let s = sharedReady, theirs[id].map({ $0.updatedAt < t.updatedAt }) ?? true { try? write(t, T.prefix + id, pdf, to: s) }
+      if mine[id].map({ $0.updatedAt < t.updatedAt }) ?? true { try? write(t, t.prefix + id, pdf, to: local) }
+      if let s = sharedReady, theirs[id].map({ $0.updatedAt < t.updatedAt }) ?? true { try? write(t, t.prefix + id, pdf, to: s) }
     }
     return all.values.filter { $0.deleted != true }.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
   }
 
-  public func save(_ h: Highlight, _ pdf: String) throws { try save(h, Highlight.prefix + h.id, pdf) }
-  public func save(_ t: TextBox, _ pdf: String) throws { try save(t, TextBox.prefix + t.id, pdf) }
-  public func save(_ e: EditTalk, _ pdf: String) throws { try save(e, EditTalk.prefix + e.id, pdf) }
+  public func save(_ h: Highlight, _ pdf: String) throws { try save(h, h.prefix + h.id, pdf) }
+  public func save(_ t: TextBox, _ pdf: String) throws { try save(t, t.prefix + t.id, pdf) }
+  public func save(_ e: EditTalk, _ pdf: String) throws { try save(e, e.prefix + e.id, pdf) }
 
   public func delete(_ h: Highlight, _ pdf: String) throws {
     var gone = tombstone(h)
@@ -148,9 +156,9 @@ public final class AnnotationStore {
         // a damaged file is skipped and left where it is
         guard let d = try? Data(contentsOf: f) else { continue }
         let n = f.lastPathComponent
-        if n.hasPrefix(Highlight.prefix), let h = try? ChatStore.decoder.decode(Highlight.self, from: d) { hs[h.id] = h }
-        else if n.hasPrefix(TextBox.prefix), let t = try? ChatStore.decoder.decode(TextBox.self, from: d) { ts[t.id] = t }
-        else if n.hasPrefix(EditTalk.prefix), let e = try? ChatStore.decoder.decode(EditTalk.self, from: d) { es[e.id] = e }
+        if n.hasPrefix("h-") || n.hasPrefix("s-"), let h = try? ChatStore.decoder.decode(Highlight.self, from: d) { hs[h.id] = h }
+        else if n.hasPrefix("t-"), let t = try? ChatStore.decoder.decode(TextBox.self, from: d) { ts[t.id] = t }
+        else if n.hasPrefix("e-"), let e = try? ChatStore.decoder.decode(EditTalk.self, from: d) { es[e.id] = e }
         else if n.hasPrefix("ink-"), let i = try? ChatStore.decoder.decode(PageInk.self, from: d) { ink[i.page] = i }
       }
     }

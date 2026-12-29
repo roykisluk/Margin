@@ -787,3 +787,8 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   bridge script is at `~/.local/state/device-bridge/bridge.py`, it announces the iPad on the Mac's own address and relays to it while the job
   runs. Tried through launchd with the iPad unplugged and `unavailable`: installed on the first try. The iPad must be awake, on some Wi-Fi,
   with Tailscale on. The bridge is not in this repository; without it the job works as before.
+- 2026-12-29. Strikethrough (S, asked for by the person; also in the selection's menu). It is a `Highlight` with `strike`, so the drag, Undo, the
+  Eraser, the tap's menu and the shared folder are the highlighter's own code. It has files of its own, `s-<id>.json`: an older version would
+  drop the field from an `h-` file and turn the line into a highlight. The line is in the pen's colour (yellow does not show on white) and lies
+  at 0.56 to 0.64 of the line's box (`MarkRect.struck`), looked at in the simulator. It is always level: on text that runs up the page it
+  is wrong. In an edit document it is a note of the person's own, as a highlight is; Claude is not told of it. Open: whether it should mean "delete this".

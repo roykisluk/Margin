@@ -130,6 +130,30 @@ final class HighlightTests: XCTestCase {
     XCTAssertEqual(shades().count, 0)
   }
 
+  /// S, then a drag over a line of text: a line through it in the pen's colour, saved; a tap offers colours and Delete.
+  func testStrikethrough() {
+    launch(["-fingerPencil"])
+    app.typeKey("s", modifierFlags: [])
+    sleep(1)
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.16))
+      .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.16)))
+    sleep(2)
+    func label() -> String { app.staticTexts["highlights"].label }
+    XCTAssertTrue(label().hasSuffix("blue 0 strike"), label())
+    let a = XCTAttachment(screenshot: app.screenshot()); a.name = "strike"; a.lifetime = .keepAlways; add(a)
+    app.buttons["squeeze"].tap()
+    sleep(1)
+    let p = XCTAttachment(screenshot: app.screenshot()); p.name = "palette"; p.lifetime = .keepAlways; add(p)
+    relaunch()
+    XCTAssertTrue(label().hasSuffix("blue 0 strike"), label())
+    let f = shades()[0].frame
+    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY)).tap()
+    XCTAssertTrue(app.buttons["Delete"].waitForExistence(timeout: 3))
+    app.buttons["Delete"].tap()
+    sleep(1)
+    XCTAssertEqual(shades().count, 0)
+  }
+
   /// `-spanning` highlights from page 1's start into page 2 (turned): one highlight on each page, every line of page 1.
   func testHighlightSpanningPages() {
     launch(["-spanning"])

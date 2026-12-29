@@ -47,6 +47,8 @@ final class ToolPalette: UIViewController, UIPopoverPresentationControllerDelega
       c.title = title
       c.imagePlacement = .top
       c.imagePadding = 4
+      c.contentInsets.leading = 4   // eight tools in a row: "Highlight" must not wrap
+      c.contentInsets.trailing = 4
       c.titleTextAttributesTransformer = .init { var a = $0; a.font = .preferredFont(forTextStyle: .caption1); return a }
       let b = UIButton(configuration: c, primaryAction: UIAction { _ in act() })
       b.isSelected = on   // also for the UI tests
@@ -65,7 +67,7 @@ final class ToolPalette: UIViewController, UIPopoverPresentationControllerDelega
     title("Pencil")
     stack.addArrangedSubview(row(Tool.allCases.filter { $0 != .dictate || Ear.works }.map { t in
       let (name, icon) = ReaderController.toolNames[t]!
-      return button(name, UIImage(systemName: icon), on: r.picked == .tool(t)) { [weak self] in
+      return button(t == .strike ? "Strike" : name, UIImage(systemName: icon), on: r.picked == .tool(t)) { [weak self] in
         r.tool = t
         self?.dismiss(animated: true)
       }
