@@ -819,3 +819,9 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   long sentence gets longer (the relay makes about 50 characters a second, faster than they are said). Second cause, seen in the code only: one
   failed "Ready." at the start made the whole call robotic; now only a relay that says it has no voice (404) does. The
   system's voice still steps in when the connection is too slow, and for Hebrew.
+- 2026-12-30. Symptom: `tools/reinstall.sh` says "No new profile: is Xcode signed in?" and xcodebuild "No Accounts", while Xcode still has the account
+  (open since 2026-12-26, "cause not known"). Root cause: the Mac was locked. macOS then refuses to read the login from the keychain
+  ("keychain is locked", -25308), and Xcode reports that as no account. In the system's log the failures of 12-29 and 12-30 have that refusal, or
+  Xcode's "Failed to load credentials"; the renewals that worked on 12-27 and 12-28 have none, and the Xcode app logged nothing around them, so it need not
+  be open. Nothing to fix by hand: the job tries again every 15 minutes and renews once the Mac is unlocked. Not checked: the first failure of
+  12-26, at 09:37.

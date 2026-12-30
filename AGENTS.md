@@ -72,7 +72,7 @@ The short form of `LESSONS.md`. A date finds the full entry there (`grep -n "^- 
 - Never uninstall the app there: that loses the picked chats folder. Install over it (12-13).
 - `tools/reinstall.sh` builds only what is pushed. After changing it or `Local.xcconfig`, run it with `--install` (12-13). When it
   fails, read `build.log` and `ping` the iPad before blaming the lock (12-25), and never delete a working profile before there is a new
-  one (12-26).
+  one (12-26). "No Accounts" there means that the Mac is locked, not that Xcode is signed out (12-30).
 - The app crashed there: run `tools/crashes.sh` before guessing. It copies the crash reports by itself and says what is in them (12-30).
 
 **People's data**
