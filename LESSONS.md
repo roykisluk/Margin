@@ -825,3 +825,7 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   Xcode's "Failed to load credentials"; the renewals that worked on 12-27 and 12-28 have none, and the Xcode app logged nothing around them, so it need not
   be open. Nothing to fix by hand: the job tries again every 15 minutes and renews once the Mac is unlocked. Not checked: the first failure of
   12-26, at 09:37.
+- 2026-12-30. `tools/reinstall.sh` now asks whether the Mac is locked (`CGSSessionScreenIsLocked`, from `ioreg`, which is in `/usr/sbin`: not in
+  the script's PATH). Locked and nothing new: it does not build at all (it built two or three times every 15 minutes all night), logs it once a day,
+  and notifies from 2 days left. Locked with new work: installed with the old profile. "Is Xcode signed in?" is only asked when it is unlocked, or
+  when the lock is not what failed the build. Tried with stand-ins for Apple's tools in a made-up home, eight cases; not yet with a real unlock.

@@ -38,6 +38,9 @@ EOF
   exit
 fi
 
+# While the Mac is locked, macOS does not let Xcode read its login from the keychain: it says "No Accounts", and can make no new profile.
+locked() { /usr/sbin/ioreg -n Root -d1 -a | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; }
+LOCKED="The Mac is locked, so Xcode cannot make a new profile: unlock it, and it is made within 15 minutes"
 log() { echo "$(date '+%F %T') $*" >> "$STATE/reinstall.log"; }
 secs() { TZ=UTC date -j -f %Y-%m-%dT%H:%M:%SZ "$1" +%s; }   # a profile's ExpirationDate
 days_left() { local e; e=$(cat "$STATE/expiry" 2>/dev/null) && echo $(( ($(secs "$e") - $(date +%s)) / 86400 )) || echo 0; }
@@ -51,6 +54,9 @@ fail() {
   fi
   exit 1
 }
+# a build that failed: because of the lock, or for a reason of its own?
+no_login() { locked && tail -n 300 "$STATE/build.log" | grep -q "No Accounts"; }
+fail_build() { no_login && fail "$LOCKED"; fail "$1"; }
 profile() { security cms -D -i "$APP/embedded.mobileprovision" 2>/dev/null | plutil -extract "$1" raw - 2>/dev/null; }
 build_for() {
   (cd "$SRC" && xcodegen -s app/project.yml && xcodebuild -project app/Margin.xcodeproj -scheme Margin -destination "$1" \
@@ -62,8 +68,11 @@ build() { build_for generic/platform=iOS || build_for "id=$DEVICE"; }
 
 DEVICE=$(cat "$CONF/device" 2>/dev/null) || fail "No iPad set: put its UDID in ~/.config/margin/device"
 git -C "$SRC" fetch -q origin || fail "Could not fetch main from GitHub"
-# Nothing to do: the iPad has main, and the profile has 6 days or more.
-[ "$(cat "$STATE/installed" 2>/dev/null)" = "$(git -C "$SRC" rev-parse origin/main)" ] && [ "$(days_left)" -ge 6 ] && exit 0
+# Nothing to do: the iPad has main, and the profile has 6 days or more, or can't be renewed now.
+if [ "$(cat "$STATE/installed" 2>/dev/null)" = "$(git -C "$SRC" rev-parse origin/main)" ]; then
+  [ "$(days_left)" -ge 6 ] && exit 0
+  locked && fail "$LOCKED"
+fi
 [ ! -f "$BRIDGE" ] || /usr/bin/python3 "$BRIDGE" start "$DEVICE" $$ >> "$STATE/build.log" 2>&1
 # The Mac can miss a device for a few seconds, so look up to 5 times.
 for try in 1 2 3 4 5; do
@@ -76,16 +85,16 @@ done
 git -C "$SRC" checkout -q --detach origin/main || fail "Could not check out main"
 cp "$CONF/Local.xcconfig" "$SRC/app/" || fail "Local.xcconfig is missing: run tools/reinstall.sh --install"
 
-build || fail "The build failed (see ~/.local/state/margin/build.log)"
+build || fail_build "The build failed (see ~/.local/state/margin/build.log)"
 # Xcode may reuse a profile made days ago: put it aside and build again, so each install gets the full 7 days. When no new one
-# can be made (Xcode is signed out, say), the old one goes back, and new work is still installed with it.
-if [ $(( $(secs "$(profile ExpirationDate)") - $(date +%s) )) -lt $((6 * 86400)) ]; then
+# can be made (Xcode is signed out, say), the old one goes back, and new work is still installed with it. The same while the Mac is locked.
+if [ $(( $(secs "$(profile ExpirationDate)") - $(date +%s) )) -lt $((6 * 86400)) ] && ! locked; then
   old=~/Library/Developer/Xcode/UserData/Provisioning\ Profiles/$(profile UUID).mobileprovision
   log "profile $(profile UUID) expires $(profile ExpirationDate): making a new one"
   mv "$old" "$STATE/old.mobileprovision"
   if ! build; then
     mv "$STATE/old.mobileprovision" "$old"
-    [ "$(cat "$STATE/installed" 2>/dev/null)" = "$(git -C "$SRC" rev-parse HEAD)" ] && fail "No new profile: is Xcode signed in? (see ~/.local/state/margin/build.log)"
+    [ "$(cat "$STATE/installed" 2>/dev/null)" = "$(git -C "$SRC" rev-parse HEAD)" ] && fail_build "No new profile: is Xcode signed in? (see ~/.local/state/margin/build.log)"
     log "no new profile: installing with the old one"
     build || fail "The build failed (see ~/.local/state/margin/build.log)"
   fi
