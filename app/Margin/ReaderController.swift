@@ -1032,8 +1032,13 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     holdY = nil
   }
 
-  /// Called on every change of the scroll view's offset. A pinch drops the lock (zooming moves x on purpose).
+  private var keeping = false
+
+  /// Called on every change of the scroll view's offset, its own included. A pinch drops the lock (zooming moves x on purpose).
   func keepAxes(_ sv: UIScrollView) {
+    guard !keeping else { return }   // UIKit rounds an offset to whole pixels, so it may never be the one asked for: asking again has no end
+    keeping = true
+    defer { keeping = false }
     if sv.isZooming { lockedX = nil }
     if let x = lockedX, sv.isTracking || sv.isDecelerating, sv.contentOffset.x != x { sv.contentOffset.x = x }
     if let y = holdY, !sv.isTracking {
@@ -1111,6 +1116,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     _ = highlightsProbe
     _ = textsProbe
     _ = inkProbe
+    _ = buildProbe
     _ = liveProbes
     placeLabel.text = place().map { String(format: "%d %.0f %.2f", $0.page, $0.y, $0.scale) }
     #endif
@@ -2170,6 +2176,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     ("liveStrokes", { [weak self] in "\(self?.live?.marks.last?.strokes.count ?? 0)" }),
     ("editSent", { Editor.sent }),
     ("callSent", { Call.sent }),
+    ("callVoices", { Voice.said.joined(separator: " ") }),
     ("callDelay", { String(format: "%.2f", Call.delay) }),
     ("talk", { [weak self] in   // the open edit, a line per turn
       (self?.editor?.talks.first { $0.id == self?.talk }?.turns ?? []).map { "\($0.role) \($0.state ?? "-"): \($0.content)" }.joined(separator: "\n")
@@ -2194,6 +2201,17 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       (self?.marks.shownInk ?? []).filter { !$0.canvas.drawing.strokes.isEmpty }
         .map { "\($0.page) \($0.canvas.drawing.strokes.count)" }.joined(separator: "\n")
     }
+    view.addSubview(l)
+    return l
+  }()
+
+  /// For the UI tests: how page 1 begins, which tells one build of a document from the next.
+  lazy var buildProbe: Probe = {
+    let l = Probe(frame: CGRect(x: 210, y: 160, width: 200, height: 20))
+    l.alpha = 0.02
+    l.text = "build"
+    l.accessibilityIdentifier = "build"
+    l.read = { [weak self] in String((self?.pdfView.document?.page(at: 0)?.string ?? "").prefix { $0 != "." }) }
     view.addSubview(l)
     return l
   }()

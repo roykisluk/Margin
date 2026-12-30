@@ -160,6 +160,9 @@ public struct EditRelay {
     return try Self.decode(Reply.self, await get("v1/documents", timeout: 10)).documents
   }
 
+  /// Throws within 10 seconds if the relay does not answer: `pdf` waits for a build, and so cannot tell soon.
+  public func reach() async throws { _ = try await get("health", timeout: 10) }
+
   /// The document as its repository has it now. The relay builds it first if it changed, which a LaTeX one can take long over.
   public func pdf(_ document: String) async throws -> Data { try await get("v1/documents/pdf", document, timeout: 330) }
 

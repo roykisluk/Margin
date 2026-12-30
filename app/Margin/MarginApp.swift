@@ -43,6 +43,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     w.rootViewController = nav
     w.makeKeyAndVisible()
     window = w
+    if ReaderController.mac {   // there a window behind another app's stays in the foreground: the app coming to the front is what tells
+      NotificationCenter.default.addObserver(forName: .init("NSApplicationDidBecomeActiveNotification"), object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.reader.editor?.refresh() }
+      }
+    }
     #if DEBUG
     if demo() { return }
     #endif
@@ -77,7 +82,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     nav.pushViewController(reader, animated: false)
   }
 
-  func sceneWillEnterForeground(_ scene: UIScene) { reader.reloadAnnotations() }
+  func sceneWillEnterForeground(_ scene: UIScene) { reader.reloadAnnotations(); reader.editor?.refresh() }
 
   func sceneDidEnterBackground(_ scene: UIScene) { reader.dictation.leave(); reader.call?.end("The call has ended: the app left the screen."); reader.texts.end(); reader.savePlace(); reader.marks.flush(); reader.saveRun(); reader.recents.sync() }
 
@@ -91,7 +96,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   /// through a fresh folder in which another device has saved a question, a highlight, a text and ink on page 1 and a paper of
   /// its own, "From the iPad" (a picked folder is never used under `-demo`). `-spanning` highlights from page 1 into page 2.
   /// `-ink` saves a stroke on pages 1 and 2; `-clearink` then erases page 1's on its canvas. `-document` (with `-stub`)
-  /// opens the stub relay's document in edit mode instead; `-compact` makes the window 375 points wide; `-live` a live deck in a temporary folder, with buttons that act
+  /// opens the stub relay's document in edit mode instead, which leaving the app changes with `-changed`; with `-unreachable` the relay is gone after that; `-compact` makes the window 375 points wide; `-live` a live deck in a temporary folder, with buttons that act
   /// as the plugin (`LiveStandIn`).
   func demo() -> Bool {
     let args = CommandLine.arguments, fm = FileManager.default
@@ -131,6 +136,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       other.opened(Recent(id: id, name: "From the iPad", bookmark: nil, ownFile: nil))
       other.sync()
       reader.recents.mirror = shared
+    }
+    NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+      if args.contains("-changed") { StubAnswers.edited = true }
+      StubAnswers.away = args.contains("-unreachable")
     }
     if args.contains("-document") {
       reader.openDocument(StubAnswers.document)
@@ -225,6 +234,8 @@ final class StubAnswers: URLProtocol {
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
   override func startLoading() {
+    if Self.away { return client!.urlProtocol(self, didFailWithError: URLError(.cannotFindHost)) }
+    if request.url?.path.hasSuffix("/speech") == true, CommandLine.arguments.contains("-busyvoice") { return slowly() }
     if let data = fixed() {
       client!.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!,
                           cacheStoragePolicy: .notAllowed)
@@ -236,9 +247,10 @@ final class StubAnswers: URLProtocol {
     if Self.count == failing {
       return client!.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
     }
+    let more = args.contains("-busyvoice") ? [" This is the second sentence.", " This is the third one.", " And this is the last."] : []
     let pieces = ["Answer \(Self.count): ", "the discount ", "rate is ", "$\\rho = 1/\\beta - 1$", ", so a ", "patient household ",
                   "has a low ", "$\\rho$."]
-      + (request.value(forHTTPHeaderField: "X-Relay-Repository").map { [" (Read \($0).)"] } ?? [])
+      + (request.value(forHTTPHeaderField: "X-Relay-Repository").map { [" (Read \($0).)"] } ?? []) + more
     client!.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
                                                           headerFields: ["content-type": "text/event-stream"])!,
                         cacheStoragePolicy: .notAllowed)
@@ -260,6 +272,20 @@ final class StubAnswers: URLProtocol {
 
   override func stopLoading() { stopped = true }
 
+  /// `-busyvoice`: 3 seconds a sentence and one at a time, as the relay makes them, and too late for a request that waited too long.
+  private static let voice = DispatchQueue(label: "voice")
+  private func slowly() {
+    let asked = Date()
+    Self.voice.async { [self] in
+      Thread.sleep(forTimeInterval: 3)
+      if stopped { return }
+      if Date().timeIntervalSince(asked) > request.timeoutInterval { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return }
+      client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+      client?.urlProtocol(self, didLoad: silence)
+      client?.urlProtocolDidFinishLoading(self)
+    }
+  }
+
   /// The relay's short answers. It has three documents, one of them in an archive, all the same PDF; an edit takes one look ("working") and is then done, and the
   /// document's pages say "Edited page"; the next one undoes it. With `-unsure` the first edit changes nothing and asks back; with
   /// `-slow` none is ever done, with `-later` each takes 20 s, with `-fails` the first one fails, with `-wordy` every answer is
@@ -277,10 +303,11 @@ final class StubAnswers: URLProtocol {
   }
 
   static let document = "Talks/labor/main.typ"
-  static var edited = false, looks = 0, edits = 0
+  static var edited = false, away = false, looks = 0, edits = 0
   static var before = Data(), after = Data()   // set by `demo()`
   private func fixed() -> Data? {
     let path = request.url?.path ?? ""
+    if path.hasSuffix("/health") { return Data(#"{"ok":true}"#.utf8) }
     if path.hasSuffix("/speech") { return silence }
     if path.hasSuffix("/repositories") { return Data(#"{"repositories":["Model code"]}"#.utf8) }
     if path.hasSuffix("/documents") { return Data("{\"documents\":[\"\(Self.document)\",\"Lectures/Botany/syllabus.tex\",\"Talks/archive/growth/main.typ\"]}".utf8) }

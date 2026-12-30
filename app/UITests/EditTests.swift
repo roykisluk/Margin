@@ -21,21 +21,70 @@ final class EditTests: XCTestCase {
     wait(for: [e], timeout: seconds)
   }
 
+  /// Send Marks has something to send. It is never disabled: its menu is there without marks too.
+  var toSend: Bool { app.navigationBars.buttons["Send Marks"].value as? String != "Nothing to send" }
+
+  func leaveAndReturn() {
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+    app.activate()
+  }
+
+  /// The document was changed elsewhere while Margin was in the background: the new build is there on coming back.
+  func testComingBackGetsTheNewestVersion() {
+    launch(["-document", "-changed"])
+    wait("tool", "pen blue")
+    wait("build", "Page 1")
+    leaveAndReturn()
+    wait("build", "Edited page 1")
+    XCTAssertFalse(app.staticTexts["edit"].exists)
+  }
+
+  /// With no relay the last copy stays, and the card says so.
+  func testComingBackWithoutTheRelaySaysSo() {
+    launch(["-document", "-unreachable"])
+    wait("tool", "pen blue")
+    sleep(2)
+    XCTAssertFalse(app.staticTexts["edit"].exists)
+    leaveAndReturn()
+    wait("edit", "The relay could not be reached, so this may not be the newest version.", 25)
+    wait("build", "Page 1")
+  }
+
+  /// Send Marks can be held with nothing written: Get the Newest Version is in its menu.
+  func testSendCanBeHeldWithoutMarks() {
+    launch(["-document", "-changed"])
+    wait("tool", "pen blue")
+    XCTAssertFalse(toSend)
+    let send = app.navigationBars.buttons["Send Marks"]
+    let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = "nothing to send"; a.lifetime = .keepAlways; add(a)
+    send.tap()   // nothing to send: nothing happens
+    XCTAssertFalse(app.staticTexts["edit"].waitForExistence(timeout: 2))
+    send.press(forDuration: 1)
+    let newest = app.buttons["Get the Newest Version"]
+    XCTAssertTrue(newest.waitForExistence(timeout: 5))
+    newest.tap()
+    write()
+    wait("ink", "0 1")
+    XCTAssertTrue(toSend)
+    let b = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); b.name = "marks to send"; b.lifetime = .keepAlways; add(b)
+  }
+
   /// A document opens with the pen in hand; Send takes the marks, the new build comes in without them, Undo takes it back.
   func testSendAndUndo() {
     launch(["-document"])
     let send = app.navigationBars.buttons["Send Marks"]
     XCTAssertTrue(send.waitForExistence(timeout: 10))
     wait("tool", "pen blue")
-    XCTAssertFalse(send.isEnabled)
+    XCTAssertFalse(toSend)
     write()
     wait("ink", "0 1")
-    XCTAssertTrue(send.isEnabled)
+    XCTAssertTrue(toSend)
     send.tap()
     wait("edit", "Editing page 1…")
     wait("edit", "Edited the page.")
     XCTAssertEqual(app.staticTexts["ink"].label, "")
-    XCTAssertFalse(send.isEnabled)
+    XCTAssertFalse(toSend)
     app.buttons.matching(NSPredicate(format: "label == 'Undo'")).allElementsBoundByIndex.last!.tap()   // the first is the bar's
     wait("edit", "Undone.")
   }
@@ -154,14 +203,14 @@ final class EditTests: XCTestCase {
     launch(["-document"])
     wait("tool", "pen blue")
     let send = app.navigationBars.buttons["Send Marks"]
-    XCTAssertFalse(send.isEnabled)
+    XCTAssertFalse(toSend)
     type("say it in words", 0.3, 0.6)
-    XCTAssertTrue(send.isEnabled)
+    XCTAssertTrue(toSend)
     send.tap()
     wait("editSent", "page 1: 0 strokes, texts: say it in words")
     wait("edit", "Edited the page.")
     XCTAssertEqual(texts(), [])
-    XCTAssertFalse(send.isEnabled)
+    XCTAssertFalse(toSend)
   }
 
   /// Struck-out words are a mark too: they go with the page, the picture shows the line, and it goes once acted on. A highlight
@@ -178,16 +227,16 @@ final class EditTests: XCTestCase {
     }
     over("h", 0.16)
     XCTAssertTrue(shown.label.hasSuffix("yellow 0"), shown.label)
-    XCTAssertFalse(send.isEnabled)
+    XCTAssertFalse(toSend)
     over("s", 0.19)
     XCTAssertTrue(shown.label.contains("strike"), shown.label)
-    XCTAssertTrue(send.isEnabled)
+    XCTAssertTrue(toSend)
     send.tap()
     wait("editSent", "page 1: 1 strokes, texts: ")
     wait("edit", "Edited the page.")
     XCTAssertFalse(shown.label.contains("strike"), shown.label)
     XCTAssertTrue(shown.label.hasSuffix("yellow 0"), shown.label)
-    XCTAssertFalse(send.isEnabled)
+    XCTAssertFalse(toSend)
   }
 
   /// Claude changed nothing: the line stays, and Undo takes it off the page's marks.
@@ -202,11 +251,11 @@ final class EditTests: XCTestCase {
     send.tap()
     wait("edit", "I changed nothing: which of the two do you mean?")
     XCTAssertTrue(app.staticTexts["highlights"].label.hasSuffix("strike"))
-    XCTAssertTrue(send.isEnabled)
+    XCTAssertTrue(toSend)
     app.navigationBars.buttons["Undo"].tap()
     sleep(1)
     XCTAssertEqual(app.staticTexts["highlights"].label, "")
-    XCTAssertFalse(send.isEnabled)
+    XCTAssertFalse(toSend)
   }
 
   /// Pen and text go together; what was typed after Send stays for the next time.
@@ -223,7 +272,7 @@ final class EditTests: XCTestCase {
     XCTAssertEqual(app.staticTexts["editSent"].label, "page 1: 1 strokes, texts: first")
     XCTAssertEqual(texts(), ["second"])
     XCTAssertEqual(app.staticTexts["ink"].label, "")
-    XCTAssertTrue(send.isEnabled)
+    XCTAssertTrue(toSend)
   }
 
   /// Claude changed nothing: everything stays on the page.
@@ -394,7 +443,7 @@ final class EditTests: XCTestCase {
     waitSent("The author writes: shorter\n\nIf this is a question")
     wait("talk", "user -: shorter\nassistant done: Edited the page.")
     XCTAssertEqual(app.staticTexts["ink"].label, "0 1")
-    XCTAssertTrue(app.navigationBars.buttons["Send Marks"].isEnabled)
+    XCTAssertTrue(toSend)
     XCTAssertEqual(app.staticTexts["marks"].label, "")   // not a question
     shot("box-done")
     app.webViews.buttons["Undo"].firstMatch.tap()
@@ -501,7 +550,7 @@ final class EditTests: XCTestCase {
     row.tap()
     wait("tool", "pen blue")
     wait("ink", "")
-    XCTAssertFalse(app.navigationBars.buttons["Send Marks"].isEnabled)
+    XCTAssertFalse(toSend)
   }
 
   /// The library lists the relay's documents, and keeps one that was opened.

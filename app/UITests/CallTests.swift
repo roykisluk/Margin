@@ -49,6 +49,14 @@ final class CallTests: XCTestCase {
 
   func shot(_ name: String) { let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a) }
 
+  /// An answer of four sentences is said in one voice, though the relay takes longer for them than one request waits.
+  func testOneVoiceForAWholeAnswer() {
+    launch("What does this say?", ["-busyvoice"])
+    call.tap()
+    wait("callVoices", "label == 'relay relay relay relay'", 50)
+    end.tap()
+  }
+
   /// Outside edit mode what is said is a question about the page with its marks; it is in the list and can be gone on with there.
   func testQuestionWithAMark() {
     launch("What does this say?")

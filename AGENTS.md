@@ -73,6 +73,7 @@ The short form of `LESSONS.md`. A date finds the full entry there (`grep -n "^- 
 - `tools/reinstall.sh` builds only what is pushed. After changing it or `Local.xcconfig`, run it with `--install` (12-13). When it
   fails, read `build.log` and `ping` the iPad before blaming the lock (12-25), and never delete a working profile before there is a new
   one (12-26).
+- The app crashed there: run `tools/crashes.sh` before guessing. It copies the crash reports by itself and says what is in them (12-30).
 
 **People's data**
 - The PDF itself is never changed (12-13). The chats folder is shared by devices with different versions of the app: a new field

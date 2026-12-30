@@ -34,6 +34,7 @@ import MarginCore
   private var result: Result?
   private var place: (size: CGSize, middle: Int)?   // the page in the middle, and the view's size at that time
   private var soon: DispatchWorkItem?, fade: DispatchWorkItem?
+  private var asking = false         // for a newer build
   /// Each talk's page with its marks as Claude last got it: a later page's note may lean on it when the page itself has changed.
   private var seen: [String: Data] = [:]
   /// Notes sent longer ago than this are of another sitting.
@@ -218,11 +219,24 @@ import MarginCore
     }))
   }
 
-  /// The document as its repository has it now, if that is not what is shown. With no connection the last copy stays.
+  /// The document as its repository has it now, if that is not what is shown: asked for when it is opened and on coming back to
+  /// the app. With no connection the last copy stays, and the card says so.
   func refresh() {
+    guard !asking, rounds.isEmpty else { return }
+    asking = true
+    let had = builds
     Task {
-      guard rounds.isEmpty, let data = try? await relay.pdf(document), rounds.isEmpty else { return }
-      try? await settle(data, nil)
+      defer { asking = false }
+      do {
+        try await insist(3) { try await relay.reach() }   // a VPN takes a moment to wake up with the device
+        let data = try await relay.pdf(document)
+        if rounds.isEmpty, builds == had { try await settle(data, nil) }   // else an edit has brought a newer one meanwhile
+      } catch {
+        guard showing, rounds.isEmpty, result == nil else { return }
+        var text = ReaderController.plain(error)
+        if case AskError.offline? = error as? AskError { text = "The relay could not be reached, so this may not be the newest version." }
+        tell(Result(text: text, page: nil, commit: nil, state: "failed"))
+      }
     }
   }
 
@@ -536,7 +550,10 @@ import MarginCore
 
   func render() {
     guard showing, reader.editor === self else { return }
-    reader.sendItem.isEnabled = !pending.pages.isEmpty
+    // dimmed, never disabled: its menu is there without marks too
+    let none = pending.pages.isEmpty
+    reader.sendItem.tintColor = none ? .tertiaryLabel : nil
+    reader.sendItem.accessibilityValue = none ? "Nothing to send" : nil
     let bar = reader.editBar
     if let r = result {
       let open = r.talk.map { t in { [weak self] in self?.result = nil; self?.render(); self?.reader.openTalk(t) } }

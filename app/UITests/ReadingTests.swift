@@ -84,6 +84,24 @@ final class ReadingTests: XCTestCase {
     XCTAssertEqual(press("0"), 0)
   }
 
+  /// The bars hidden and shown at the end of a zoomed document, where the offset kept for them is no whole pixel: it closed the app.
+  func testBarsAtTheEndOfAZoomedPage() {
+    launch(["-demo"])
+    _ = place()
+    for _ in 0..<4 {
+      app.typeKey("=", modifierFlags: .command)
+      sleep(1)
+      for _ in 0..<4 { app.swipeUp(velocity: .fast) }
+      sleep(1)
+      for _ in 0..<2 {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        sleep(1)
+        XCTAssertEqual(app.state, .runningForeground, place())
+      }
+    }
+    XCTAssertTrue(place().hasPrefix("2 "), place())
+  }
+
   func testTapTogglesBars() {
     launch(["-demo"])
     _ = place()

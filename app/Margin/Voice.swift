@@ -9,7 +9,7 @@ import MarginCore
   var saying: ((String?) -> Void)?
   private var queue: [(text: String, sound: Task<Data?, Never>)] = []
   private var worker: Task<Void, Never>?
-  private var natural = Task<Bool, Never> { false }
+  private var natural = Task<Bool, Never> { false }   // the relay has a voice
   private var player: AVAudioPlayer?
   private let system = AVSpeechSynthesizer()
   private var over = true   // the system's voice has said its sentence
@@ -23,13 +23,21 @@ import MarginCore
 
   /// Asks the relay for its voice as a call begins: the first word takes it a few seconds, while its model loads.
   func wake() {
-    natural = Task { await Self.fetch("Ready.", patience: 20) != nil }
+    natural = Task { await !Self.fetch("Ready.", patience: 20).none }
+    #if DEBUG
+    Self.said = []
+    #endif
   }
 
   func say(_ s: String) {
-    let natural = natural
-    // fetched while the sentence before is being said, so there is no gap
-    queue.append((s, Task { if isRightToLeft(s) { return nil }; return await natural.value ? await Self.fetch(s, patience: 8) : nil }))
+    let natural = natural, before = queue.last?.sound
+    // Fetched while the sentence before is being said, so there is no gap; but one at a time, as the relay makes them: asked for
+    // together, the later ones ran out of time waiting for their turn. A long sentence takes it longer (about 50 characters a second).
+    queue.append((s, Task {
+      _ = await before?.value
+      guard !isRightToLeft(s), await natural.value, !Task.isCancelled else { return nil }
+      return await Self.fetch(s, patience: 8 + Double(s.count) / 25).sound
+    }))
     guard worker == nil else { return }
     worker = Task {
       while !Task.isCancelled, let next = queue.first {
@@ -54,7 +62,14 @@ import MarginCore
     system.stopSpeaking(at: .immediate)
   }
 
+  #if DEBUG
+  static var said: [String] = []   // for the UI tests: whose voice said each sentence
+  #endif
+
   private func speak(_ text: String, _ sound: Data?) async {
+    #if DEBUG
+    Self.said.append(sound == nil ? "system" : "relay")
+    #endif
     if let sound, let p = try? AVAudioPlayer(data: sound) {
       if Self.mute { p.volume = 0 }
       player = p
@@ -84,15 +99,15 @@ import MarginCore
     return u
   }
 
-  /// The sentence as a WAV file; nil when the relay has no voice or is too slow: then the system's voice says it.
-  private static func fetch(_ text: String, patience: TimeInterval) async -> Data? {
-    guard let relay = ReaderController.relay else { return nil }
+  /// The sentence as a WAV file; nil when the relay has no voice (`none`) or is too slow: then the system's voice says it.
+  private static func fetch(_ text: String, patience: TimeInterval) async -> (sound: Data?, none: Bool) {
+    guard let relay = ReaderController.relay else { return (nil, true) }
     var r = URLRequest(url: relay.appendingPathComponent("v1/speech"), timeoutInterval: patience)
     r.httpMethod = "POST"
     r.setValue("application/json", forHTTPHeaderField: "content-type")
     r.httpBody = try? JSONEncoder().encode(["text": text])
-    guard let (data, answer) = try? await ReaderController.session.data(for: r), (answer as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-    return data
+    guard let (data, answer) = try? await ReaderController.session.data(for: r), let status = (answer as? HTTPURLResponse)?.statusCode else { return (nil, false) }
+    return (status == 200 ? data : nil, status == 404)
   }
 
   // Apple does not say on which thread these come.

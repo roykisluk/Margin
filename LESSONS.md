@@ -797,3 +797,25 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   no new field. The relay's prompt already says that a line through words deletes them. A stroke made so is known by the strikethrough's
   `createdAt` (whole seconds, once saved) and its six points: two made within one second count as one mark. Seen only in the picture
   itself (`marked.jpg`), not by any test: a stroke 2 points thick came out as a hairline, so it is at least 3.2 thick.
+- 2026-12-30. Symptom (person): the iPad showed an old build of a document, hours after the new one was pushed. Root cause: the relay is
+  asked for a newer build only when a document is opened, and Margin had stayed open on it; the log of the relay had no request. A failed
+  request said nothing either. Fix: `Editor.refresh` also runs on coming back to the app (on the Mac when the app comes to the front, by
+  AppKit's notification, since a window there stays in the foreground), and the card says when the relay cannot be reached. It asks `/health`
+  first, 10 s at most: `pdf` waits up to 330 s for a build, so a relay that is gone would have been noticed only then. Not checked: the Mac
+  window. Still silent: a push that does not build (the relay then sends the last good PDF).
+- 2026-12-30. Send Marks is never disabled now (asked for by the person): its menu, with Get the Newest Version, could not be opened without marks. With
+  nothing to send it is dimmed, and a tap does nothing. Tests read its accessibility value, "Nothing to send", not `isEnabled`.
+- 2026-12-30. Symptom (person): the app sometimes closed when zoomed in. Root cause, from four crash reports, all the same: `keepAxes` runs on every change
+  of the scroll view's offset and sets the offset itself. While the bars slide (`holdY`) it asks for an offset clamped to the document's end; on a
+  zoomed page that is no whole pixel, UIKit rounds it, so the two were never equal and it called itself until the stack was full. So it
+  took a zoomed page, its end and a tap. Fix: it does not answer its own change (`keeping`). Test: `testBarsAtTheEndOfAZoomedPage`, which
+  crashed before. Dead end: memory was suspected first (layers get bigger with the zoom), and no memory report named Margin.
+- 2026-12-30. `tools/crashes.sh` copies the crash reports from the iPad (`devicectl`, domain `systemCrashLogs`), also over the bridge: 22 s for twelve.
+  The system moves older ones to `Retired/`, which it reads too. A release build has no line numbers; which of two calls it was came from the
+  disassembly: a function whose last call is a jump (`b`, not `bl`) is missing from the stack.
+- 2026-12-30. Symptom (person): in a call the voice was sometimes the natural one and sometimes the system's. Root cause: the relay makes one sentence at a
+  time, but all of an answer's sentences were asked for together with 8 s each, their wait for a turn included. Measured with five
+  sentences of about 130 characters: the first two came, the other three ran out of time. Fix: each is asked for when the one before has come, and a
+  long sentence gets longer (the relay makes about 50 characters a second, faster than they are said). Second cause, seen in the code only: one
+  failed "Ready." at the start made the whole call robotic; now only a relay that says it has no voice (404) does. The
+  system's voice still steps in when the connection is too slow, and for Hebrew.
