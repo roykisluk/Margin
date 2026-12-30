@@ -149,7 +149,7 @@ final class EditTests: XCTestCase {
     func swipe() { middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -60))) }
     edit(swipe, swipe)
     if orientation == .portrait { edit({ card.scroll(byDeltaX: 0, deltaY: 400) }, { middleClick(card) }) } else { edit(swipe, swipe) }
-    app.navigationBars.buttons["Questions"].tap()
+    app.openList()
     XCTAssertTrue(app.staticTexts["Page 1 · Changed"].firstMatch.waitForExistence(timeout: 5))
   }
   func testCardOnASlide() { side(.landscapeLeft, ["-long", "-later"]) }
@@ -352,9 +352,9 @@ final class EditTests: XCTestCase {
     wait("ink", "0 1")
     app.navigationBars.buttons["Send Marks"].tap()
     wait("edit", unsure)
-    let open = app.navigationBars.buttons["Questions"], side = app.tables["sidebar"]
+    let open = app.navigationBars.buttons["Chat"], side = app.tables["sidebar"]
     XCTAssertTrue(open.isHittable)
-    open.tap()
+    app.openList()
     let row = side.staticTexts["Page 1 · Nothing changed"]
     XCTAssertTrue(row.waitForExistence(timeout: 5))
     XCTAssertTrue(side.staticTexts["What is the square?"].isHittable)
@@ -501,7 +501,7 @@ final class EditTests: XCTestCase {
     ask()
     app.terminate()
     reopen()
-    app.navigationBars.buttons["Questions"].tap()
+    app.openList()
     let row = app.staticTexts["Page 1 · Nothing changed"]
     XCTAssertTrue(row.waitForExistence(timeout: 5))
     row.tap()
@@ -521,7 +521,7 @@ final class EditTests: XCTestCase {
     reopen()
     wait("edit", "Edited the page.")
     XCTAssertEqual(texts(), [])
-    app.navigationBars.buttons["Questions"].tap()
+    app.openList()
     XCTAssertTrue(app.staticTexts["Page 1 · Changed"].waitForExistence(timeout: 5))
   }
 

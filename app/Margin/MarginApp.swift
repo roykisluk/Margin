@@ -115,7 +115,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     reader.inkWidth = 2.5
     reader.fingerTap = args.firstIndex(of: "-tap").flatMap { FingerTap(rawValue: args[$0 + 1]) } ?? .bars
     Ear.language = "en-US"
-    for k in ["columnShare", "columnFull"] { UserDefaults.standard.removeObject(forKey: k) }   // else a test that drags the column wider leaves it so for the next
+    for k in ["columnShare", "columnFull", "tabs"] { UserDefaults.standard.removeObject(forKey: k) }   // else a test that drags the column wider leaves it so for the next
     reader.recents.forget()   // no removals noted: they would reach the shared folder at the next normal launch
     for f in (try? fm.contentsOfDirectory(at: ReaderController.documents, includingPropertiesForKeys: nil)) ?? [] {
       try? fm.removeItem(at: f)
@@ -226,7 +226,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 #if DEBUG
 /// For the UI tests (`-stub`): each answer is "Answer n: …" with an equation, in eight pieces half a second apart, so
 /// there is time to press Stop. With `-offline` the first one fails as if there were no connection, with `-offline2`
-/// the second. It knows one repository, "Model code", and an answer asked with one ends in "(Read <name>.)".
+/// the second, with `-gone` all of them. It knows one repository, "Model code", and an answer asked with one ends in "(Read <name>.)".
 final class StubAnswers: URLProtocol {
   static var count = 0
   private var stopped = false
@@ -244,7 +244,7 @@ final class StubAnswers: URLProtocol {
     }
     Self.count += 1
     let args = CommandLine.arguments, failing = args.contains("-offline") ? 1 : args.contains("-offline2") ? 2 : 0
-    if Self.count == failing {
+    if Self.count == failing || args.contains("-gone") {
       return client!.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
     }
     let more = args.contains("-busyvoice") ? [" This is the second sentence.", " This is the third one.", " And this is the last."] : []

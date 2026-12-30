@@ -65,7 +65,7 @@ final class CallTests: XCTestCase {
     call.tap()
     wait("callSent", "label CONTAINS 'What does this say?'")
     XCTAssertEqual(sent().map(\.what), ["page 1, 1 strokes, turn 1"])
-    wait("call", "label CONTAINS 'Speaking'")
+    wait("call", "label CONTAINS 'Answering'")
     shot("speaking")
     let delay = XCTAttachment(string: app.staticTexts["callDelay"].label)
     delay.name = "seconds from the last word to the request"
@@ -75,7 +75,7 @@ final class CallTests: XCTestCase {
     end.tap()
     XCTAssertTrue(app.staticTexts["call"].waitForNonExistence(timeout: 5))
     XCTAssertTrue(call.exists)
-    app.navigationBars.buttons["Questions"].tap()
+    app.openList()
     app.cells.containing(NSPredicate(format: "label CONTAINS 'What does this say?'")).firstMatch.tap()
     XCTAssertTrue(app.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS 'so a patient household'")).firstMatch.waitForExistence(timeout: 10))
     shot("in the list")
@@ -109,7 +109,7 @@ final class CallTests: XCTestCase {
     wait("callSent", "label CONTAINS 'What is rho?'")
     app.buttons["End"].tap()
     XCTAssertTrue(app.staticTexts["call"].waitForNonExistence(timeout: 5))
-    app.navigationBars.buttons["Questions"].tap()
+    app.openList()
     app.cells.containing(NSPredicate(format: "label CONTAINS 'What is rho?'")).firstMatch.tap()
     XCTAssertTrue(app.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS 'has a low'")).firstMatch.waitForExistence(timeout: 15))
     XCTAssertFalse(app.webViews.buttons["Retry"].exists)
@@ -190,10 +190,72 @@ final class CallTests: XCTestCase {
     XCTAssertEqual(app.staticTexts["callSent"].label, "")
   }
 
-  func testNoConnectionEndsTheCall() {
+  /// A call from the chat stays in it: its state and time over the ask box, the words as turns, and what is typed is answered aloud too.
+  func testCallInTheChat() {
+    launch(silence(4) + "What is rho?")
+    app.navigationBars.buttons["Chat"].tap()
+    let web = app.webViews, bar = app.staticTexts["call"]
+    func says(_ s: String, _ seconds: TimeInterval = 20) { XCTAssertTrue(web.staticTexts[s].waitForExistence(timeout: seconds), s) }
+    XCTAssertTrue(web.buttons["Start voice call"].waitForExistence(timeout: 5))
+    web.buttons["Start voice call"].tap()
+    XCTAssertTrue(web.buttons["End call"].waitForExistence(timeout: 5))
+    says("Listening")
+    XCTAssertFalse(web.buttons["Start voice call"].exists)
+    XCTAssertFalse(bar.exists)
+    shot("listening")
+    wait("callSent", "label CONTAINS 'What is rho?'")
+    says("What is rho?")
+    says("Answering")
+    shot("answering")
+    says("Listening", 60)
+    let box = web.textViews.firstMatch
+    box.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    wait(for: [expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: box)], timeout: 5)
+    box.typeText("And beta?")
+    sleep(1)
+    web.buttons["Ask"].firstMatch.tap()
+    says("Answering")
+    app.navigationBars.buttons["Chat"].tap()   // the chat out of sight: the bar over the page
+    XCTAssertTrue(bar.waitForExistence(timeout: 5))
+    app.navigationBars.buttons["Chat"].tap()
+    XCTAssertTrue(web.buttons["End call"].waitForExistence(timeout: 5))
+    XCTAssertFalse(bar.exists)
+    sleep(1)
+    web.buttons["Mute"].tap()
+    XCTAssertTrue(web.buttons["Unmute"].waitForExistence(timeout: 5))
+    web.buttons["End call"].tap()
+    XCTAssertTrue(web.buttons["Start voice call"].waitForExistence(timeout: 5))
+    XCTAssertTrue(call.exists)
+    XCTAssertFalse(bar.exists)
+  }
+
+  /// In edit mode the words of a call from the chat become an edit, and the chat goes over to it.
+  func testEditCallInTheChat() {
+    launch(silence(4) + "Make this bigger.", ["-document"])
+    app.navigationBars.buttons["Chat"].tap()
+    XCTAssertTrue(app.webViews.buttons["Start voice call"].waitForExistence(timeout: 5))
+    app.webViews.buttons["Start voice call"].tap()
+    wait("editSent", "label CONTAINS 'Make this bigger.'")
+    XCTAssertTrue(app.staticTexts["editSent"].label.hasPrefix("page 1: 0 strokes"), app.staticTexts["editSent"].label)
+    XCTAssertTrue(app.webViews.staticTexts["Edited the page."].waitForExistence(timeout: 20))
+    XCTAssertTrue(app.webViews.buttons["End call"].exists)
+    XCTAssertFalse(app.staticTexts["call"].exists)
+  }
+
+  /// The connection is lost for a moment: the question is asked again, and the call goes on.
+  func testALostConnectionComesBack() {
     launch("What is rho?", ["-offline"])
     call.tap()
-    wait("call", "label == 'The connection is gone, so the call has ended.'")
+    wait("call", "label BEGINSWITH 'Reconnecting'")
+    wait("call", "label BEGINSWITH 'Answering'")
+    wait("call", "label BEGINSWITH 'Listening'", 60)
+    XCTAssertEqual(sent().count, 1)
+  }
+
+  func testNoConnectionEndsTheCall() {
+    launch("What is rho?", ["-gone"])
+    call.tap()
+    wait("call", "label == 'The connection is gone, so the call has ended.'", 40)
     XCTAssertTrue(call.exists)
     swipeUp(app.staticTexts["call"])   // this one may be swiped away
     XCTAssertTrue(app.staticTexts["call"].waitForNonExistence(timeout: 5))
@@ -225,7 +287,7 @@ final class CallTests: XCTestCase {
     swipeUp(bar)
     sleep(1)
     XCTAssertTrue(bar.exists && call.exists == false)
-    app.navigationBars.buttons["Questions"].tap()
+    app.openList()
     sleep(2)
     check("column")
     if !whole { XCTAssertGreaterThan(card.frame.minY, hangUp.frame.maxY) }
@@ -246,8 +308,9 @@ final class CallTests: XCTestCase {
     app.webViews.buttons["Dictate"].tap()
     wait("dictation", "label == 'Listening…'")
     XCTAssertFalse(app.staticTexts["call"].exists)
-    call.tap()
-    wait("call", "label == 'Listening'")
+    call.tap()   // with a chat open: the call goes on in it
+    XCTAssertTrue(app.webViews.buttons["End call"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.staticTexts["call"].exists)
     XCTAssertFalse(app.staticTexts["dictation"].exists)
   }
 

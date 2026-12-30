@@ -5,103 +5,186 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat</title>
 <style>
-/* The blue of a question's box on the page runs through its chat: the number's tab, the tint behind what was asked, the send button.
-   Answers are set in a serif, as the paper is; everything to press is in the system font. Nothing loads from the network. */
+/* Laid out like Claude Code's chat in VS Code, so that one hand knows both: the open chats as tabs, a title with icons, the question in a bubble that stays in
+   sight, the answer on a line of dots, and an ask box in two rows. The styles are Margin's own. The number's tab keeps the blue of the
+   question's box on the page. Nothing loads from the network. */
 :root {
-  --ink: #1b2130; --muted: #636b7b; --line: #e1e4ea; --accent: #2a52be; --accent-soft: rgba(42, 82, 190, .09);
-  --card: #ffffff; --field: #f4f5f8; --danger: #b3261e; --on-accent: #fff;
-  --ui: -apple-system, system-ui, sans-serif; --prose: ui-serif, Georgia, "Times New Roman", serif;
-  --side: max(20px, calc((100% - 720px) / 2));   /* the chat keeps a line's length, in the middle of a wide panel */
+  --ink: #202020; --muted: #6a6a6e; --card: #fafafd; --raised: #ffffff; --line: rgba(32, 32, 32, .12); --edge: rgba(32, 32, 32, .2);
+  --bubble: #ededf0; --well: #f1f1f4; --hover: rgba(0, 0, 0, .07); --picked: rgba(0, 0, 0, .12);
+  --accent: #b4532f; --accent-soft: rgba(217, 119, 87, .13); --brand: #c6613f; --mark: #2a52be; --on-mark: #fff; --on-accent: #fff;
+  --good: #2b9459; --danger: #b3261e; --float: 0 1px 3px rgba(0, 0, 0, .08), 0 12px 32px rgba(0, 0, 0, .15);
+  --ui: -apple-system, system-ui, sans-serif; --mono: ui-monospace, Menlo, monospace;
+  --side: max(14px, calc((100% - 720px) / 2));   /* the chat keeps a line's length, in the middle of a wide panel */
+  --tabs: 38px; --head: 82px;   /* the tabs; the tabs and the title */
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --ink: #e6e9f0; --muted: #9aa2b3; --line: #323845; --accent: #8aa5f7; --accent-soft: rgba(138, 165, 247, .15);
-    --card: #1c2028; --field: #272c37; --danger: #f07a72; --on-accent: #131a2e; color-scheme: dark; }
+  :root { --ink: #cfcfcf; --muted: #929292; --card: #191a1b; --raised: #242526; --line: rgba(255, 255, 255, .11); --edge: rgba(255, 255, 255, .19);
+    --bubble: #2a2b2c; --well: #121314; --hover: rgba(255, 255, 255, .08); --picked: rgba(255, 255, 255, .14);
+    --accent: #e08b6d; --accent-soft: rgba(217, 119, 87, .18); --brand: #c6613f; --mark: #8aa5f7; --on-mark: #131a2e;
+    --good: #5fb983; --danger: #f48771; --float: 0 2px 6px rgba(0, 0, 0, .25), 0 14px 36px rgba(0, 0, 0, .45); color-scheme: dark; }
 }
 *, *::before, *::after { box-sizing: border-box; }
-html, body { margin: 0; background: var(--card); color: var(--ink); font: 15px/1.45 var(--ui); -webkit-text-size-adjust: 100%; }
+html, body { margin: 0; background: var(--card); color: var(--ink); font: 15px/1.5 var(--ui); -webkit-text-size-adjust: 100%; }
 html { overflow-x: clip; }
 body { display: flex; flex-direction: column; min-height: 100vh; overflow-x: clip; }
-button { -webkit-tap-highlight-color: transparent; cursor: pointer; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button { -webkit-tap-highlight-color: transparent; cursor: pointer; font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 svg { display: block; flex: none; }
 
-header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 14px;
+/* The open chats. The one in front goes over into the chat below it. */
+#tabs { position: sticky; top: 0; z-index: 4; display: flex; align-items: stretch; height: var(--tabs); background: var(--well); box-shadow: inset 0 -1px var(--line); }
+#tabs[hidden] { display: none; }
+#tabs .row { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#tabs .row::-webkit-scrollbar { display: none; }
+#tabs .tab { flex: 0 1 auto; display: flex; align-items: center; min-width: 124px; max-width: 200px; border-right: 1px solid var(--line); color: var(--muted); }
+#tabs .tab.on { flex-shrink: 0; background: var(--card); color: var(--ink); box-shadow: inset 0 2px var(--brand); }
+#tabs .tab button { border: 0; background: none; height: 100%; }
+#tabs .name { flex: 1; display: flex; align-items: center; gap: 7px; min-width: 0; padding: 0 2px 0 11px; font-size: 13px; }
+#tabs .name .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tabs .num { min-width: 17px; padding: 0 4px; font-size: 11px; }
+#tabs .shut { flex: none; width: 30px; padding: 0; color: var(--muted); font-size: 17px; line-height: 1; }
+#tabs .tab:not(.on) .shut { opacity: .55; }
+#tabs > .iconbtn { margin: 2px 4px; height: auto; }
+@media (hover: hover) { #tabs .tab:not(.on):hover { background: var(--hover); } #tabs .shut:hover { color: var(--ink); opacity: 1; } }
+
+header { position: sticky; top: var(--tabs); z-index: 4; display: flex; align-items: center; gap: 2px; height: calc(var(--head) - var(--tabs)); padding: 0 6px 0 14px;
   background: var(--card); border-bottom: 1px solid var(--line); }
 header[hidden] { display: none; }
-header .t { min-width: 22px; padding: 2px 6px; border-radius: 5px; background: var(--accent); color: var(--on-accent);
-  font-size: 13px; font-weight: 600; text-align: center; }
-.edit header .t { background: none; color: var(--ink); padding: 0; }
-header .s { font-size: 14px; font-weight: 500; white-space: nowrap; }
-header .grow { flex: 1; }
-.iconbtn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 34px; min-height: 34px; border: 0;
-  background: none; padding: 0 8px; border-radius: 9px; color: var(--muted); font: inherit; font-size: 14px; white-space: nowrap; }
+.num { flex: none; min-width: 20px; padding: 1px 5px; border-radius: 5px; background: var(--mark); color: var(--on-mark); font-size: 12px;
+  font-weight: 600; text-align: center; }
+.num:empty { display: none; }
+header .s { flex: 1; min-width: 0; margin: 0 6px 0 8px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+header .num:empty + .s { margin-left: 0; }
+.iconbtn { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 34px; height: 34px; border: 0; background: none;
+  padding: 0 6px; border-radius: 6px; color: var(--muted); white-space: nowrap; }
 .iconbtn[hidden] { display: none; }
-.iconbtn.warn { color: var(--danger); font-weight: 600; }
-header [data-x="close"] { color: var(--accent); padding-left: 2px; }
-@media (hover: hover) { .iconbtn:hover { background: var(--accent-soft); } }
+.iconbtn.warn { color: var(--danger); font-size: 14px; font-weight: 600; }
+.iconbtn[aria-expanded="true"] { background: var(--picked); color: var(--ink); }
+@media (hover: hover) { .iconbtn:hover { background: var(--hover); color: var(--ink); } .iconbtn.warn:hover { color: var(--danger); } }
 
-#chat { flex: 1; padding: 20px var(--side) 28px; }
+/* The chats asked before, under the clock. */
+#past { position: fixed; z-index: 5; top: calc(var(--head) - 3px); right: 8px; width: min(400px, calc(100% - 16px)); max-height: min(480px, 70vh);
+  display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: var(--float); }
+#past[hidden] { display: none; }
+#past input { flex: none; width: 100%; border: 1px solid var(--edge); border-radius: 6px; padding: 6px 10px; background: var(--card); color: inherit;
+  font: 16px/1.4 var(--ui); outline: 0; }   /* 16: below that iOS zooms the page in */
+#past input:focus { border-color: var(--brand); }
+#past .rows { overflow-y: auto; min-height: 0; }
+#past .rows button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 4px 8px; border: 0; border-radius: 6px;
+  background: none; text-align: left; }
+#past .rows .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#past .rows .w { flex: none; color: var(--muted); font-size: 13px; }
+#past .rows .on { background: var(--picked); }
+#past .none { padding: 12px 8px; color: var(--muted); text-align: center; }
+@media (hover: hover) { #past .rows button:not(.on):hover { background: var(--hover); } }
+
+#chat { flex: 1; display: flex; flex-direction: column; padding: 14px var(--side) 28px; }
+#saying:not([hidden]) { margin: 0 var(--side) 28px auto; }
+#chat .tq { flex: 1; }
 #chat .tq, #chat .tq-node { gap: 14px; }
+#chat .tq-turn { gap: 8px; }
+#chat .tq-node { scroll-margin: var(--head) 0 130px; }
 .q { font-size: 13px; color: var(--muted); }
-#chat .tq-user { max-width: 85%; padding: 9px 14px; border-radius: 16px 16px 4px 16px; }
-#chat .tq-quote { font-family: var(--prose); }
-/* The quiet row under an answer: words, not boxes. */
-#chat .tq-acts { gap: 4px 16px; align-items: center; }
-#chat .tq-acts .tq-btn, #chat .tq-note .tq-btn { border: 0; background: none; padding: 5px 0; border-radius: 6px; color: var(--accent); font-size: 14px; }
-#chat .tq-acts .tq-btn:disabled { color: var(--muted); }
-#chat details.tq-branch > summary { padding: 7px 10px; }
-#chat .tq-live > .tq-note { animation: wait 1.6s ease-in-out infinite; }
-@keyframes wait { 50% { opacity: .4; } }
-.starts { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 14px; }
-.starts button { border: 1px solid var(--line); background: none; color: var(--ink); border-radius: 12px; padding: 9px 14px; font: inherit; text-align: left; }
-@media (hover: hover) { .starts button:hover { border-color: var(--accent); background: var(--accent-soft); } }
+/* The question stays in sight while its answer is read. */
+#chat .tq-top { position: sticky; top: var(--head); z-index: 1; padding: 6px 0 10px;
+  background: linear-gradient(var(--card) calc(100% - 10px), transparent); }
+#chat .tq-user { max-width: 85%; max-height: 30vh; overflow-y: auto; padding: 7px 12px; border-radius: 12px; background: var(--bubble); }
+#chat .tq-quote { font-style: normal; font-size: 13px; border-left-color: var(--edge); }
+/* An answer is a dot on the line: green once it is there, orange while it comes, red where it failed. */
+#chat .tq-ans, #chat .tq-note.err { position: relative; padding-left: 20px; }
+#chat .tq-ans::before, #chat .tq-note.err::before { content: ""; position: absolute; left: 3px; top: calc(.75em - 3px); width: 7px; height: 7px;
+  border-radius: 50%; background: var(--good); }
+#chat .tq-ans:has(.cut)::before { background: var(--muted); }
+#chat .tq-note.err::before { background: var(--danger); }
+#chat .tq-live::before { background: var(--brand); box-shadow: 0 0 0 2.5px var(--accent-soft); }
+#chat .tq-live:has(> .spin:only-child)::before, #chat .tq-live:has(> .tq-note)::before { display: none; }
+#chat .tq-live:has(> .spin:only-child) { padding-left: 0; }
+.spin { display: flex; align-items: center; min-height: 28px; font-weight: 500; }
+.spin i { width: 20px; color: var(--brand); font: 17px/1 var(--ui); font-style: normal; }
+.tq-live > .spin:not(:only-child) { margin-left: -20px; }
+/* The quiet row under an answer. */
+#chat .tq-acts { gap: 2px; align-items: center; padding-left: 14px; }
+#chat .tq-acts .tq-btn, #chat .tq-note .tq-btn { display: inline-flex; align-items: center; min-height: 28px; border: 0; background: none; padding: 2px 6px;
+  border-radius: 6px; color: var(--muted); font-size: 13px; }
+#chat .tq-acts .err + .tq-btn, #chat .tq-note.err .tq-btn { color: var(--accent); }
+#chat .tq-acts .err { padding-left: 6px; }
+@media (hover: hover) { #chat .tq-acts .tq-btn:not(:disabled):hover, #chat .tq-note .tq-btn:hover { background: var(--hover); color: var(--ink); } }
+#chat .tq-branches { border-left-width: 1px; margin-left: 6px; }
+#chat details.tq-branch > summary { padding: 7px 10px; border-radius: 6px; }
+#chat .err { color: var(--danger); font-size: 14px; }
 
-.ans { font: 16px/1.6 var(--prose); overflow-wrap: anywhere; min-width: 0; }
-.ans p, .ans ul, .ans ol, .ans blockquote, .ans pre, .ans table { margin: 0 0 .8em; }
-.ans > :last-child { margin-bottom: 0; }
-.ans ul, .ans ol { padding-left: 1.4em; }
-.ans li { margin: .25em 0; }
-.ans code { font-size: 13.5px; background: var(--field); padding: 1px 4px; border-radius: 4px; }
-.ans pre { white-space: pre-wrap; background: var(--field); padding: 10px 12px; border-radius: 10px; }
-.ans pre code { background: none; padding: 0; }
-.ans h1, .ans h2, .ans h3, .ans h4 { font: 600 16px/1.35 var(--ui); margin: 1.2em 0 .4em; }
-.ans blockquote { padding-left: 12px; border-left: 2px solid var(--line); color: var(--muted); }
-.ans table { width: 100%; border-collapse: collapse; font: 14px/1.4 var(--ui); }
-.ans th, .ans td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+/* What is being said in a call, before it goes. */
+#saying { flex: none; align-self: flex-end; max-width: 85%; padding: 7px 12px; border: 1px dashed var(--edge); border-radius: 12px; color: var(--muted); overflow-wrap: anywhere; }
+
+/* Nothing asked yet: the middle of the panel. */
+.fresh #chat .tq { justify-content: center; }
+.fresh #chat .tq-rootnode { align-items: center; }
+.fresh #chat .tq-rootnode::before { content: "\273B\FE0E"; color: var(--brand); font: 40px/1 var(--ui); }
+.fresh .q { font-size: 15px; text-align: center; }
+.starts { display: flex; flex-direction: column; align-self: center; width: min(320px, 100%); }
+.starts button { border: 0; background: none; border-radius: 6px; padding: 8px 12px; text-align: center; }
+@media (hover: hover) { .starts button:hover { background: var(--hover); } }
+
+.ans { overflow-wrap: anywhere; min-width: 0; }
+.ans p, .ans ul, .ans ol, .ans blockquote, .ans pre, .ans table { margin: .65em 0 0; }
+.ans > :first-child { margin-top: 0; }
+.ans ul, .ans ol { padding-left: 1.8em; }
+.ans li { margin: .2em 0; }
+.ans code { font: .88em var(--mono); background: var(--well); border: 1px solid var(--line); padding: 1px 3px; border-radius: 4px; }
+.ans pre { white-space: pre-wrap; background: var(--well); border: 1px solid var(--line); padding: 8px 10px; border-radius: 8px; }
+.ans pre code { background: none; border: 0; padding: 0; }
+.ans h1, .ans h2, .ans h3, .ans h4 { font-size: 1.08em; font-weight: 600; line-height: 1.35; margin: 1.2em 0 0; }
+.ans h1 { font-size: 1.38em; } .ans h2 { font-size: 1.21em; }
+.ans blockquote { padding-left: 10px; border-left: 2px solid var(--edge); }
+.ans table { width: fit-content; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; border-spacing: 0; background: var(--well); font-size: 14px; }
+.ans th, .ans td { padding: 4px 8px; text-align: left; vertical-align: top; }
+.ans td { border-top: 1px solid var(--line); }
 /* Maths wider than the chat is drawn smaller, down to the size fitMath allows (panel.js); only past that does it scroll, by itself. */
 .ans mjx-container { max-width: 100%; }
 .ans mjx-container[display="true"] { overflow-x: auto; overflow-y: hidden; padding: 2px 0 4px; scrollbar-width: thin; }
 .ans mjx-container > svg { display: inline-block; max-width: 100%; height: auto; }
-.by { font: 12px var(--ui); color: var(--muted); margin-top: 8px; }
-.cut { margin-top: 8px; font-size: 14px; color: var(--muted); }
-.edit .tq-btn.go, .edit .tq-selask { display: none; }   /* an edit has one line of turns */
-#chat .err { color: var(--danger); font-size: 14px; }
+.by, .cut { margin-top: 6px; font-size: 13px; color: var(--muted); }
+.edit #chat .tq-btn.go, .edit .tq-selask { display: none; }   /* an edit has one line of turns */
 
-/* The one ask box, kept at the bottom as in any chat app. */
-#dock { position: sticky; bottom: 0; z-index: 2; padding: 0 var(--side) calc(12px + env(safe-area-inset-bottom)); background: var(--card); }
+/* The one ask box, kept at the bottom: the words, and under them what goes along and the buttons. */
+#dock { position: sticky; bottom: 0; z-index: 3; padding: 0 var(--side) calc(12px + env(safe-area-inset-bottom)); background: var(--card); }
 #dock[hidden] { display: none; }
-#dock::before { content: ""; position: absolute; inset: -20px 0 100%; background: linear-gradient(transparent, var(--card)); pointer-events: none; }
-#dock .tq-ask { gap: 4px; }
-#dock .tq-row { align-items: flex-end; gap: 2px; padding: 5px; border: 1px solid var(--line); border-radius: 22px; background: var(--field); }
-#dock .tq-row:focus-within { border-color: var(--accent); }
-#dock textarea { flex: 1; min-width: 0; field-sizing: content; min-height: 34px; max-height: 40vh; resize: none; border: 0; outline: 0;
-  background: none; padding: 6px 4px 6px 12px; font: 16px/22px var(--ui); }
+#dock::before { content: ""; position: absolute; inset: -28px 0 100%; background: linear-gradient(transparent, var(--card)); pointer-events: none; }
+#dock .tq-ask { position: relative; gap: 0; border: 1px solid var(--edge); border-radius: 12px; background: var(--raised); }
+#dock .tq-ask:focus-within { border-color: var(--brand); }
+/* A call: its state and time, above the words. */
+#dock .line { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border-bottom: 1px solid var(--line); font-size: 14px; }
+#dock .line .sign { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
+#dock .line.busy .sign { background: var(--brand); animation: beat 1s ease-in-out infinite alternate; }
+#dock .line.muted .sign { background: var(--muted); }
+#dock .line .state { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dock .line .time { color: var(--muted); font-variant-numeric: tabular-nums; }
+#dock .line button { flex: none; min-height: 30px; padding: 2px 10px; border: 0; border-radius: 6px; background: var(--hover); font-size: 13px; }
+#dock .line .end { background: var(--danger); color: var(--card); font-weight: 600; }
+@keyframes beat { to { opacity: .3; } }
+#dock .tq-row { flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 6px 6px; }
+#dock textarea { flex: 1 0 100%; min-width: 0; field-sizing: content; min-height: 42px; max-height: 40vh; resize: none; border: 0; outline: 0;
+  background: none; padding: 10px 8px 6px; font: 16px/24px var(--ui); }
 #dock textarea::placeholder { color: var(--muted); opacity: 1; }
 #dock textarea:placeholder-shown { white-space: nowrap; overflow: hidden; }   /* a hint is one line, in a narrow column too */
-#dock .tq-btn.primary { display: flex; align-items: center; justify-content: center; min-width: 34px; height: 34px; padding: 0 8px; border: 0;
-  border-radius: 17px; font-size: 15px; font-weight: 600; }
-#dock .tq-btn.primary.words { padding: 0 14px; }
+#dock .with { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding-left: 8px; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+#dock .chip { padding: 2px 8px; border-radius: 6px; background: var(--hover); color: var(--ink); }
+#dock .chip:empty, #dock .model:empty { display: none; }
+#dock .tq-btn.primary { display: flex; align-items: center; justify-content: center; min-width: 32px; height: 32px; padding: 0 6px; border: 0;
+  border-radius: 6px; background: var(--brand); color: #fff; font-size: 14px; font-weight: 600; }
+#dock .tq-btn.primary.words { padding: 0 12px; }
 #dock .tq-btn.primary[hidden] { display: none; }
 #dock :disabled { opacity: .45; }
-#dock .mic { border-radius: 17px; }
+#dock .iconbtn { height: 32px; min-width: 32px; }
 #dock .mic.on { color: var(--danger); }
-#dock .alt { align-self: flex-end; }
-.tq-target { display: flex; align-items: center; gap: 6px; padding-left: 12px; font-size: 13px; color: var(--muted); }
+#dock .alt { font-size: 13px; }
+.tq-target { display: flex; align-items: center; gap: 6px; margin: 6px 6px 0; padding-left: 8px; border-radius: 6px; background: var(--hover); font-size: 13px; }
 .tq-target[hidden] { display: none; }
 .tq-tl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tq-x { border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; min-width: 34px; min-height: 30px; }
-body > .tq-selask { border-radius: 17px; padding: 7px 14px; font-weight: 600; }
+body > .tq-selask { border: 0; border-radius: 6px; padding: 7px 12px; background: var(--brand); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 </style>
 <script>
@@ -118,12 +201,17 @@ window.MathJax = {
 <script src="tree.js"></script>
 </head>
 <body>
-<header hidden><button class="iconbtn" type="button" data-x="close" aria-label="Back to questions"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span></span></button>
-  <span class="t"></span><span class="s"></span><span class="grow"></span>
-  <button class="iconbtn" type="button" data-x="wide" aria-label="Wider or narrower"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></button>
-  <button class="iconbtn" type="button" data-x="del" hidden>Delete</button>
+<nav id="tabs" aria-label="Open chats" hidden><div class="row"></div>
+  <button class="iconbtn" type="button" data-x="new" aria-label="New chat"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></nav>
+<header hidden><span class="num"></span><span class="s"></span>
+  <button class="iconbtn" type="button" data-x="past" aria-label="Previous chats" aria-expanded="false"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.5M4 4v4.5h4.5M12 8v4.4l3 1.8"/></svg></button>
+  <button class="iconbtn" type="button" data-x="wide" aria-label="Wider or narrower"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+  <button class="iconbtn" type="button" data-x="del" aria-label="Delete" hidden><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7M10.3 10.5v5.5M13.7 10.5v5.5"/></svg></button>
+  <button class="iconbtn" type="button" data-x="close" aria-label="Back to questions"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg></button>
 </header>
+<div id="past" role="dialog" aria-label="Previous chats" hidden><input type="text" placeholder="Search chats…" aria-label="Search chats" autocomplete="off"><div class="rows"></div></div>
 <div id="chat"></div>
+<div id="saying" hidden></div>
 <div id="dock"></div>
 <script src="panel.js"></script>
 </body>

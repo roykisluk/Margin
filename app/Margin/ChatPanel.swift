@@ -7,6 +7,9 @@ import MarginCore
 final class ChatPanel: UIViewController, WKNavigationDelegate {
   let web: WKWebView
   var onMessage: ([String: Any]) -> Void = { _ in }
+  /// The chat's background (`--card` in panel.html), and the column's.
+  static let ground = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 25 / 255, green: 26 / 255, blue: 27 / 255, alpha: 1)
+                                                               : UIColor(red: 250 / 255, green: 250 / 255, blue: 253 / 255, alpha: 1) }
   private var ready = false
   private var waiting: [(String, String)] = []   // calls made before the page loaded
 
@@ -30,9 +33,9 @@ final class ChatPanel: UIViewController, WKNavigationDelegate {
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    view.backgroundColor = .systemBackground
+    view.backgroundColor = Self.ground
     web.isOpaque = false
-    web.backgroundColor = .systemBackground
+    web.backgroundColor = Self.ground
     web.navigationDelegate = self
     web.frame = view.bounds
     web.autoresizingMask = [.flexibleWidth, .flexibleHeight]

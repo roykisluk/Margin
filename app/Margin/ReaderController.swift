@@ -432,9 +432,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
 
     barItems = [   // the first is the rightmost, above the column
-      UIBarButtonItem(title: "Questions", image: UIImage(systemName: "list.bullet"), primaryAction: UIAction { [weak self] _ in
+      UIBarButtonItem(title: "Chat", image: UIImage(systemName: "text.bubble"), primaryAction: UIAction { [weak self] _ in
         guard let self else { return }
-        setColumn(!columnOpen)
+        if columnOpen { setColumn(false) } else { fillColumn(); setColumn(true) { [weak self] in self?.readyToType(new: self?.chat?.turns.isEmpty == true) } }
       }),
       boxItem,
       toolsItem,
@@ -461,7 +461,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       showBarItems()
     }
   }
-  /// In a narrow window UIKit puts what does not fit behind "…", from the right: there the list button and Send come first, on
+  /// In a narrow window UIKit puts what does not fit behind "…", from the right: there the chat button and Send come first, on
   /// the left.
   func showBarItems() {
     let send = (editor == nil ? [] : [sendItem]) + (canCall ? [callItem] : [])
@@ -475,7 +475,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     didSet {
       callItem.image = UIImage(systemName: call == nil ? "phone" : "phone.down.fill")
       callItem.title = call == nil ? "Call Claude" : "End Call"
-      if call == nil { editor?.moved() }   // marks waited for the call's words
+      if call == nil {
+        editor?.moved()   // marks waited for the call's words
+        panel.call("call", Call.Line?.none)
+      }
+      showOpen()   // its phone button comes or goes
     }
   }
   let callBar = EditBar("call")
@@ -483,9 +487,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   private lazy var editBelow = editBar.topAnchor.constraint(equalTo: callBar.bottomAnchor, constant: 8)
   private var canCall: Bool { Ear.works && Self.relay != nil && live == nil }
   lazy var callItem = UIBarButtonItem(title: "Call Claude", image: UIImage(systemName: "phone"), primaryAction: UIAction { [weak self] _ in
-    guard let self else { return }
-    if let call { call.end() } else if current != nil { call = Call(self) }
+    self?.toggleCall()
   })
+  func toggleCall() { if let call { call.end() } else if current != nil, canCall { call = Call(self) } }
   /// Kept once made: an edit may still be under way when its document is opened again.
   var editors: [String: Editor] = [:]
   lazy var sendItem = UIBarButtonItem(title: "Send Marks", image: UIImage(systemName: "paperplane"), primaryAction: UIAction { [weak self] _ in
@@ -692,7 +696,6 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   /// A tap that stops a gliding scroll only stops it: it neither toggles the bars nor closes the column.
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-    if g === columnPan, touch.view?.isDescendant(of: grip) == true { return false }   // the grip moves the edge instead
     if g === texts.pan { return marks.text(at: touch.location(in: pdfView), in: pdfView) != nil }   // elsewhere a finger scrolls
     // in Pen the Pencil writes: a dot over a box or a highlight is ink, not a tap (a finger tap still opens them)
     let pencil = touch.type == .pencil || (Self.fingerPencil && touch.type == .direct)
@@ -1551,19 +1554,19 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   // MARK: the column
 
-  /// On the right: this PDF's questions, and a question's chat over them. It slides in from the right edge with a
-  /// swipe (the left edge stays iOS's way back to the library) and out with a swipe to the right, a tap on the page or
-  /// the list button. It sits beside the page, which narrows once the column is in; in compact width it covers the
-  /// page. Its width is the person's: the grip on its left edge drags it wider or narrower (25% to 75% of the window,
-  /// kept for next time); dragged past 85%, or a double tap on the grip, or the chat's ⤢ button, and it covers the
-  /// whole window ("full"), until dragged or tapped back.
+  /// On the right: a chat, with this PDF's open chats as tabs above it, and under it the list of all its questions. It slides in
+  /// from the right edge with a swipe (the left edge stays iOS's way back to the library) and out with a swipe to the right, a tap on
+  /// the page or the chat button. It sits beside the page, which narrows once the column is in; in compact width it covers the
+  /// page. Its width is the person's: the grip on its left edge drags it wider or narrower (280 points, or 25% of a narrow window, to
+  /// 75%, kept for next time); dragged narrower still it closes; dragged past 85%, or a double tap on the grip, or the chat's ⤢
+  /// button, and it covers the whole window ("full"), until dragged or tapped back.
   let column = UIView()
-  let grip = UIView()
+  let grip = Grip()
   lazy var gripPan = UIPanGestureRecognizer(target: self, action: #selector(dragGrip))
   var gripStart: CGFloat = 0
   var columnShare: CGFloat {
     get { CGFloat(UserDefaults.standard.object(forKey: "columnShare") as? Double ?? 0.38) }
-    set { UserDefaults.standard.set(Double(min(0.75, max(0.25, newValue))), forKey: "columnShare") }
+    set { UserDefaults.standard.set(Double(min(0.75, max(0.1, newValue))), forKey: "columnShare") }
   }
   var columnFull: Bool {
     get { UserDefaults.standard.bool(forKey: "columnFull") }
@@ -1580,7 +1583,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   func setUpColumn() {
     column.isHidden = true
-    column.backgroundColor = .secondarySystemBackground
+    column.backgroundColor = ChatPanel.ground
     for v in [pdfView, column] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
     addChild(panel)
     let line = UIView()   // the column's edge against the page
@@ -1606,21 +1609,14 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     view.addGestureRecognizer(edgePan)
     column.addGestureRecognizer(columnPan)
 
-    // the grip: a 16-point strip along the column's left edge, a short bar in the middle of it to show it is there
-    let bar = UIView()
-    bar.backgroundColor = .tertiaryLabel
-    bar.layer.cornerRadius = 2
-    bar.isUserInteractionEnabled = false
     grip.accessibilityIdentifier = "grip"
     grip.accessibilityLabel = "Column width"
-    for v in [grip, bar] { v.translatesAutoresizingMaskIntoConstraints = false }
-    column.addSubview(grip)
-    grip.addSubview(bar)
+    grip.isHidden = true
+    grip.translatesAutoresizingMaskIntoConstraints = false
+    view.insertSubview(grip, aboveSubview: column)
     NSLayoutConstraint.activate([
-      grip.leadingAnchor.constraint(equalTo: column.leadingAnchor), grip.widthAnchor.constraint(equalToConstant: 16),
+      grip.leadingAnchor.constraint(equalTo: column.leadingAnchor, constant: -Grip.out), grip.widthAnchor.constraint(equalToConstant: 24),
       grip.topAnchor.constraint(equalTo: column.safeAreaLayoutGuide.topAnchor), grip.bottomAnchor.constraint(equalTo: column.bottomAnchor),
-      bar.centerXAnchor.constraint(equalTo: grip.centerXAnchor), bar.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
-      bar.widthAnchor.constraint(equalToConstant: 4), bar.heightAnchor.constraint(equalToConstant: 40),
     ])
     gripPan.delegate = self
     grip.addGestureRecognizer(gripPan)
@@ -1668,7 +1664,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       dragging = true
       sizeColumn(view.bounds.size)
       column.isHidden = false
-      if opening { sidebar.reload() }
+      if opening { sidebar.reload(); fillColumn() }
       holdPlace()
     case .changed:
       columnX.constant = min(0, max(-w, (opening ? 0 : -w) + g.translation(in: view).x))
@@ -1693,11 +1689,12 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// Sets the column's width; true when it covers the page (compact width, or full).
   @discardableResult func sizeColumn(_ size: CGSize) -> Bool {
     let compact = traitCollection.horizontalSizeClass == .compact
-    grip.isHidden = compact
+    grip.isHidden = compact || !columnOpen
     let over = compact || columnFull
-    columnW.constant = over ? size.width : (size.width * columnShare).rounded()
+    columnW.constant = over ? size.width : max(leastColumn(size), size.width * columnShare).rounded()
     return over
   }
+  private func leastColumn(_ size: CGSize) -> CGFloat { min(280, size.width * 0.25) }
 
   #if DEBUG
   var worstGap: CGFloat = -1   // no drag yet
@@ -1717,15 +1714,18 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     switch g.state {
     case .began:
       dragging = true
+      grip.held = true
       gripStart = columnW.constant
       holdPlace()
     case .changed:
-      let w = min(size.width, max(size.width * 0.2, gripStart - g.translation(in: view).x))
+      let w = min(size.width, max(leastColumn(size), gripStart - g.translation(in: view).x))
       columnW.constant = w
       columnX.constant = -w
       pageFollows()
     default:
       dragging = false
+      grip.held = false
+      if g.state == .ended, gripStart - g.translation(in: view).x < leastColumn(size) / 2 { return setColumn(false) }
       let share = columnW.constant / size.width
       columnFull = share > 0.85
       if !columnFull { columnShare = share }
@@ -1745,13 +1745,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   /// Opens a question (new, or asked before) in the column, over the list.
   func openChat(_ q: Question) {
-    let was = chat != nil || talk != nil
-    talk = nil
-    chat = q
-    let new = q.turns.isEmpty
-    marks.draft = new ? q : nil
-    marks.openID = q.id
-    showChat()
+    let was = chat != nil || talk != nil, new = q.turns.isEmpty
+    put(q)
     if was { readyToType(new: new) } else { slideIn { [weak self] in self?.readyToType(new: new) } }
   }
 
@@ -1770,13 +1765,84 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   func openTalk(_ id: String, go: Bool = true) {
     guard let t = editor?.talks.first(where: { $0.id == id }) else { return }
     let was = chat != nil || talk != nil
-    chat = nil
-    if marks.openID != nil { marks.openID = nil }
-    talk = id
-    showTalk()
+    put(t)
     if go, let page = pdfView.document?.page(at: t.page), middlePage != t.page { pdfView.go(to: page) }
     if was { readyToType() } else { slideIn { [weak self] in self?.readyToType() } }
   }
+
+  private func put(_ q: Question) {
+    talk = nil
+    chat = q
+    marks.draft = q.turns.isEmpty ? q : nil
+    marks.openID = q.id
+    front(q.id)
+    showChat()
+  }
+
+  private func put(_ t: EditTalk) {
+    chat = nil
+    if marks.openID != nil { marks.openID = nil }
+    talk = t.id
+    front(t.id)
+    showTalk()
+  }
+
+  /// The chats open as tabs above the chat, for each PDF; kept, so that they are there at the next launch. One that was deleted
+  /// since is left out where they are read (`isChat`).
+  private var tabs: [String] {
+    get { current.flatMap { (UserDefaults.standard.dictionary(forKey: "tabs") as? [String: [String]])?[$0.id] } ?? [] }
+    set {
+      guard let id = current?.id else { return }
+      var all = UserDefaults.standard.dictionary(forKey: "tabs") as? [String: [String]] ?? [:]
+      all[id] = newValue.isEmpty ? nil : newValue
+      UserDefaults.standard.set(all, forKey: "tabs")
+    }
+  }
+  private var lastFront: [String: String] = [:]   // by PDF: the tab last in front
+
+  private func isChat(_ id: String) -> Bool { marks.questions.contains { $0.id == id } || editor?.talks.contains { $0.id == id } == true }
+
+  private func front(_ id: String) {
+    if let pdf = current?.id { lastFront[pdf] = id }
+    let all = tabs.filter { $0 == id || isChat($0) }
+    tabs = all.contains(id) ? all : all.suffix(11) + [id]
+  }
+
+  /// Another chat of this document, from a tab or a list.
+  func open(_ id: String, go: Bool = true) {
+    guard let q = marks.questions.first(where: { $0.id == id }) else { return openTalk(id, go: go) }
+    if go { sidebar.onPick(q) } else { openChat(q) }
+  }
+
+  /// Closes a tab; the one beside it comes to the front, and with the last one the column closes. The chat itself stays in the lists.
+  private func shut(_ id: String) {
+    let i = tabs.firstIndex(of: id) ?? 0
+    tabs = tabs.filter { $0 != id && isChat($0) }
+    guard id == chat?.id ?? talk else { return showOpen() }
+    if let pdf = current?.id { lastFront[pdf] = nil }
+    if tabs.isEmpty { setColumn(false) } else { open(tabs[min(i, tabs.count - 1)], go: false) }
+  }
+
+  /// A chat about the whole page in view.
+  private func newChat() -> Question? {
+    guard let i = middlePage, let page = pdfView.document?.page(at: i) else { return nil }
+    return Question(page: i, rect: .page, text: page.string ?? "")
+  }
+
+  /// What the chat button and the swipe from the edge bring: the call's chat, else the tab last in front, else the newest chat, else a
+  /// new one. The page stays where it is. A live deck's session answers for itself, so there it is the list, as it is without a relay.
+  private func fillColumn() {
+    guard live == nil, let pdf = current?.id else { return }
+    let ids = [call?.chatID, lastFront[pdf]].compactMap { $0 } + past.map(\.id)
+    if let id = ids.first(where: isChat) {
+      if let q = marks.questions.first(where: { $0.id == id }) { put(q) } else if let t = editor?.talks.first(where: { $0.id == id }) { put(t) }
+    } else if Self.relay != nil, let q = newChat() { put(q) } else { return }
+    panel.view.transform = .identity
+    panel.view.isHidden = false
+  }
+
+  /// The open chat again, whichever kind it is.
+  private func showOpen() { if chat != nil { showChat() } else { showTalk() } }
 
   /// `then`: once it stands still. A web view that gets the keys while it is still off the screen scrolls to its box, and stays shifted.
   private func slideIn(then: @escaping () -> Void) {
@@ -1835,13 +1901,34 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     return high > low + 1 ? low...high : nil
   }
 
-  struct Show: Encodable { let id: String, page: Int, number: Int, text: String, turns: [Turn], running: String?, canAsk: Bool, canEdit: Bool, mic = Ear.works }
+  struct Show: Encodable {
+    let id: String, page: Int, number: Int, whole: Bool, text: String, turns: [Turn], running: String?, canAsk: Bool, canEdit: Bool
+    let list: [Past], tabs: [String], phone: Bool, model = claudeModel, mic = Ear.works
+  }
   struct ShowTalk: Encodable {
     struct Turn: Encodable { let id: String, role: String, content: String, parent: String?, commit: String?, undone: Bool? }
-    let id: String, page: Int, edit = true, box: Bool, turns: [Turn], running: String?, canAsk: Bool, mic = Ear.works
+    let id: String, page: Int, edit = true, box: Bool, turns: [Turn], running: String?, canAsk: Bool
+    let list: [Past], tabs: [String], phone: Bool, mic = Ear.works
   }
+  /// A chat of this document in the panel's list; `at`: when it last changed, in milliseconds.
+  struct Past: Encodable { let id: String, title: String, number: Int?, page: Int, at: Double }
   struct Piece: Encodable { let id: String, text: String }
   struct Failure: Encodable { let id: String, message: String }
+
+  /// This document's questions and edits, the newest first.
+  private var past: [Past] {
+    func title(_ said: String?, _ empty: String) -> String { said?.split(separator: "\n").first.map(String.init) ?? empty }
+    let saved = marks.questions, new = chat.flatMap { c in saved.contains { $0.id == c.id } ? nil : c }
+    let asked = (saved + [new].compactMap { $0 }).sorted(by: PageMarks.reading).enumerated().filter { $1.id != new?.id }.map { i, q in   // numbered as on the page, where a new one counts
+      Past(id: q.id, title: title(q.turns.first { $0.role == "user" }?.content, defaultQuestion), number: i + 1, page: q.page,
+           at: q.updatedAt.timeIntervalSince1970 * 1000)
+    }
+    let edits = (editor?.talks ?? []).map { e in
+      Past(id: e.id, title: title(e.turns.first { $0.role == "user" }?.content, "Pen marks"), number: nil, page: e.page,
+           at: e.updatedAt.timeIntervalSince1970 * 1000)
+    }
+    return (asked + edits).sorted { $0.at > $1.at }
+  }
 
   /// Sends the open question to the panel. While its answer is being written, that answer is left out of the turns:
   /// the panel streams it into its own place.
@@ -1849,8 +1936,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     guard let q = chat else { return }
     let mine = run?.q.id == q.id ? run : nil
     let number = marks.number(q)
-    panel.call("show", Show(id: q.id, page: q.page, number: number, text: q.text, turns: mine?.q.turns ?? q.turns,
-                            running: mine?.user.id, canAsk: run == nil && Self.relay != nil, canEdit: editor != nil))
+    panel.call("show", Show(id: q.id, page: q.page, number: number, whole: q.rect == .page, text: q.text, turns: mine?.q.turns ?? q.turns,
+                            running: mine?.user.id, canAsk: run == nil && Self.relay != nil, canEdit: editor != nil,
+                            list: past, tabs: tabs.filter { $0 == q.id || isChat($0) }, phone: canCall && call == nil))
     #if DEBUG
     panel.probe.text = String(format: "Page %d · x %.3f y %.3f w %.3f h %.3f\n%@",
                               q.page + 1, q.rect.x, q.rect.y, q.rect.w, q.rect.h, String(q.text.prefix(300)))
@@ -1866,7 +1954,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       return ShowTalk.Turn(id: u.id, role: u.role, content: said + (said.isEmpty || u.content.isEmpty ? "" : ": ") + u.content,
                            parent: i > 0 ? t.turns[i - 1].id : nil, commit: u.undone == true ? nil : u.commit, undone: u.undone)
     }
-    panel.call("show", ShowTalk(id: id, page: t.page, box: t.box != nil, turns: turns, running: t.waiting ? t.turns.last?.id : nil, canAsk: editor.canReply(t)))
+    panel.call("show", ShowTalk(id: id, page: t.page, box: t.box != nil, turns: turns, running: t.waiting ? t.turns.last?.id : nil, canAsk: editor.canReply(t),
+                                list: past, tabs: tabs.filter(isChat), phone: canCall && call == nil))
   }
 
   /// While an edit is open, the panel's messages are about it.
@@ -1883,9 +1972,21 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }
 
   func handle(_ m: [String: Any]) {
-    if ["ask", "typed"].contains(m["type"] as? String) { dictation.leave() }
+    if ["ask", "typed", "open", "shut", "new"].contains(m["type"] as? String) { dictation.leave() }
     if m["type"] as? String == "mic" { return dictation.toggleInChat() }
     if m["type"] as? String == "ready" { return chatHasKeys ? readyToType() : () }   // not if the person went back to the page meanwhile
+    if m["type"] as? String == "copy" { UIPasteboard.general.string = m["text"] as? String; return }
+    if let id = m["id"] as? String {
+      if m["type"] as? String == "open" { return open(id) }
+      if m["type"] as? String == "shut" { return shut(id) }
+    }
+    switch m["type"] as? String {
+    case "new": if let q = newChat() { openChat(q) }; return
+    case "call": if call == nil { toggleCall() }; return
+    case "hangup": call?.end(); return
+    case "mute": call?.mute(); return
+    default: break
+    }
     if let talk { return handleTalk(talk, m) }
     switch m["type"] as? String {
     case "ask" where m["edit"] as? Bool == true: change(parent: m["parent"] as? String, m["question"] as? String ?? "", quote: m["quote"] as? String)
@@ -1916,7 +2017,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     guard run == nil, var q = chat else { return }
     let user = Turn(id: Question.newID(), role: "user", content: text.isEmpty ? defaultQuestion : text, parent: parent, quote: quote)
     q.turns.append(user)
-    start(q, user)
+    let sight = call?.sight(q.id)   // typed during its call: answered as what is said there
+    start(q, user, shown: sight)
+    if sight != nil, let run { call?.typed(run) }
   }
 
   /// Asks a question's user turn again. A partial answer is replaced under its own id, so follow-ups asked from it
@@ -1952,6 +2055,15 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
   }
 
+  /// The page with everything on it: ink, typed texts, highlights, and the box of the open question.
+  func picture(_ page: PDFPage, _ i: Int) -> Data? {
+    let box = chat.flatMap { $0.page == i && $0.rect != .page ? $0.rect : nil }, ink = marks.ink[i].flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
+    return Editor.pictures(page, encode: { $0.pngData() }) { size, k in
+      Editor.shade(marks.highlights.filter { $0.page == i }, size, room: marks.room)
+      Editor.draw(ink, marks.texts.filter { $0.page == i }, box, size, k, room: marks.room)
+    }?.1
+  }
+
   func save(_ r: Run) {
     do { try store.save(r.saved, r.pdf) } catch {
       if chat?.id == r.q.id { panel.call("error", Failure(id: r.user.id, message: "Not saved: \(error.localizedDescription)")) }
@@ -1969,7 +2081,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     marks.questions = store.load(pdf)   // its mark shows at once
     if shown == nil || chat?.id == q.id { chat = r.saved }
     showChat()
-    let png = shown?.png ?? crop(page, q.rect.shown(room: marks.room)), read = shown == nil ? nil : call?.paper, title = self.title ?? "", repository = recents.list.first { $0.id == pdf }?.repository
+    let png = shown?.png ?? (q.rect == .page ? picture(page, q.page) : nil) ?? crop(page, q.rect.shown(room: marks.room)), read = shown == nil ? nil : call?.paper, title = self.title ?? "", repository = recents.list.first { $0.id == pdf }?.repository
     r.task = Task {
       var failure: String?
       let paper = await (read ?? Task.detached { PDFDocument(url: url).map { Paper(title: title, document: $0) } }).value
@@ -2251,4 +2363,49 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     return doc.dataRepresentation()!
   }
   #endif
+}
+
+/// The column's left edge, to be dragged: a strip over it, `out` points of it on the page's side, with a short bar that says so. The edge
+/// lights up under the pointer and while it is held.
+final class Grip: UIView, UIPointerInteractionDelegate {
+  static let out: CGFloat = 8
+  private let bar = UIView(), edge = UIView()
+  private var over = false { didSet { light() } }
+  var held = false { didSet { light() } }
+
+  init() {
+    super.init(frame: .zero)
+    bar.layer.cornerRadius = 2.5
+    for v in [edge, bar] { v.isUserInteractionEnabled = false; addSubview(v) }
+    addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover)))
+    addInteraction(UIPointerInteraction(delegate: self))
+    light()
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    edge.frame = CGRect(x: Self.out - 1, y: 0, width: 3, height: bounds.height)
+    bar.frame = CGRect(x: Self.out + 4, y: bounds.midY - 24, width: 5, height: 48)
+  }
+
+  private func light() {
+    let on = over || held, clay = UIColor(red: 198 / 255, green: 97 / 255, blue: 63 / 255, alpha: 1)
+    edge.backgroundColor = on ? clay : .clear
+    bar.backgroundColor = on ? clay : .tertiaryLabel
+  }
+
+  @objc private func hover(_ g: UIHoverGestureRecognizer) {
+    over = [.began, .changed].contains(g.state)
+    #if targetEnvironment(macCatalyst)
+    (over ? NSCursor.resizeLeftRight : .arrow).set()
+    #endif
+  }
+
+  func pointerInteraction(_ i: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+    let s = UIPointerStyle(shape: .roundedRect(CGRect(x: -2, y: -16, width: 4, height: 32), radius: 2))
+    s.accessories = [.arrow(.left), .arrow(.right)]
+    return s
+  }
 }

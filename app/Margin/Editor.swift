@@ -130,8 +130,15 @@ import MarginCore
   func busy(_ page: Int) -> Bool { rounds.contains { $0.page == page } }
 
   /// What was typed for a box or a selection, as a change to make (`after`: what was asked and answered about it before).
-  /// Marks waiting on the page stay as they are. Returns the talk it starts.
+  /// Marks waiting on the page stay as they are, unless it is about the whole page. Returns the talk it starts.
   func ask(_ q: Question, _ text: String, after: [EditTurn]) -> String {
+    if q.rect == .page {   // about the whole page: as a note on it, with its marks
+      reader.texts.end()
+      reader.marks.flush()
+      let t = EditTalk(page: q.page, turns: after), (drawing, texts) = marks(on: q.page)
+      go(t, EditTurn(role: "user", content: text), drawing, texts)
+      return t.id
+    }
     let t = EditTalk(page: q.page, turns: after + [EditTurn(role: "user", content: text)], box: q.rect, about: q.text)
     go(t)
     return t.id

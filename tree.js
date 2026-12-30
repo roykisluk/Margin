@@ -201,7 +201,7 @@
     // A node's own question and answer (or its waiting state).
     function body(n, skipQ, formOpen) {
       const out = [];
-      if (n.q && !skipQ) out.push(userEl(n));
+      if (n.q && !skipQ) out.push(h("div", "tq-top", userEl(n)));
       const st = opts.state(n);
       if (n.a) { out.push(answerEl(n.a)); out.push(...acts(n.id, n, formOpen)); }
       else if (st) {
@@ -221,7 +221,8 @@
 
     // Nested look: one follow-up continues flat, two or more fold into rows.
     function nested(n, skipQ) {
-      const w = h("div", "tq-node", ...body(n, skipQ, n.id === cur()));   // the answer in focus keeps its ask box open
+      // tq-turn: one question with its answer, without the follow-ups, so a host can keep the question in sight (sticky) while it is read
+      const w = h("div", "tq-node", h("div", "tq-turn", ...body(n, skipQ, n.id === cur())));   // the answer in focus keeps its ask box open
       w.dataset.node = n.id;
       w.append(...children(n.id, false));
       return w;
@@ -367,7 +368,8 @@
     const s = document.createElement("style");
     s.textContent = `
 .tq { --tq-bg: var(--surface, var(--card, #fff)); display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.tq-node { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.tq-node, .tq-turn { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.tq-top { display: flex; }
 .tq-user { margin-left: auto; width: fit-content; max-width: 90%; background: var(--accent-soft); border-radius: 10px 10px 2px 10px; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tq-quote { display: block; font-style: italic; color: var(--muted); border-left: 2px solid var(--accent); padding-left: 8px; margin-bottom: 4px; white-space: normal; }
 .tq-acts { display: flex; flex-wrap: wrap; gap: 6px; }

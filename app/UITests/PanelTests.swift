@@ -200,6 +200,32 @@ final class PanelTests: XCTestCase {
     XCTAssertFalse(app.webViews.buttons["Show me a numerical example"].exists)
   }
 
+  /// The clock lists this document's chats (`-mark`: one on page 1, one on page 2); the search narrows them, and a tap opens one.
+  func testPreviousChats() {
+    app = XCUIApplication()
+    app.launchArguments = ["-demo", "-stub", "-mark"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["place"].waitForExistence(timeout: 5))
+    sleep(2)
+    app.navigationBars.buttons["Chat"].tap()
+    XCTAssertTrue(app.webViews.staticTexts["The marked area on p. 1"].waitForExistence(timeout: 5))
+    sleep(1)
+    let place = app.staticTexts["place"].label
+    app.webViews.buttons["Previous chats"].tap()
+    let rows = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS 'p. 1' OR label CONTAINS 'p. 2'"))
+    XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+    XCTAssertEqual(rows.count, 2)
+    shot("previous chats")
+    let find = app.webViews.textFields["Search chats"]
+    find.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    wait(for: [expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: find)], timeout: 5)
+    find.typeText("page 2")
+    wait(for: [expectation(for: NSPredicate { _, _ in rows.count == 1 }, evaluatedWith: nil)], timeout: 5)
+    rows.firstMatch.tap()
+    XCTAssertTrue(app.webViews.staticTexts["The marked area on p. 2"].waitForExistence(timeout: 5))
+    XCTAssertNotEqual(app.staticTexts["place"].label, place)   // the page went along
+  }
+
   /// Delete asks twice, then the question and its mark are gone.
   func testDelete() {
     launch()

@@ -829,3 +829,18 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   the script's PATH). Locked and nothing new: it does not build at all (it built two or three times every 15 minutes all night), logs it once a day,
   and notifies from 2 days left. Locked with new work: installed with the old profile. "Is Xcode signed in?" is only asked when it is unlocked, or
   when the lock is not what failed the build. Tried with stand-ins for Apple's tools in a made-up home, eight cases; not yet with a real unlock.
+- 2026-12-30. The chat is laid out like Claude Code's in VS Code. That extension is not open source ("All rights reserved", no licence file), so its
+  look and behaviour were imitated and nothing of it was copied: no code, no styles, no logo. The chat button and the swipe from the edge now
+  open a chat (the call's, else the tab last in front, else the newest, else a new one about the page) and no longer the list of questions, which
+  is behind the list icon in the chat's title. A chat with `rect == .page` is about the whole page, as a call's always was; in an edit document
+  its words go as a note on the page, with the page's marks. Open tabs are kept by PDF in `UserDefaults` ("tabs"), on this device only.
+- 2026-12-30. A call begun in a chat stays in that chat, which shows the words, the state, the time, Mute and End call; the bar over the page is
+  only for when that chat is out of sight. The extension's own call runs through Claude Code to Anthropic's speech service, which an app
+  cannot call as it is (read from its packed code, not confirmed by anyone), so Margin's own ear and voice stay. A lost connection no longer
+  ends the call at once: the question is asked again after 1, 2, 4 and 8 seconds, and only then does the call end.
+- 2026-12-30. Symptom: a call from a new chat about page 1 edited page 2. Root cause: the column narrows the page as it opens, the pages get smaller,
+  and the next one moves to the middle of the view, which is what `middlePage` tells. Fix: in a new chat the chat's own page counts while it is in
+  view (`Call.pageNow`).
+- 2026-12-30. UI test traps. `-mark`'s two questions have the same date once saved, so neither is "the newest". In zsh `for t in $LIST` does not split
+  the words: thirteen test names went to `-only-testing` as one, one test ran, and the run ended with 0; count the tests that passed.
+  `testColumnLandscape` needs `AutomaticMinimizationEnabled` off on each simulator (its message has the command).

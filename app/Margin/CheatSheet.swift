@@ -74,7 +74,7 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
       ] + (ReaderController.relay == nil ? [] : [
         ("Marks on a document", "Pen, text or strikethrough: Claude changes its source when you turn the page or tap Send Marks"),
         ("A box on a document", "Say what to change, or ask; Only Ask never changes the file"),
-        ("Its edits", "In the column with the questions: answer Claude, or undo"),
+        ("Its edits", "In the chat: answer Claude, or undo"),
         ("Its reply on the page", "\(mac ? "Click" : "Tap") it to go to your marks, and Return to come back; swipe it up or middle-click it to close it"),
       ]) + (ReaderController.relay == nil || !Ear.works ? [] : [
         ("The phone button", "Talk with Claude while you mark the page; talk over it to stop it"),
@@ -103,9 +103,10 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
         ("Pinch, double tap", "Zoom"),
         ("Tap the page", "Hide or show the bars, or what Tools > Finger Tap says"),
         ("Tap with two fingers", "Hide or show the bars, always"),
-        ("Swipe from the right", "This PDF's questions"),
+        ("Swipe from the right", "The chat"),
       ]) + [
-        ("The chat's edge", "Drag it to resize; \(mac ? "double click" : "double tap") to fill the window"),
+        ("The chat's tabs", "The open chats; + starts one about the page, the clock and the list have them all"),
+        ("The chat's edge", "Drag it to resize, or shut; \(mac ? "double click" : "double tap") to fill the window"),
         ("Line Guide", "In Tools: marks the line you read, or dims the rest"),
         ("Room to Write", "In Tools: wider margins beside every page"),
       ]),
