@@ -100,7 +100,8 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
       Section(title: "Moving around", rows: (mac ? [
         ("Two fingers, pinch", "Scroll and zoom"),
       ] : [
-        ("Two fingers, pinch", "Move and zoom the page; Tools > Move Pages with Two Fingers Only lets one finger do it too"),
+        ("Two fingers, pinch", "Move and zoom the page, always"),
+        ("One finger", "Scrolls up and down, or what Tools > Finger Drag says; Tools > Double Tap Zooms lets it zoom"),
         ("Tap the page", "Hide or show the bars, or what Tools > Finger Tap says"),
         ("Tap with two fingers", "Hide or show the bars, always"),
         ("Swipe from the right", "The chat"),

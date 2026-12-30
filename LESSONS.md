@@ -866,3 +866,10 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   Cause not found; one of these tests had been as slow before the changes. (b) `testColumnPortrait` needs `AutomaticMinimizationEnabled` off too, on each simulator.
   (c) `xcodebuild` leaves a simulator shut down at times: boot it before `simctl spawn`. (d) `testReplyBelowTheBarInLandscape` again failed on the iPad Pro (M5)
   and passed on the iPad Air (M4): on the wider screen the card fits beside the bar, as its screenshot shows, so the test is wrong there and not the app.
+- 2026-12-30. "Move Pages with Two Fingers Only" became two choices in Tools (asked for: scroll with one finger, move sideways and zoom only with two): Finger
+  Drag (Nothing, Scroll Up and Down, Move the Page Freely; `FingerDrag`) and Double Tap Zooms. At first: Scroll Up and Down, and no zoom. The old
+  setting is not read any more. Scrolling only is `lockedX`, always on for one finger and never for two; a trackpad's scroll has no touches and keeps the
+  old rule. A second finger put down in the middle of a scroll stays locked until it pinches: freeing it at once could make the page jump by the way across
+  so far. A finger left after the other is lifted is locked again (`keepAxes`). Test: `testOneFingerOnlyScrolls`. Not checked: real two-finger moves.
+- 2026-12-30. Symptom: `testRelaunchKeepsPlace` fails on the iPad Pro 13-inch (M5) simulator with "0 -0 0.00" (open since 2026-12-13). Root cause: the page opens
+  a fraction of a point above its top, and the tests' `place` label printed that as "-0". Fix: the label rounds first and adds 0. The page itself was never off.

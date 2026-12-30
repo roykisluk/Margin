@@ -58,6 +58,9 @@ public func dictated(_ phrase: String, after before: Character?) -> String {
 /// Pencil does.
 public enum FingerTap: String, CaseIterable { case bars, dictate, ask, text }
 
+/// What one finger's drag does to the page: nothing, up and down only, or every way. Two fingers always move and zoom it.
+public enum FingerDrag: String, CaseIterable { case none, scroll, free }
+
 /// The way a pen goes to draw an arrow, a line or a circle in one stroke, from where the drag began to where it ended; `head`:
 /// how long the arrow's two short lines are. Ink runs a smooth curve near its points, so an end or a corner is given three times.
 public func penPath(_ s: LiveShape, from a: CGPoint, to b: CGPoint, head: CGFloat) -> [CGPoint] {

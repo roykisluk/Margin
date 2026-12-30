@@ -85,6 +85,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   static let tapNames: [FingerTap: (name: String, short: String, icon: String)] = [
     .bars: ("Hide or Show the Bars", "Bars", "menubar.rectangle"), .dictate: ("Dictate", "Dictate", "mic"),
     .ask: ("Ask", "Ask", "square.dashed"), .text: ("Type Text", "Text", "character.cursor.ibeam")]
+  static let dragNames: [FingerDrag: String] = [.none: "Nothing", .scroll: "Scroll Up and Down", .free: "Move the Page Freely"]
   static let taps = FingerTap.allCases.filter { $0 != .dictate || Ear.works }
   /// A width as a line that thick.
   static func line(_ width: Double) -> UIImage {
@@ -229,11 +230,14 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     let taps = UIMenu(title: "Finger Tap", subtitle: Self.tapNames[fingerTap]!.name, image: UIImage(systemName: "hand.tap"), children: Self.taps.map { t in
       UIAction(title: Self.tapNames[t]!.name, state: t == fingerTap ? .on : .off) { [weak self] _ in self?.fingerTap = t }
     })
-    let two = UIAction(title: "Move Pages with Two Fingers Only", image: UIImage(systemName: "hand.draw"), state: twoFingers ? .on : .off) { [weak self] _ in
-      self?.twoFingers.toggle()
+    let drags = UIMenu(title: "Finger Drag", subtitle: Self.dragNames[fingerDrag]!, image: UIImage(systemName: "hand.draw"), children: FingerDrag.allCases.map { d in
+      UIAction(title: Self.dragNames[d]!, state: d == fingerDrag ? .on : .off) { [weak self] _ in self?.fingerDrag = d }
+    })
+    let twice = UIAction(title: "Double Tap Zooms", image: UIImage(systemName: "plus.magnifyingglass"), state: doubleTapZooms ? .on : .off) { [weak self] _ in
+      self?.doubleTapZooms.toggle()
     }
     return [UIMenu(options: .displayInline, children: tools), UIMenu(options: .displayInline, children: colors),
-            UIMenu(options: .displayInline, children: [widths, roomy, line] + (Self.mac ? [] : [taps, two]) + (Ear.works ? [dictation.languages] : []))]
+            UIMenu(options: .displayInline, children: [widths, roomy, line] + (Self.mac ? [] : [taps, drags, twice]) + (Ear.works ? [dictation.languages] : []))]
   }
 
   /// The Pencil's double tap and squeeze do what the person chose for them in Settings > Apple Pencil: switch to the
@@ -291,11 +295,16 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
   }
 
-  /// One finger leaves the page where it is: moving and zooming take two (Tools menu, kept for next time), so a hand resting on the page
-  /// or a finger that points does not shift it. Not on the Mac, whose trackpad scrolls with two anyway.
-  var twoFingers: Bool {
-    get { !Self.mac && UserDefaults.standard.object(forKey: "twoFingers") as? Bool ?? true }
-    set { UserDefaults.standard.set(newValue, forKey: "twoFingers"); setTouches() }
+  /// What one finger may do to the page (Tools menu, kept on this iPad); two always move and zoom it. At first one finger only scrolls, so
+  /// a zoomed page does not slide sideways under it. Not on the Mac, whose trackpad scrolls with two anyway.
+  var fingerDrag: FingerDrag {
+    get { Self.mac ? .free : UserDefaults.standard.string(forKey: "fingerDrag").flatMap(FingerDrag.init) ?? .scroll }
+    set { UserDefaults.standard.set(newValue.rawValue, forKey: "fingerDrag"); setTouches() }
+  }
+  /// PDFKit's double tap, the only zoom with one finger.
+  var doubleTapZooms: Bool {
+    get { Self.mac || UserDefaults.standard.bool(forKey: "doubleTapZooms") }
+    set { UserDefaults.standard.set(newValue, forKey: "doubleTapZooms"); setTouches() }
   }
   private var doubleTaps: [UIGestureRecognizer] = []   // PDFKit's: a zoom with one finger
   /// In their place, and it does nothing: as two single taps it hid the bars and showed them again, which moved the page.
@@ -303,9 +312,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   private func setTouches() {
     // on the Mac a mouse drag annotates in the other tools, so there too it must not also scroll
-    scrollPan?.minimumNumberOfTouches = twoFingers || boxMode || (live != nil && liveShape != nil) || (Self.mac && picked != .tool(.ask)) || Self.fingerPencil ? 2 : 1
-    doubleTaps.forEach { $0.isEnabled = !twoFingers }
-    noDoubleTap.isEnabled = twoFingers
+    scrollPan?.minimumNumberOfTouches = fingerDrag == .none || boxMode || (live != nil && liveShape != nil) || (Self.mac && picked != .tool(.ask)) || Self.fingerPencil ? 2 : 1
+    doubleTaps.forEach { $0.isEnabled = doubleTapZooms }
+    noDoubleTap.isEnabled = !doubleTapZooms
   }
 
   // ponytail: PDFKit's own scroll view, found by type; PDFView has no API for it. Recheck after each iPadOS update.
@@ -1063,11 +1072,13 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// scroll view's top inset follows the bars, and its offset moved with it.
   var holdY: CGFloat?
 
-  /// Decided once, when a drag begins: more down than across locks it to vertical; anything else pans freely.
+  /// Decided once, when a drag begins: more down than across locks it to vertical; anything else pans freely. Where one finger only
+  /// scrolls (`fingerDrag`), it is always locked and two never are.
   @objc func lockAxis(_ g: UIPanGestureRecognizer) {
     guard g.state == .began, let sv = g.view as? UIScrollView else { return }
     let v = g.velocity(in: sv)   // the translation is still zero here
-    lockedX = abs(v.y) > abs(v.x) ? sv.contentOffset.x : nil
+    let down = fingerDrag == .scroll && g.numberOfTouches > 0 ? g.numberOfTouches == 1 : abs(v.y) > abs(v.x)   // a trackpad's scroll has no touches
+    lockedX = down ? sv.contentOffset.x : nil
     holdY = nil
   }
 
@@ -1078,7 +1089,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     guard !keeping else { return }   // UIKit rounds an offset to whole pixels, so it may never be the one asked for: asking again has no end
     keeping = true
     defer { keeping = false }
-    if sv.isZooming { lockedX = nil }
+    if sv.isZooming {
+      lockedX = nil
+    } else if fingerDrag == .scroll, lockedX == nil, sv.isDragging, sv.panGestureRecognizer.numberOfTouches == 1 {
+      lockedX = sv.contentOffset.x   // the second finger was lifted
+    }
     if let x = lockedX, sv.isTracking || sv.isDecelerating, sv.contentOffset.x != x { sv.contentOffset.x = x }
     if let y = holdY, !sv.isTracking {
       let top = -sv.adjustedContentInset.top
@@ -1158,7 +1173,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     _ = inkProbe
     _ = buildProbe
     _ = liveProbes
-    placeLabel.text = place().map { String(format: "%d %.0f %.2f", $0.page, $0.y, $0.scale) }
+    placeLabel.text = place().map { String(format: "%d %.0f %.2f", $0.page, $0.y.rounded() + 0, $0.scale) }   // + 0: no "-0"
     #endif
   }
 

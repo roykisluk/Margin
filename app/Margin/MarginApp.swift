@@ -88,7 +88,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
   #if DEBUG
   /// For the UI tests. The app starts on the PDF opened last; `-library` keeps it on the library. `-demo` starts afresh and opens a generated PDF as a copy handed over (the Mail path); with
-  /// `-turned` it then goes to page 2, with `-zoom` it zooms in twice; `-twofingers` keeps one finger from moving the page, as it is for people; `-locked` makes it need the password "margin"; `-mark` adds a question asked before, boxed
+  /// `-turned` it then goes to page 2, with `-zoom` it zooms in twice; `-drag none` or `-drag scroll` limits what one finger does (without it: everything, a double tap's zoom too); `-locked` makes it need the password "margin"; `-mark` adds a question asked before, boxed
   /// on page 1's red square, and one in page 2's top left corner. `-gone` deletes the last PDF's
   /// own copy, so tapping it in the library finds it gone. `-stub`
   /// answers without the relay (`StubAnswers`), also without `-demo`, and with
@@ -115,7 +115,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     reader.inkWidth = 2.5
     reader.fingerTap = args.firstIndex(of: "-tap").flatMap { FingerTap(rawValue: args[$0 + 1]) } ?? .bars
     Ear.language = "en-US"
-    reader.twoFingers = args.contains("-twofingers")   // most tests scroll with one
+    reader.fingerDrag = args.firstIndex(of: "-drag").flatMap { FingerDrag(rawValue: args[$0 + 1]) } ?? .free   // most tests scroll with one
+    reader.doubleTapZooms = !args.contains("-drag")
     for k in ["columnShare", "columnFull", "tabs"] { UserDefaults.standard.removeObject(forKey: k) }   // else a test that drags the column wider leaves it so for the next
     reader.recents.forget()   // no removals noted: they would reach the shared folder at the next normal launch
     for f in (try? fm.contentsOfDirectory(at: ReaderController.documents, includingPropertiesForKeys: nil)) ?? [] {

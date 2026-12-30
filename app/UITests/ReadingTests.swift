@@ -191,10 +191,10 @@ final class ReadingTests: XCTestCase {
     XCTAssertTrue(app.buttons["Page 1 of \(count)"].waitForExistence(timeout: 3))
   }
 
-  /// One finger neither moves nor zooms the page (`-twofingers`, as it is for people), a tap still hides the bars, and Tools gives one
+  /// One finger neither moves nor zooms the page (`-drag none`), a tap still hides the bars, and Tools gives one
   /// finger the page back. Two fingers cannot be tried here: XCUITest has no such drag.
   func testOneFingerLeavesThePage() {
-    launch(["-demo", "-twofingers"])
+    launch(["-demo", "-drag", "none"])
     let before = place()
     app.swipeUp()
     XCTAssertEqual(place(), before)
@@ -206,9 +206,34 @@ final class ReadingTests: XCTestCase {
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
     XCTAssertTrue(app.buttons["Tools"].waitForExistence(timeout: 3))
     app.buttons["Tools"].tap()
-    app.buttons["Move Pages with Two Fingers Only"].tap()
+    app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Finger Drag'")).firstMatch.tap()
+    shot("finger drag")
+    app.buttons["Move the Page Freely"].tap()
     sleep(1)
     app.swipeUp()
     XCTAssertNotEqual(place(), before)
+  }
+
+  /// With Finger Drag at Scroll Up and Down, one finger scrolls a zoomed page but never moves it sideways, whichever way the drag began; at
+  /// Move the Page Freely the same drag does.
+  func testOneFingerOnlyScrolls() {
+    func markX() -> Double { sleep(2); return Double(app.staticTexts["marks"].label.split(whereSeparator: \.isWhitespace)[0])! }
+    func across() {
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+        .press(forDuration: 0, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.42)))
+    }
+    for (drag, moves) in [("scroll", false), ("free", true)] {
+      launch(["-demo", "-mark", "-zoom", "-drag", drag])
+      let x = markX()
+      across()
+      XCTAssertEqual(abs(markX() - x) > 20, moves, "\(drag): \(x) to \(markX())")
+      if !moves { XCTAssertEqual(markX(), x, accuracy: 1) }
+      let y = place()
+      app.swipeUp()
+      XCTAssertNotEqual(place(), y)
+      let after = place()
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).doubleTap()   // off with `-drag`
+      XCTAssertEqual(place(), after)
+    }
   }
 }
