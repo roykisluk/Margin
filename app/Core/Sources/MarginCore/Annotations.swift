@@ -42,6 +42,18 @@ public struct TextBox: Codable, Identifiable, Equatable {
   }
 }
 
+/// A page the person wants to find again.
+public struct Bookmark: Codable, Identifiable, Equatable {
+  public var id: String
+  public var page: Int            // from 0
+  public var createdAt: Date
+  public var updatedAt: Date
+  public var deleted: Bool?
+  public init(id: String = Question.newID(), page: Int, createdAt: Date = Date(), updatedAt: Date? = nil, deleted: Bool? = nil) {
+    self.id = id; self.page = page; self.createdAt = createdAt; self.updatedAt = updatedAt ?? createdAt; self.deleted = deleted
+  }
+}
+
 /// Whether a text runs from right to left: its first letter decides.
 public func isRightToLeft(_ text: String) -> Bool {
   for u in text.unicodeScalars where u.properties.isAlphabetic {
@@ -62,6 +74,7 @@ public struct PageInk: Codable, Equatable {
 public struct PaperAnnotations: Equatable {
   public var highlights: [Highlight]
   public var texts: [TextBox]
+  public var bookmarks: [Bookmark]
   public var edits: [EditTalk]
   public var ink: [Int: PageInk]
 }
@@ -75,9 +88,10 @@ protocol Kept: Codable, Identifiable where ID == String {
 }
 extension Highlight: Kept { var prefix: String { strike == true ? "s-" : "h-" } }
 extension TextBox: Kept { var prefix: String { "t-" } }
+extension Bookmark: Kept { var prefix: String { "b-" } }
 extension EditTalk: Kept { var prefix: String { "e-" } }
 
-/// `<folder>/Annotations/<pdfID>/h-<id>.json`, `s-<id>.json` (struck out), `t-<id>.json`, `e-<id>.json` and `ink-<page>.json` (an older version skips the kinds
+/// `<folder>/Annotations/<pdfID>/h-<id>.json`, `s-<id>.json` (struck out), `t-<id>.json`, `b-<id>.json` (bookmark), `e-<id>.json` and `ink-<page>.json` (an older version skips the kinds
 /// it does not know and leaves them alone), in the app's own folder and, if picked, the
 /// shared one; merged like `ChatStore` (the later `updatedAt` wins; a deleted highlight stays as a tombstone).
 public final class AnnotationStore {
@@ -87,7 +101,7 @@ public final class AnnotationStore {
   public init(local: URL, shared: URL?) { self.local = local; self.shared = shared; chats = ChatStore(local: local, shared: shared) }
 
   public func load(_ pdf: String) -> PaperAnnotations {
-    let mine = read(local, pdf), theirs = sharedReady.map { read($0, pdf) } ?? (highlights: [:], texts: [:], edits: [:], ink: [:])
+    let mine = read(local, pdf), theirs = sharedReady.map { read($0, pdf) } ?? (highlights: [:], texts: [:], bookmarks: [:], edits: [:], ink: [:])
     var ink = mine.ink
     for (p, i) in theirs.ink where ink[p].map({ i.updatedAt > $0.updatedAt }) ?? true { ink[p] = i }
     for (p, i) in ink {
@@ -95,7 +109,7 @@ public final class AnnotationStore {
       if let s = sharedReady, theirs.ink[p].map({ $0.updatedAt < i.updatedAt }) ?? true { try? write(i, "ink-\(p)", pdf, to: s) }
     }
     return PaperAnnotations(highlights: merge(mine.highlights, theirs.highlights, pdf), texts: merge(mine.texts, theirs.texts, pdf),
-                            edits: merge(mine.edits, theirs.edits, pdf), ink: ink)
+                            bookmarks: merge(mine.bookmarks, theirs.bookmarks, pdf), edits: merge(mine.edits, theirs.edits, pdf), ink: ink)
   }
 
   /// The later of the two copies of each, written wherever it was missing or older; without the deleted ones, oldest first.
@@ -111,6 +125,7 @@ public final class AnnotationStore {
 
   public func save(_ h: Highlight, _ pdf: String) throws { try save(h, h.prefix + h.id, pdf) }
   public func save(_ t: TextBox, _ pdf: String) throws { try save(t, t.prefix + t.id, pdf) }
+  public func save(_ b: Bookmark, _ pdf: String) throws { try save(b, b.prefix + b.id, pdf) }
   public func save(_ e: EditTalk, _ pdf: String) throws { try save(e, e.prefix + e.id, pdf) }
 
   public func delete(_ h: Highlight, _ pdf: String) throws {
@@ -124,6 +139,8 @@ public final class AnnotationStore {
     gone.text = ""
     try save(gone, pdf)
   }
+
+  public func delete(_ b: Bookmark, _ pdf: String) throws { try save(tombstone(b), pdf) }
 
   public func delete(_ e: EditTalk, _ pdf: String) throws {
     var gone = tombstone(e)
@@ -146,10 +163,10 @@ public final class AnnotationStore {
     if let s = sharedReady { try? write(v, name, pdf, to: s) }   // shared is a copy: a failure there loses nothing
   }
 
-  private func read(_ root: URL, _ pdf: String) -> (highlights: [String: Highlight], texts: [String: TextBox], edits: [String: EditTalk],
+  private func read(_ root: URL, _ pdf: String) -> (highlights: [String: Highlight], texts: [String: TextBox], bookmarks: [String: Bookmark], edits: [String: EditTalk],
                                                                  ink: [Int: PageInk]) {
     let dir = root.appendingPathComponent("Annotations/\(pdf)", isDirectory: true)
-    var hs: [String: Highlight] = [:], ts: [String: TextBox] = [:], es: [String: EditTalk] = [:], ink: [Int: PageInk] = [:]
+    var hs: [String: Highlight] = [:], ts: [String: TextBox] = [:], bs: [String: Bookmark] = [:], es: [String: EditTalk] = [:], ink: [Int: PageInk] = [:]
     chats.coordinate(dir, writing: false) { dir in
       let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
       for f in files where f.pathExtension == "json" {
@@ -158,11 +175,12 @@ public final class AnnotationStore {
         let n = f.lastPathComponent
         if n.hasPrefix("h-") || n.hasPrefix("s-"), let h = try? ChatStore.decoder.decode(Highlight.self, from: d) { hs[h.id] = h }
         else if n.hasPrefix("t-"), let t = try? ChatStore.decoder.decode(TextBox.self, from: d) { ts[t.id] = t }
+        else if n.hasPrefix("b-"), let b = try? ChatStore.decoder.decode(Bookmark.self, from: d) { bs[b.id] = b }
         else if n.hasPrefix("e-"), let e = try? ChatStore.decoder.decode(EditTalk.self, from: d) { es[e.id] = e }
         else if n.hasPrefix("ink-"), let i = try? ChatStore.decoder.decode(PageInk.self, from: d) { ink[i.page] = i }
       }
     }
-    return (hs, ts, es, ink)
+    return (hs, ts, bs, es, ink)
   }
 
   private func write<T: Encodable>(_ v: T, _ name: String, _ pdf: String, to root: URL) throws {

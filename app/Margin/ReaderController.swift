@@ -229,8 +229,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     let taps = UIMenu(title: "Finger Tap", subtitle: Self.tapNames[fingerTap]!.name, image: UIImage(systemName: "hand.tap"), children: Self.taps.map { t in
       UIAction(title: Self.tapNames[t]!.name, state: t == fingerTap ? .on : .off) { [weak self] _ in self?.fingerTap = t }
     })
+    let two = UIAction(title: "Move Pages with Two Fingers Only", image: UIImage(systemName: "hand.draw"), state: twoFingers ? .on : .off) { [weak self] _ in
+      self?.twoFingers.toggle()
+    }
     return [UIMenu(options: .displayInline, children: tools), UIMenu(options: .displayInline, children: colors),
-            UIMenu(options: .displayInline, children: [widths, roomy, line] + (Self.mac ? [] : [taps]) + (Ear.works ? [dictation.languages] : []))]
+            UIMenu(options: .displayInline, children: [widths, roomy, line] + (Self.mac ? [] : [taps, two]) + (Ear.works ? [dictation.languages] : []))]
   }
 
   /// The Pencil's double tap and squeeze do what the person chose for them in Settings > Apple Pencil: switch to the
@@ -283,10 +286,26 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     didSet {
       assert(scrollPan != nil, "PDFKit's scroll view moved: two fingers would not scroll in Box mode")
       fingerPan.isEnabled = boxMode
-      // on the Mac a mouse drag annotates in the other tools, so there too it must not also scroll
-      scrollPan?.minimumNumberOfTouches = boxMode || (live != nil && liveShape != nil) || (Self.mac && picked != .tool(.ask)) || Self.fingerPencil ? 2 : 1
+      setTouches()
       boxItem.isSelected = boxMode || liveShape == .box
     }
+  }
+
+  /// One finger leaves the page where it is: moving and zooming take two (Tools menu, kept for next time), so a hand resting on the page
+  /// or a finger that points does not shift it. Not on the Mac, whose trackpad scrolls with two anyway.
+  var twoFingers: Bool {
+    get { !Self.mac && UserDefaults.standard.object(forKey: "twoFingers") as? Bool ?? true }
+    set { UserDefaults.standard.set(newValue, forKey: "twoFingers"); setTouches() }
+  }
+  private var doubleTaps: [UIGestureRecognizer] = []   // PDFKit's: a zoom with one finger
+  /// In their place, and it does nothing: as two single taps it hid the bars and showed them again, which moved the page.
+  private let noDoubleTap = UITapGestureRecognizer()
+
+  private func setTouches() {
+    // on the Mac a mouse drag annotates in the other tools, so there too it must not also scroll
+    scrollPan?.minimumNumberOfTouches = twoFingers || boxMode || (live != nil && liveShape != nil) || (Self.mac && picked != .tool(.ask)) || Self.fingerPencil ? 2 : 1
+    doubleTaps.forEach { $0.isEnabled = !twoFingers }
+    noDoubleTap.isEnabled = twoFingers
   }
 
   // ponytail: PDFKit's own scroll view, found by type; PDFView has no API for it. Recheck after each iPadOS update.
@@ -387,6 +406,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     for v in [thumbs, note, editBar] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
     returnButton.translatesAutoresizingMaskIntoConstraints = false
     view.insertSubview(returnButton, belowSubview: column)
+    pageButton.translatesAutoresizingMaskIntoConstraints = false
+    view.insertSubview(pageButton, belowSubview: column)
     view.insertSubview(editBar, belowSubview: column)   // where the column covers the page, not over the chat's own buttons
     for b in [callBar, dictation.bar] { b.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(b) }   // always in sight, so over the column, but below the chat's buttons
     let g = view.safeAreaLayoutGuide
@@ -406,6 +427,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       dictation.bar.widthAnchor.constraint(lessThanOrEqualTo: pdfView.widthAnchor, multiplier: 0.8),
       returnButton.centerXAnchor.constraint(equalTo: pdfView.centerXAnchor), returnButton.bottomAnchor.constraint(equalTo: thumbs.topAnchor, constant: -8),
       callBar.trailingAnchor.constraint(equalTo: pdfView.trailingAnchor, constant: -12), callTop, callWide,
+      pageButton.leadingAnchor.constraint(equalTo: pdfView.safeAreaLayoutGuide.leadingAnchor, constant: 12), pageLow,
       callBar.leadingAnchor.constraint(greaterThanOrEqualTo: pdfView.leadingAnchor, constant: 12),
     ])
 
@@ -415,6 +437,11 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     click.allowedTouchTypes = [UITouch.TouchType.indirectPointer.rawValue as NSNumber]
     pageTap.allowedTouchTypes = [UITouch.TouchType.direct, .pencil, .indirectPointer].map { $0.rawValue as NSNumber }
     for g in [barsTap, click, pageTap] { g.delegate = self; pdfView.addGestureRecognizer(g) }
+    noDoubleTap.numberOfTapsRequired = 2
+    noDoubleTap.allowedTouchTypes = barsTap.allowedTouchTypes
+    noDoubleTap.cancelsTouchesInView = false
+    pdfView.addGestureRecognizer(noDoubleTap)
+    barsTap.require(toFail: noDoubleTap)
     barsTap.require(toFail: pageTap)   // a tap on a box opens it and leaves the bars and the column alone
     click.require(toFail: pageTap)
     if Self.mac {
@@ -566,6 +593,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       t.page = to(t.page); t.updatedAt = Date()
       try? annotations.save(t, id)
     }
+    for var b in saved.bookmarks where to(b.page) != b.page {
+      b.page = to(b.page); b.updatedAt = Date()
+      try? annotations.save(b, id)
+    }
     for var e in saved.edits where to(e.page) != e.page {
       e.page = to(e.page); e.updatedAt = Date()
       try? annotations.save(e, id)
@@ -656,6 +687,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     marks.texts = a.texts
     marks.ink = a.ink.mapValues(\.data)
     restore(r)
+    bookmarks = a.bookmarks
     editor = r.document.flatMap { findEditor($0) }
     if live?.id != r.live { live = r.live.map { LiveDeck($0, folder: LiveFolder(LiveDeck.root.appendingPathComponent($0)), reader: self) } }
   }
@@ -684,6 +716,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     marks.highlights = []
     marks.texts = []
     marks.ink = [:]
+    bookmarks = []
     pdfView.document = nil
     title = nil
   }
@@ -780,6 +813,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   func showPages(_ on: Bool) {
     thumbs.pdfView = on ? pdfView : nil
     thumbs.isHidden = !on
+    pageLow.constant = on ? -84 : -8   // above the strip
   }
 
   override var prefersStatusBarHidden: Bool { navigationController?.isNavigationBarHidden ?? false }
@@ -996,11 +1030,13 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     scrollPan?.allowedTouchTypes = [UITouch.TouchType.direct, .indirect, .indirectPointer].map { $0.rawValue as NSNumber }
     // ponytail: PDFKit's double tap (zoom), found by type in its views; it would also hide the bars. Recheck after
     // iPadOS updates (`testDoubleTapKeepsBars`).
-    func doubleTaps(_ v: UIView) -> [UIGestureRecognizer] {
-      (v.gestureRecognizers ?? []).filter { ($0 as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 }
-        + v.subviews.flatMap(doubleTaps)
+    func twice(_ v: UIView) -> [UIGestureRecognizer] {
+      (v.gestureRecognizers ?? []).filter { $0 !== noDoubleTap && ($0 as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 }
+        + v.subviews.flatMap(twice)
     }
-    doubleTaps(pdfView).forEach { barsTap.require(toFail: $0) }
+    doubleTaps = twice(pdfView)
+    doubleTaps.forEach { barsTap.require(toFail: $0) }
+    setTouches()
     func singleTaps(_ v: UIView) -> [UIGestureRecognizer] {
       (v.gestureRecognizers ?? []).filter { ($0 as? UITapGestureRecognizer)?.numberOfTapsRequired == 1 }
         + v.subviews.flatMap(singleTaps)
@@ -1106,6 +1142,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     let w = DispatchWorkItem { [weak self] in self?.savePlace() }
     saveSoon = w
     DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
+    showPageNumber()
     editor?.moved()
     dictation.scrolled()
     #if DEBUG
@@ -1151,6 +1188,70 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     pdfView.layoutIfNeeded()
     let frame = pdfView.convert(page.bounds(for: pdfView.displayBox), from: page)
     sv.contentOffset.y += frame.minY + CGFloat(r.y) * pdfView.scaleFactor - pdfView.safeAreaInsets.top
+  }
+
+  // MARK: the page's number, and bookmarks
+
+  /// "3 / 48" in the page's corner, the page in the middle of the view; filled in while that page has a bookmark. Its menu sets one and
+  /// lists them all.
+  private(set) lazy var pageButton: UIButton = {
+    var c = UIButton.Configuration.gray()
+    c.buttonSize = .small
+    c.cornerStyle = .capsule
+    c.imagePadding = 5
+    c.baseForegroundColor = .secondaryLabel
+    c.background.visualEffect = UIBlurEffect(style: .systemThinMaterial)
+    c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { var a = $0; a.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium); return a }
+    let b = UIButton(configuration: c)
+    b.accessibilityIdentifier = "pageNumber"
+    b.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in done(self?.pageMenu() ?? []) }])
+    b.showsMenuAsPrimaryAction = true
+    b.isHidden = true
+    return b
+  }()
+  private lazy var pageLow = pageButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8)
+  var bookmarks: [Bookmark] = [] { didSet { showPageNumber() } }
+
+  private func showPageNumber() {
+    guard current != nil, let doc = pdfView.document, let i = middlePage else { return pageButton.isHidden = true }
+    let marked = bookmarks.contains { $0.page == i }, title = "\(i + 1) / \(doc.pageCount)", label = "Page \(i + 1) of \(doc.pageCount)\(marked ? ", bookmarked" : "")"
+    pageButton.isHidden = false
+    guard pageButton.accessibilityLabel != label else { return }   // only at a change: a new layout closes the menu of a selection
+    pageButton.accessibilityLabel = label
+    pageButton.configuration?.title = title
+    pageButton.configuration?.image = UIImage(systemName: marked ? "bookmark.fill" : "bookmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11))
+    pageButton.configuration?.imageColorTransformer = marked ? UIConfigurationColorTransformer { _ in .systemRed } : nil
+  }
+
+  private func pageMenu() -> [UIMenuElement] {
+    guard let doc = pdfView.document, let i = middlePage else { return [] }
+    let marked = bookmarks.contains { $0.page == i }
+    let here = UIAction(title: marked ? "Remove Bookmark from Page \(i + 1)" : "Bookmark Page \(i + 1)",
+                        image: UIImage(systemName: marked ? "bookmark.slash" : "bookmark")) { [weak self] _ in self?.toggleBookmark(i) }
+    let all = Set(bookmarks.map(\.page)).filter { $0 < doc.pageCount }.sorted().map { p in
+      let line = doc.page(at: p)?.string?.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { $0.contains(where: \.isLetter) }
+      return UIAction(title: "Page \(p + 1)", subtitle: line.map { String($0.prefix(60)) }, image: UIImage(systemName: "bookmark.fill"), state: p == i ? .on : .off) { [weak self] _ in
+        self?.turn(to: p)
+      }
+    }
+    return [here, UIMenu(title: all.isEmpty ? "" : "Bookmarks", options: .displayInline, children: all)]
+  }
+
+  private func toggleBookmark(_ page: Int) {
+    guard let pdf = current?.id else { return }
+    let old = bookmarks.filter { $0.page == page }   // two, if both devices set one
+    do {
+      if old.isEmpty { try annotations.save(Bookmark(page: page), pdf) } else { for b in old { try annotations.delete(b, pdf) } }
+    } catch { say("The bookmark was not saved: \(error.localizedDescription)") }
+    bookmarks = annotations.load(pdf).bookmarks
+  }
+
+  /// To the top of a page; Return leads back.
+  private func turn(to page: Int) {
+    guard var r = current, let from = back ?? place() else { return }
+    (r.page, r.y, r.scale) = (page, 0, from.scale)
+    restore(r)
+    offerReturn(to: from)
   }
 
   // MARK: zoom by key (the View menu's), for a mouse, which cannot pinch
@@ -1202,6 +1303,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     sv.contentOffset = CGPoint(
       x: kept(sv.contentOffset.x + f.minX + part.midX * f.width - pdfView.bounds.midX, -inset.left, max(-inset.left, sv.contentSize.width + inset.right - sv.bounds.width)),
       y: kept(sv.contentOffset.y + f.minY + part.midY * f.height - pdfView.bounds.midY, -inset.top, max(-inset.top, sv.contentSize.height + inset.bottom - sv.bounds.height)))
+    offerReturn(to: from)
+  }
+
+  private func offerReturn(to from: (page: Int, y: Double, scale: Double)) {
     forgetBack()
     back = from
     returnButton.isHidden = false
@@ -1545,6 +1650,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       let a = annotations.load(id)
       marks.highlights = a.highlights
       marks.texts = a.texts
+      bookmarks = a.bookmarks
       editor?.reloadTalks()
       let ink = a.ink.mapValues(\.data)
       if ink != marks.ink { undo.removeAllActions(); undoChanged() }   // the other device wrote: a step back would take that away
@@ -1872,7 +1978,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
   }
 
-  /// The page stays where it was while the panes beside it change.
+  /// The page stays where it was while the panes beside it change, and grows and shrinks with its room, as an editor's pane does: also a
+  /// page zoomed past the width, which then shows the same part of itself.
   func keepingPlace(_ change: () -> Void) {
     holdPlace()
     change()
@@ -1880,18 +1987,20 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }
 
   /// Where the page was when a change beside it began, and how far across a page zoomed past the width was.
-  private var held: (r: Recent, x: CGFloat?)?
+  private var held: (r: Recent, x: CGFloat?, width: CGFloat)?
 
   private func holdPlace() {
     savePlace()
-    held = recents.list.first { $0.id == current?.id }.map { ($0, acrossRange == nil ? nil : (scrollPan?.view as? UIScrollView)?.contentOffset.x) }
+    held = recents.list.first { $0.id == current?.id }.map { ($0, acrossRange == nil ? nil : (scrollPan?.view as? UIScrollView)?.contentOffset.x, max(1, pdfView.bounds.width)) }
   }
 
   private func putPlace() {
     view.layoutIfNeeded()
-    guard let held else { return }
+    guard var held else { return }
+    let k = pdfView.bounds.width / held.width
+    held.r.scale = min(Double(pdfView.maxScaleFactor), held.r.scale * Double(k))   // 0, fit, stays 0
     restore(held.r)
-    if let x = held.x, let range = acrossRange { (scrollPan?.view as? UIScrollView)?.contentOffset.x = min(range.upperBound, max(range.lowerBound, x)) }
+    if let x = held.x.map({ $0 * k }), let range = acrossRange { (scrollPan?.view as? UIScrollView)?.contentOffset.x = min(range.upperBound, max(range.lowerBound, x)) }
   }
 
   /// How far the page can go across; nil when it is no wider than the view.
@@ -1985,6 +2094,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     case "call": if call == nil { toggleCall() }; return
     case "hangup": call?.end(); return
     case "mute": call?.mute(); return
+    case "skip": call?.skip(); return
     default: break
     }
     if let talk { return handleTalk(talk, m) }

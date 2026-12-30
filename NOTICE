@@ -25,3 +25,5 @@ Bundled in the app (app/), fetched at these versions by tools/web-libs.sh (not i
 - marked 12.0.2, MIT. https://github.com/markedjs/marked
 - DOMPurify 3.1.6, Apache-2.0 or MPL-2.0. https://github.com/cure53/DOMPurify
 - MathJax 3.2.2 (es5/tex-svg-full.js), Apache-2.0. https://github.com/mathjax/MathJax
+- Mermaid 12.4.1, MIT (its bundle lists its own parts and their licences). https://github.com/mermaid-js/mermaid
+- Vega 6.4.6 and Vega-Lite 6.5.0, BSD-3-Clause. https://github.com/vega/vega, https://github.com/vega/vega-lite

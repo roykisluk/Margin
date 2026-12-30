@@ -625,7 +625,7 @@ import MarginCore
 /// scroll up or a middle click closes it: that hides it and does nothing else, unless `close` says so.
 final class EditBar: UIVisualEffectView {
   private let label = UILabel(), spin = UIActivityIndicatorView(style: .medium)
-  private let buttons = [UIButton(configuration: .borderless()), UIButton(configuration: .borderless())], row: UIStackView
+  private let buttons = (0..<3).map { _ in UIButton(configuration: .borderless()) }, row: UIStackView
   private var presses: [() -> Void] = [], tap = {}, onClose: (() -> Void)?
   private var closed: String?   // the text it was closed on: it stays away until there is another
   /// The other bar may move. Only at a change: a live deck hides this one three times a second, and each new layout of the page

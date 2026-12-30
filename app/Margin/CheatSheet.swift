@@ -77,7 +77,7 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
         ("Its edits", "In the chat: answer Claude, or undo"),
         ("Its reply on the page", "\(mac ? "Click" : "Tap") it to go to your marks, and Return to come back; swipe it up or middle-click it to close it"),
       ]) + (ReaderController.relay == nil || !Ear.works ? [] : [
-        ("The phone button", "Talk with Claude while you mark the page; talk over it to stop it"),
+        ("The phone button", "Talk with Claude while you mark the page; what you say into an answer comes next, and Skip ends it"),
       ])),
       Section(title: mac ? "Keyboard" : "With a keyboard", rows: [
         ("⌘ F", "Find in the PDF"),
@@ -100,11 +100,12 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
       Section(title: "Moving around", rows: (mac ? [
         ("Two fingers, pinch", "Scroll and zoom"),
       ] : [
-        ("Pinch, double tap", "Zoom"),
+        ("Two fingers, pinch", "Move and zoom the page; Tools > Move Pages with Two Fingers Only lets one finger do it too"),
         ("Tap the page", "Hide or show the bars, or what Tools > Finger Tap says"),
         ("Tap with two fingers", "Hide or show the bars, always"),
         ("Swipe from the right", "The chat"),
       ]) + [
+        ("The page number", "\(mac ? "Click" : "Tap") it to bookmark the page, or go to a bookmark"),
         ("The chat's tabs", "The open chats; + starts one about the page, the clock and the list have them all"),
         ("The chat's edge", "Drag it to resize, or shut; \(mac ? "double click" : "double tap") to fill the window"),
         ("Line Guide", "In Tools: marks the line you read, or dims the rest"),

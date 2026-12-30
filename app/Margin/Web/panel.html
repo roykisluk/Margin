@@ -125,7 +125,8 @@ header .num:empty + .s { margin-left: 0; }
 .fresh .q { font-size: 15px; text-align: center; }
 .starts { display: flex; flex-direction: column; align-self: center; width: min(320px, 100%); }
 .starts button { border: 0; background: none; border-radius: 6px; padding: 8px 12px; text-align: center; }
-@media (hover: hover) { .starts button:hover { background: var(--hover); } }
+.starts button:disabled { opacity: .45; }
+@media (hover: hover) { .starts button:not(:disabled):hover { background: var(--hover); } }
 
 .ans { overflow-wrap: anywhere; min-width: 0; }
 .ans p, .ans ul, .ans ol, .ans blockquote, .ans pre, .ans table { margin: .65em 0 0; }
@@ -145,6 +146,8 @@ header .num:empty + .s { margin-left: 0; }
 .ans mjx-container { max-width: 100%; }
 .ans mjx-container[display="true"] { overflow-x: auto; overflow-y: hidden; padding: 2px 0 4px; scrollbar-width: thin; }
 .ans mjx-container > svg { display: inline-block; max-width: 100%; height: auto; }
+.ans .draw { margin: .8em 0 0; color: var(--muted); font-size: 13px; overflow-x: auto; }
+.ans .draw > svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .by, .cut { margin-top: 6px; font-size: 13px; color: var(--muted); }
 .edit #chat .tq-btn.go, .edit .tq-selask { display: none; }   /* an edit has one line of turns */
 
@@ -155,13 +158,15 @@ header .num:empty + .s { margin-left: 0; }
 #dock .tq-ask { position: relative; gap: 0; border: 1px solid var(--edge); border-radius: 12px; background: var(--raised); }
 #dock .tq-ask:focus-within { border-color: var(--brand); }
 /* A call: its state and time, above the words. */
-#dock .line { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border-bottom: 1px solid var(--line); font-size: 14px; }
+#dock .line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border-bottom: 1px solid var(--line); font-size: 14px; }
 #dock .line .sign { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
 #dock .line.busy .sign { background: var(--brand); animation: beat 1s ease-in-out infinite alternate; }
 #dock .line.muted .sign { background: var(--muted); }
-#dock .line .state { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dock .line .acts { display: flex; gap: 8px; margin-left: auto; }   /* a row of their own where the state would not fit beside them */
+#dock .line .state { flex: 1 1 auto; min-width: 0; max-width: calc(100% - 64px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #dock .line .time { color: var(--muted); font-variant-numeric: tabular-nums; }
 #dock .line button { flex: none; min-height: 30px; padding: 2px 10px; border: 0; border-radius: 6px; background: var(--hover); font-size: 13px; }
+#dock .line button[hidden] { display: none; }
 #dock .line .end { background: var(--danger); color: var(--card); font-weight: 600; }
 @keyframes beat { to { opacity: .3; } }
 #dock .tq-row { flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 6px 6px; }

@@ -81,13 +81,27 @@ final class CallTests: XCTestCase {
     shot("in the list")
   }
 
-  /// Two turns are one conversation, and the second one talks over the answer to the first.
+  /// Two turns are one conversation. The second is said into the answer to the first, which goes on to its end; then it is asked.
   func testTwoTurnsAreOneConversation() {
-    launch("What is rho?" + silence(7) + "And what is beta?")
+    launch("What is rho?" + silence(7) + "And what is beta?", ["-busyvoice"])
     call.tap()
-    wait("callSent", "label CONTAINS 'And what is beta?'", 30)
+    wait("call", "label BEGINSWITH 'Answering, yours is next' AND label CONTAINS 'And what is beta?'", 30)
+    XCTAssertEqual(sent().count, 1)
+    wait("callSent", "label CONTAINS 'And what is beta?'", 60)
+    XCTAssertTrue(app.staticTexts["callVoices"].label.hasPrefix("relay relay relay relay"), app.staticTexts["callVoices"].label)
     XCTAssertEqual(sent().map(\.what), ["page 1, 0 strokes, turn 1", "page 1, 0 strokes, turn 3"])
     XCTAssertEqual(Set(sent().map(\.id)).count, 1)
+  }
+
+  /// Skip ends the answer being said, and what was said into it is asked at once.
+  func testSkip() {
+    launch("What is rho?" + silence(7) + "And what is beta?", ["-busyvoice"])
+    call.tap()
+    wait("call", "label BEGINSWITH 'Answering, yours is next'", 30)
+    app.buttons["Skip"].tap()
+    wait("callSent", "label CONTAINS 'And what is beta?'", 5)
+    XCTAssertEqual(sent().map(\.what), ["page 1, 0 strokes, turn 1", "page 1, 0 strokes, turn 3"])
+    XCTAssertFalse(app.staticTexts["callVoices"].label.hasPrefix("relay relay relay relay"))
   }
 
   /// The pen draws during a call; a mark made before the answer is heard goes with the question it belongs to.

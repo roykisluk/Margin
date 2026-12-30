@@ -12,6 +12,8 @@
 // about the page in view. `whole`: this chat is about a page, not a box on it.
 // `phone: true`: a call can be started here, {type: "call"}. panel.call(line) shows one under way: {id, state, words, muted, busy, since},
 // in the chat `id`; null: none. {type: "mute"} and {type: "hangup"} are its buttons.
+// {type: "skip"} ends the answer being said; the line's `speaking` says whether one is.
+// A code block marked mermaid or vega-lite in an answer is drawn (`draw`), once the answer is all there.
 // {type: "copy", text} puts an answer on the clipboard, which a page from a file may not do itself.
 (function () {
   "use strict";
@@ -46,15 +48,69 @@
   }
   function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
   const MATH_RE = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<![\\$])\$(?![\s$])(?:[^$\n\\]|\\.)+?(?<!\s)\$)/g;
-  function renderMD(el, src, doTypeset = true) {
+  function renderMD(el, src, doTypeset = true, whole = true) {
     const maths = [];
     const masked = String(src).replace(MATH_RE, (m) => { maths.push(m); return `@@MQ${maths.length - 1}@@`; });
     let html = window.marked ? marked.parse(masked, { gfm: true, breaks: false }) : esc(masked).replace(/\n/g, "<br>");
     if (window.DOMPurify) html = DOMPurify.sanitize(html);
     html = html.replace(/@@MQ(\d+)@@/g, (_, i) => esc(maths[+i]));
     el.innerHTML = html;
+    draw(el, whole);
     if (doTypeset) typeset(el);
   }
+
+  /* ---------- drawings: a ```mermaid block is a diagram, a ```vega-lite block a plot ---------- */
+  const dark = matchMedia("(prefers-color-scheme: dark)"), drawn = new Map(), libs = {};   // drawn: the SVG by theme and source, since every change draws the chat anew
+  const lib = (src) => libs[src] = libs[src] || new Promise((ok, no) => {
+    const s = document.createElement("script"); s.src = src; s.onload = ok;
+    s.onerror = () => { delete libs[src]; no(new Error("could not load " + src)); };
+    document.head.append(s);
+  });
+  let nth = 0, drawing = Promise.resolve();
+  const ink = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  async function mermaidSVG(src) {
+    await lib("mermaid.min.js");
+    // labels as SVG text: HTML in them would not outlive the sanitizer
+    mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark.matches ? "dark" : "neutral", htmlLabels: false, flowchart: { htmlLabels: false }, fontFamily: "-apple-system, system-ui, sans-serif", suppressErrorRendering: true });
+    return (await mermaid.render("drawing" + ++nth, src)).svg;
+  }
+  async function plotSVG(src) {
+    await lib("vega.min.js"); await lib("vega-lite.min.js");
+    const line = ink("--line"), text = ink("--ink");
+    const spec = { width: 340, height: 220, ...JSON.parse(src), background: null };
+    const look = { font: "-apple-system, system-ui, sans-serif", view: { stroke: null }, title: { color: text },
+      axis: { labelColor: text, titleColor: text, gridColor: line, domainColor: text, tickColor: text, labelFontSize: 12, titleFontSize: 13 },
+      legend: { labelColor: text, titleColor: text, orient: "bottom" }, line: { strokeWidth: 2.5 }, text: { color: text }, rule: { color: text } };
+    const none = () => Promise.reject(new Error("a plot carries its own numbers"));
+    const view = new vega.View(vega.parse(vegaLite.compile(spec, { config: look }).spec), { renderer: "none", loader: { load: none, sanitize: none, http: none, file: none }, logLevel: vega.Error });
+    try { return await view.toSVG(); } finally { view.finalize(); }
+  }
+  // `whole`: the answer is all there. Until then a drawing is only announced, as half of one is an error.
+  function draw(el, whole) {
+    el.querySelectorAll("pre > code").forEach((code) => {
+      const kind = /\blanguage-(mermaid|vega-lite)\b/.exec(code.className);
+      if (!kind) return;
+      const src = code.textContent, key = kind[1] + dark.matches + src, pre = code.parentElement, fig = document.createElement("figure");
+      fig.className = "draw mathjax_ignore";
+      const fill = (svg) => { fig.innerHTML = svg; fig.setAttribute("role", "img"); fig.setAttribute("aria-label", kind[1] === "mermaid" ? "Diagram" : "Plot"); };
+      if (drawn.has(key)) { if (drawn.get(key)) { fill(drawn.get(key)); pre.replaceWith(fig); } return; }   // null: it failed, and its source stays
+      fig.textContent = "Drawing…";
+      pre.replaceWith(fig);
+      if (!whole) return;
+      drawing = drawing.then(async () => {   // one at a time: Mermaid keeps one state for all
+        if (!drawn.has(key)) {
+          try {
+            const svg = await (kind[1] === "mermaid" ? mermaidSVG : plotSVG)(src);
+            drawn.set(key, DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true } }) || null);
+          } catch (e) { console.warn(e); drawn.set(key, null); }
+        }
+        if (drawn.get(key)) return fill(drawn.get(key));
+        const why = document.createElement("div"); why.className = "cut"; why.textContent = "This could not be drawn.";
+        fig.replaceWith(pre, why);
+      });
+    });
+  }
+  dark.addEventListener("change", () => { if (V) V.redraw(); });
 
   /* ---------- one question ---------- */
   let S = null, V = null, errors = new Map(), lastTypeset = 0, other = false;   // other: the quiet button was pressed
@@ -208,7 +264,8 @@
     b.hidden = !S.phone || on;
     let l = form.querySelector(".line");
     if (on && !l) {
-      l = document.createElement("div"); l.innerHTML = '<span class="sign"></span><span class="state" role="status"></span><span class="time"></span><button type="button" class="mute"></button><button type="button" class="end">End call</button>';
+      l = document.createElement("div"); l.innerHTML = '<span class="sign"></span><span class="state" role="status"></span><span class="time"></span><span class="acts"><button type="button" class="skip" title="End this answer">Skip</button><button type="button" class="mute"></button><button type="button" class="end">End call</button></span>';
+      l.querySelector(".skip").onclick = () => post({ type: "skip" });
       l.querySelector(".mute").onclick = () => post({ type: "mute" });
       l.querySelector(".end").onclick = () => post({ type: "hangup" });
       form.prepend(l);
@@ -216,6 +273,7 @@
     if (on) {
       l.className = "line" + (C.busy ? " busy" : C.muted ? " muted" : "");
       const st = l.querySelector(".state"); if (st.textContent !== C.state) st.textContent = C.state;
+      l.querySelector(".skip").hidden = !C.speaking;
       l.querySelector(".mute").textContent = C.muted ? "Unmute" : "Mute";
     } else if (l) l.remove();
     clearInterval(second); second = 0;
@@ -271,14 +329,15 @@
     b.textContent = S.turns.length ? "Change the File" : "Only Ask";
   }
 
-  // What to ask, in a question with nothing asked yet: one tap asks it.
+  // What to ask, in a question with nothing asked yet: one tap asks it, and in a document that Claude edits it changes nothing. While
+  // another chat's answer comes they wait, as the ask box does.
   function starts() {
     const old = chat.querySelector(".starts"); if (old) old.remove();
     document.body.classList.toggle("fresh", !S.edit && !S.turns.length);
-    if (S.edit || S.canEdit || S.turns.length || !S.canAsk) return;
+    if (S.edit || S.turns.length) return;
     const w = document.createElement("div"); w.className = "starts";
     for (const q of STARTS) {
-      const b = document.createElement("button"); b.type = "button"; b.textContent = q;
+      const b = document.createElement("button"); b.type = "button"; b.textContent = q; b.disabled = !S.canAsk;
       b.onclick = () => post({ type: "ask", parent: null, question: q, quote: null, edit: false });
       w.append(b);
     }
@@ -370,7 +429,7 @@
       const now = Date.now(), doTs = now - lastTypeset > 900;
       if (doTs) lastTypeset = now;
       const atEnd = innerHeight + scrollY > document.body.scrollHeight - 80;
-      renderMD(l, text, doTs);
+      renderMD(l, text, doTs, false);
       l.append(spin);
       if (atEnd) scrollTo(0, document.body.scrollHeight);
     },

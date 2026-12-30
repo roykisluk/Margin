@@ -5,7 +5,8 @@ import MarginCore
 
 /// Talking with Claude about the PDF on screen while the pen marks it. What is said goes with the page and its marks: outside edit
 /// mode as a question in a conversation of its own, which stays in the list; in edit mode as a change to make (`Editor.say`). The
-/// answers are spoken, and talking over one stops it. When a turn is over: `CallTurns`.
+/// answers are spoken. What is said into an answer does not stop it: it is asked when the answer is over (Skip ends one early). Said
+/// before its first sentence, it joins the question. When a turn is over: `CallTurns`.
 /// Begun with a chat open, it goes on in that chat, and the chat shows it: what is being said, its state and time, and Mute and End
 /// call (`Line`). A bar over the page (`callBar`) shows the same while its chat is not in sight.
 @MainActor final class Call {
@@ -90,9 +91,7 @@ import MarginCore
     #if DEBUG
     Self.spokeAt = Self.now
     #endif
-    hush()
     takeBack()
-    run?.task?.cancel()
     show()
   }
 
@@ -124,6 +123,14 @@ import MarginCore
   /// The person is about to stop the answer being written: its question is not to be asked again.
   func stop() { if run != nil, run === reader.run { stopped = run?.user.id } }
 
+  /// Skip: no more of this answer, and what was said meanwhile goes next.
+  func skip() {
+    stop()
+    if run === reader.run { run?.task?.cancel() }
+    hush()
+    show()
+  }
+
   /// A new build put the pages elsewhere.
   func moved(_ to: (Int) -> Int) { turns.move(to) }
 
@@ -139,7 +146,7 @@ import MarginCore
     if let t = reader.texts.box, reader.texts.input?.hasText == true { wrote(t.page) }   // a note still being typed
     let editor = reader.editor
     // an edit can't be called back, so a longer silence comes before it
-    if let s = turns.due(at: now, page: page, seen: seen, longer: editor == nil ? 0 : 0.5, busy: { editor?.busy($0) ?? (reader.run != nil) }) {
+    if let s = turns.due(at: now, page: page, seen: seen, longer: editor == nil ? 0 : 0.5, busy: { editor?.busy($0) ?? (reader.run != nil || voice.busy) }) {
       sending = true
       reader.texts.end()
       reader.marks.flush()
@@ -262,7 +269,7 @@ import MarginCore
   // MARK: what is shown
 
   /// The call as its chat shows it. `since`: when it began, in milliseconds; none while it connects.
-  struct Line: Encodable, Equatable { let id: String, state: String, words: String, muted: Bool, busy: Bool, since: Double? }
+  struct Line: Encodable, Equatable { let id: String, state: String, words: String, muted: Bool, busy: Bool, speaking: Bool, since: Double? }
 
   /// Its chat, once there is one.
   var chatID: String? { talk ?? asked }
@@ -272,11 +279,11 @@ import MarginCore
 
   private func show() {
     let now = turns.words, thinking = run != nil && run === reader.run && run?.unsaid == false
-    let state = !listening ? "Connecting…" : away && !muted ? "Paused: another app is in front" : turns.waiting.first.map { reader.editor == nil ? "Waiting for the last answer" : "Waiting: page \($0.page + 1) is being edited" }
+    let state = !listening ? "Connecting…" : away && !muted ? "Paused: another app is in front" : turns.waiting.first.map { reader.editor == nil ? "Answering, yours is next" : "Waiting: page \($0.page + 1) is being edited" }
       ?? (again != nil ? "Reconnecting…" : muted ? "Muted" : voice.busy ? "Answering" : thinking ? "Thinking…" : "Listening")
     let busy = !listening || again != nil || thinking && !voice.busy
     if inSight, let id = reader.chat?.id ?? reader.talk {
-      let new = Line(id: id, state: state, words: now.isEmpty ? turns.waiting.last?.words ?? "" : now, muted: muted, busy: busy, since: since)
+      let new = Line(id: id, state: state, words: now.isEmpty ? turns.waiting.last?.words ?? "" : now, muted: muted, busy: busy, speaking: voice.busy, since: since)
       if new != line { line = new; reader.panel.call("call", new) }
       shown = ""
       return reader.callBar.hide()
@@ -284,9 +291,9 @@ import MarginCore
     if line != nil { line = nil; reader.panel.call("call", Line?.none) }
     let words = now.isEmpty ? turns.waiting.last?.words ?? last : now
     let text = words.isEmpty ? state : "\(state)\n\(words.count > 60 ? "…" + words.suffix(60) : words)"
-    guard text != shown else { return }
-    shown = text
-    reader.callBar.show(text, busy: busy, buttons: [
+    guard text + "\(voice.busy)" != shown else { return }
+    shown = text + "\(voice.busy)"
+    reader.callBar.show(text, busy: busy, buttons: (voice.busy ? [("Skip", { [weak self] in self?.skip() })] : []) + [
       (muted ? "Unmute" : "Mute", { [weak self] in self?.mute() }),
       ("End", { [weak self] in self?.end() }),
     ], tap: { [weak self] in if let id = self?.chatID { self?.reader.open(id, go: false) } }, close: {})   // a swipe must not hide the way to hang up

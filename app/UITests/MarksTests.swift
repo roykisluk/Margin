@@ -311,8 +311,8 @@ final class SidebarTests: XCTestCase {
     XCTAssertTrue((0...2).contains(off), "\(off)")
   }
 
-  /// A page zoomed past the width stays where it is, across as well, while the grip is dragged.
-  func testZoomedPageStaysUnderTheGrip() {
+  /// A page zoomed past the width gets smaller with its room while the grip is dragged, and shows the same part of itself.
+  func testZoomedPageShrinksWithItsRoom() {
     let app = XCUIApplication()
     app.launchArguments = ["-demo", "-mark"]
     app.launch()
@@ -326,13 +326,16 @@ final class SidebarTests: XCTestCase {
       .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
     sleep(2)
     func mark() -> [Double] { app.staticTexts["marks"].label.split(separator: "\n").first.map { $0.split(separator: " ").compactMap { Double($0) } } ?? [] }
-    let before = mark(), scale = place.label.split(separator: " ").last
+    func scale() -> Double { Double(place.label.split(separator: " ").last!)! }
+    let before = mark(), was = scale(), side = app.tables["sidebar"], room = side.frame.minX
     let grip = app.descendants(matching: .any)["grip"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     grip.press(forDuration: 0.1, thenDragTo: grip.withOffset(CGVector(dx: -100, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.1)
     sleep(2)
-    XCTAssertNotEqual(scale, "0.00")
-    XCTAssertEqual(place.label.split(separator: " ").last, scale)
-    XCTAssertEqual(mark()[0], before[0], accuracy: 2)
-    XCTAssertEqual(mark()[1], before[1], accuracy: 2)
+    let k = side.frame.minX / room
+    XCTAssertGreaterThan(was, 0)
+    XCTAssertLessThan(k, 0.9)
+    XCTAssertEqual(scale(), was * k, accuracy: 0.02)
+    XCTAssertEqual(mark()[0], before[0] * k, accuracy: 4)
+    XCTAssertEqual(mark()[2], before[2] * k, accuracy: 3)
   }
 }

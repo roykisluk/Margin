@@ -115,4 +115,14 @@ final class AnnotationsTests: XCTestCase {
     try AnnotationStore(local: local, shared: nil).save(h("x"), pdf)
     XCTAssertEqual(ChatStore(local: local, shared: nil).load(pdf), [])
   }
+
+  /// A bookmark reaches the other device, and so does its removal.
+  func testBookmarks() throws {
+    let shared = tempDir(), a = AnnotationStore(local: tempDir(), shared: shared), b = AnnotationStore(local: tempDir(), shared: shared)
+    let m = Bookmark(id: "x", page: 4, createdAt: Date(timeIntervalSince1970: 1_000))
+    try a.save(m, pdf)
+    XCTAssertEqual(b.load(pdf).bookmarks, [m])
+    try b.delete(m, pdf)
+    XCTAssertEqual(a.load(pdf).bookmarks, [])
+  }
 }

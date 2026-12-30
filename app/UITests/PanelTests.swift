@@ -237,4 +237,32 @@ final class PanelTests: XCTestCase {
     sleep(1)
     XCTAssertEqual(app.staticTexts["marks"].label, "")
   }
+
+  /// A diagram and a plot are drawn in the answer, and neither shows its source.
+  func testDrawings() {
+    launch(["-draws"])
+    app.webViews.buttons["Show me a numerical example"].tap()
+    XCTAssertTrue(app.webViews.images["Diagram"].waitForExistence(timeout: 20))
+    XCTAssertTrue(app.webViews.images["Plot"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.webViews.staticTexts["This could not be drawn."].exists)
+    app.webViews.firstMatch.swipeUp()
+    sleep(1)
+    shot("drawings")
+  }
+
+  /// In a document that Claude edits a new chat offers its questions too, and they only ask.
+  func testOfferedInADocument() {
+    app = XCUIApplication()
+    app.launchArguments = ["-demo", "-stub", "-document"]
+    app.launch()
+    XCTAssertTrue(app.navigationBars.buttons["Chat"].waitForExistence(timeout: 10))
+    sleep(1)
+    app.navigationBars.buttons["Chat"].tap()
+    let b = app.webViews.buttons["Show me a numerical example"]
+    XCTAssertTrue(b.waitForExistence(timeout: 5))
+    shot("offered")
+    b.tap()
+    waitAnswer { $0.hasPrefix("Answer 1:") }
+    XCTAssertEqual(app.staticTexts["editSent"].label, "")
+  }
 }

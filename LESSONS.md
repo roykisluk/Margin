@@ -844,3 +844,25 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
 - 2026-12-30. UI test traps. `-mark`'s two questions have the same date once saved, so neither is "the newest". In zsh `for t in $LIST` does not split
   the words: thirteen test names went to `-only-testing` as one, one test ran, and the run ended with 0; count the tests that passed.
   `testColumnLandscape` needs `AutomaticMinimizationEnabled` off on each simulator (its message has the command).
+- 2026-12-30. Diagrams and plots in an answer: ```mermaid and ```vega-lite blocks, drawn in the panel by Mermaid 12.4.1, Vega 6.4.6 and Vega-Lite 6.5.0,
+  which are in the app and load at the first drawing. An answer is untrusted text: Mermaid runs with `securityLevel: "strict"` and no HTML labels, the
+  Vega loader refuses every url, and DOMPurify cleans the SVG. `vega-interpreter` comes only as an ES module, which a `file://` page cannot load. A block
+  that cannot be drawn shows its source. Mermaid 13.0.0 was two weeks old and was left for later.
+- 2026-12-30. Decision: speech during a call's answer no longer stops it. The words wait and are the next question; Skip ends the voice. Said before the
+  first spoken sentence they still join the question. The microphone also hears the answer, so `CallTurns` takes out runs of four or more of
+  Claude's own words (`own`). Not checked: a real call with a microphone and a loudspeaker.
+- 2026-12-30. Two fingers move and zoom the page (Tools > Move Pages with Two Fingers Only, on at first, not on the Mac). Symptom: with it on, a double tap
+  hid and showed the bars and left the page 5 points off. Root cause: the bars' single tap had waited for PDFKit's double tap, which was now off.
+  Fix: a double-tap recognizer that does nothing (`noDoubleTap`) for it to wait for. Not checked: real two-finger scrolling and pinching with this setting;
+  XCUITest cannot make them.
+- 2026-12-30. Bookmarks are the person's own pages, not the PDF's outline: files `b-…` beside the other annotations, which older versions of the app skip.
+- 2026-12-30. Symptom: a zoomed page did not follow the chat column's width. Root cause: `putPlace` put the old zoom back as it was. Fix: `held` also keeps
+  the view's width, and the zoom and the place across are scaled by the change.
+- 2026-12-30. Symptom: no starter questions in a new chat. Root cause: they were left out in documents that Claude edits and while another answer ran. Fix:
+  `starts()` shows them there too, and disabled while one runs.
+- 2026-12-30. Symptom: the call line in a narrow chat cut its state to "A…" once Skip stood beside it. Fix: the buttons are one group that wraps to its own row.
+- 2026-12-30. UI tests for the eight changes above: all 173 passed at least once, 150 in one run and the rest in a second. (a) The first run lost three groups to the 500 s
+  limit through waits of 60 s ("App animations complete notification not received"); on the same two simulators with groups of six tests there were none.
+  Cause not found; one of these tests had been as slow before the changes. (b) `testColumnPortrait` needs `AutomaticMinimizationEnabled` off too, on each simulator.
+  (c) `xcodebuild` leaves a simulator shut down at times: boot it before `simctl spawn`. (d) `testReplyBelowTheBarInLandscape` again failed on the iPad Pro (M5)
+  and passed on the iPad Air (M4): on the wider screen the card fits beside the bar, as its screenshot shows, so the test is wrong there and not the app.

@@ -88,7 +88,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
   #if DEBUG
   /// For the UI tests. The app starts on the PDF opened last; `-library` keeps it on the library. `-demo` starts afresh and opens a generated PDF as a copy handed over (the Mail path); with
-  /// `-turned` it then goes to page 2, with `-zoom` it zooms in twice; `-locked` makes it need the password "margin"; `-mark` adds a question asked before, boxed
+  /// `-turned` it then goes to page 2, with `-zoom` it zooms in twice; `-twofingers` keeps one finger from moving the page, as it is for people; `-locked` makes it need the password "margin"; `-mark` adds a question asked before, boxed
   /// on page 1's red square, and one in page 2's top left corner. `-gone` deletes the last PDF's
   /// own copy, so tapping it in the library finds it gone. `-stub`
   /// answers without the relay (`StubAnswers`), also without `-demo`, and with
@@ -115,6 +115,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     reader.inkWidth = 2.5
     reader.fingerTap = args.firstIndex(of: "-tap").flatMap { FingerTap(rawValue: args[$0 + 1]) } ?? .bars
     Ear.language = "en-US"
+    reader.twoFingers = args.contains("-twofingers")   // most tests scroll with one
     for k in ["columnShare", "columnFull", "tabs"] { UserDefaults.standard.removeObject(forKey: k) }   // else a test that drags the column wider leaves it so for the next
     reader.recents.forget()   // no removals noted: they would reach the shared folder at the next normal launch
     for f in (try? fm.contentsOfDirectory(at: ReaderController.documents, includingPropertiesForKeys: nil)) ?? [] {
@@ -226,7 +227,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 #if DEBUG
 /// For the UI tests (`-stub`): each answer is "Answer n: …" with an equation, in eight pieces half a second apart, so
 /// there is time to press Stop. With `-offline` the first one fails as if there were no connection, with `-offline2`
-/// the second, with `-gone` all of them. It knows one repository, "Model code", and an answer asked with one ends in "(Read <name>.)".
+/// the second, with `-gone` all of them. With `-draws` a diagram and a plot follow the words. It knows one repository, "Model code", and an answer asked with one ends in "(Read <name>.)".
 final class StubAnswers: URLProtocol {
   static var count = 0
   private var stopped = false
@@ -250,6 +251,8 @@ final class StubAnswers: URLProtocol {
     let more = args.contains("-busyvoice") ? [" This is the second sentence.", " This is the third one.", " And this is the last."] : []
     let pieces = ["Answer \(Self.count): ", "the discount ", "rate is ", "$\\rho = 1/\\beta - 1$", ", so a ", "patient household ",
                   "has a low ", "$\\rho$."]
+      + (args.contains("-draws") ? ["\n\n```mermaid\nflowchart LR\n  A[Saves] -->", " B[Consumes]\n```\n\n```vega-lite\n{\"data\": {\"sequence\": {\"start\": 0, \"stop\": 9, \"as\": \"k\"}}, ",
+          "\"mark\": \"line\", \"encoding\": {\"x\": {\"field\": \"k\", \"type\": \"quantitative\"}, \"y\": {\"field\": \"k\", \"type\": \"quantitative\"}}}\n```\n"] : [])
       + (request.value(forHTTPHeaderField: "X-Relay-Repository").map { [" (Read \($0).)"] } ?? []) + more
     client!.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
                                                           headerFields: ["content-type": "text/event-stream"])!,

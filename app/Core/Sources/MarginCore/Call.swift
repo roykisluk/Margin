@@ -2,7 +2,7 @@ import Foundation
 
 /// The turns of a call: what was heard and what the pen does go in, each with its time in seconds; out comes what is to be sent,
 /// for which page. A turn is over once nothing new was said for a moment and the pen has rested. One for a page that is
-/// busy (being edited) waits, and what is said about that page meanwhile joins it.
+/// busy (being edited, or Claude is still answering) waits, and what is said about that page meanwhile joins it.
 public struct CallTurns {
   public struct Said: Equatable {
     public var words: String, page: Int
@@ -23,15 +23,16 @@ public struct CallTurns {
   private var asked: Said?
   private var marked: Int?, left = false   // the page marked since the last turn; out of sight when the person began to speak
   private var over = false                 // Claude's voice was on during this phrase
+  private var mixed = false                // the person spoke while it was on, and it went on: its words may be among theirs
   public private(set) var waiting: [Said] = []
 
   public init() {}
 
   /// What was said since the last turn.
-  public var words: String { (said + [phrase.dropFirst(sent).joined(separator: " ")]).filter { !$0.isEmpty }.joined(separator: " ") }
+  public var words: String { (said + [own(phrase.dropFirst(sent))]).filter { !$0.isEmpty }.joined(separator: " ") }
 
-  /// The phrase so far. True when it is the person talking and not Claude's own voice coming back through the microphone:
-  /// then the voice stops.
+  /// The phrase so far. True when it is the person talking and not Claude's own voice coming back through the microphone.
+  /// The voice goes on all the same: what is said into an answer comes after it.
   public mutating func heard(_ text: String, done: Bool, at now: Double) -> Bool {
     let new = text.split(whereSeparator: \.isWhitespace).filter { $0.contains(where: \.isLetter) || $0.contains(where: \.isNumber) }
     defer { if done { phrase = []; sent = 0; fresh = false; over = false } }
@@ -44,7 +45,7 @@ public struct CallTurns {
       } else if !fresh, new.count - sent < 3 { return false }
     }
     guard new.count > sent else { return false }
-    if now < silent { over = true }
+    if now < silent { over = true; mixed = true }
     if now - silent < 1.5, isEcho(new.dropFirst(sent)) {
       if !done { phrase = Array(phrase.prefix(sent)) }
       return false
@@ -59,7 +60,7 @@ public struct CallTurns {
     if !done, new == phrase { return false }
     phrase = new
     changed = now
-    if done { said.append(new.dropFirst(sent).joined(separator: " ")) }
+    if done { said.append(own(new.dropFirst(sent))) }
     return true
   }
 
@@ -108,6 +109,17 @@ public struct CallTurns {
     let n = said.indices.map { i in zip(said[i...], new).prefix { $0 == $1 }.count }.max() ?? 0
     return n < 3 ? 0 : n
   }
+  /// A phrase spoken into Claude's answer without what the microphone caught of that: runs of four or more of its words in its order.
+  private func own(_ words: ArraySlice<Substring>) -> String {
+    guard mixed else { return words.joined(separator: " ") }
+    let said = spoken.map(Self.bare).filter { !$0.isEmpty }, all = Array(words), new = all.map(Self.bare)
+    var out: [Substring] = [], i = 0
+    while i < all.count {
+      let n = said.indices.map { j in zip(said[j...], new[i...]).prefix { $0 == $1 }.count }.max() ?? 0
+      if n < 4 { out.append(all[i]); i += 1 } else { i += n }
+    }
+    return out.joined(separator: " ")
+  }
   private static func bare(_ w: Substring) -> String { w.lowercased().filter { $0.isLetter || $0.isNumber } }
 
   /// The turn to send now, if there is one. It is about the marked page if that was in sight (`seen`) when the person began to
@@ -124,6 +136,7 @@ public struct CallTurns {
       fresh = false
       marked = nil
       left = false
+      mixed = false
       if let i = waiting.firstIndex(where: { $0.page == page }) { waiting[i].words += " " + words } else { waiting.append(Said(words: words, page: page)) }
     }
     guard let i = waiting.firstIndex(where: { !busy($0.page) }) else { return nil }
@@ -149,8 +162,10 @@ public struct SpokenSentences {
 
   /// The sentences that are complete in `text`, all of the answer so far, and were not given yet; with `end` also the rest.
   public mutating func next(_ text: String, end: Bool = false) -> [String] {
+    // a drawing is for the eyes; one still being written holds back what comes after it
+    let text = text.replacing(#/```.*?```/#.dotMatchesNewlines(), with: "")[...]
     var out: [String] = []
-    let all = Array(text)
+    let all = Array(text.range(of: "```").map { text[..<$0.lowerBound] } ?? text)
     var from = given, i = given, math = false
     while i < all.count {
       if all[i] == "$" { math.toggle() }

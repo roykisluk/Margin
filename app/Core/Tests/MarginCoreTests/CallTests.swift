@@ -190,4 +190,28 @@ final class CallTests: XCTestCase {
                    "See beta t and the formula on the screen, or this")
     XCTAssertEqual(SpokenSentences.plain("- `one`"), "one")
   }
+
+  /// Said into Claude's answer: the voice goes on, and the words wait for its end, without what the microphone caught of it.
+  func testWordsIntoAnAnswerWait() {
+    var c = CallTurns()
+    say("What is rho?", &c, at: 10, done: true)
+    XCTAssertNotNil(c.due(at: 12, page: 0, busy: free))
+    c.voice("It is the rate at which a household discounts later consumption.", at: 13)
+    XCTAssertTrue(c.heard("And what about beta", done: false, at: 14))
+    XCTAssertNil(c.again())   // answered: the first question is not taken back
+    XCTAssertTrue(c.heard("And what about beta at which a household discounts later is it the same?", done: true, at: 15))
+    XCTAssertNil(c.due(at: 17, page: 0, busy: { _ in true }))
+    XCTAssertEqual(c.waiting, [.init(words: "And what about beta is it the same?", page: 0)])
+    c.voice(nil, at: 20)
+    XCTAssertEqual(c.due(at: 20.1, page: 0, busy: free)?.words, "And what about beta is it the same?")
+  }
+
+  /// A drawing is shown, not read aloud, also while it is only half there.
+  func testDrawingsAreNotSpoken() {
+    var s = SpokenSentences()
+    let words = "Here it is. ", drawing = "\n```vega-lite\n{\"a\": 1.\n}\n```\n"
+    XCTAssertEqual(s.next(words + "\n```vega-lite\n{\"a\": 1.\n"), ["Here it is."])
+    XCTAssertEqual(s.next(words + drawing + "It rises. "), ["It rises."])
+    XCTAssertEqual(s.next(words + drawing + "It rises. Then not", end: true), ["Then not"])
+  }
 }

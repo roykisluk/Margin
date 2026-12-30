@@ -156,4 +156,59 @@ final class ReadingTests: XCTestCase {
     XCTAssertTrue(app.alerts["Demo was moved or deleted"].waitForExistence(timeout: 5))
     shot("gone")
   }
+
+  /// The page's number follows the page; its menu sets a bookmark, goes to it with a way back, and takes it away. It is there after a relaunch.
+  func testPageNumberAndBookmarks() {
+    launch(["-demo"])
+    let n = app.buttons["pageNumber"]
+    XCTAssertTrue(n.waitForExistence(timeout: 5))
+    let first = place(), count = n.label.split(separator: " ").last!
+    XCTAssertEqual(n.label, "Page 1 of \(count)")
+    n.tap()
+    app.buttons["Bookmark Page 1"].tap()
+    XCTAssertTrue(app.buttons["Page 1 of \(count), bookmarked"].waitForExistence(timeout: 3))
+    shot("bookmarked")
+    app.swipeUp(velocity: .fast)
+    sleep(3)
+    XCTAssertTrue(["2", "3"].contains(n.label.split(separator: " ")[1]), n.label)
+    XCTAssertFalse(n.label.contains("bookmarked"))
+    let there = place()
+    n.tap()
+    shot("menu")
+    app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Page 1' AND NOT label CONTAINS ' of '")).firstMatch.tap()
+    sleep(2)
+    XCTAssertEqual(place().prefix(2), first.prefix(2))
+    app.buttons["Return"].tap()
+    XCTAssertEqual(place().prefix(2), there.prefix(2))
+    launch([])
+    XCTAssertTrue(n.waitForExistence(timeout: 5))
+    sleep(2)
+    n.tap()
+    app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Page 1' AND NOT label CONTAINS ' of '")).firstMatch.tap()
+    XCTAssertTrue(app.buttons["Page 1 of \(count), bookmarked"].waitForExistence(timeout: 5))
+    n.tap()
+    app.buttons["Remove Bookmark from Page 1"].tap()
+    XCTAssertTrue(app.buttons["Page 1 of \(count)"].waitForExistence(timeout: 3))
+  }
+
+  /// One finger neither moves nor zooms the page (`-twofingers`, as it is for people), a tap still hides the bars, and Tools gives one
+  /// finger the page back. Two fingers cannot be tried here: XCUITest has no such drag.
+  func testOneFingerLeavesThePage() {
+    launch(["-demo", "-twofingers"])
+    let before = place()
+    app.swipeUp()
+    XCTAssertEqual(place(), before)
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).doubleTap()
+    XCTAssertEqual(place(), before)
+    XCTAssertTrue(app.buttons["Tools"].isHittable)
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+    XCTAssertTrue(app.buttons["Tools"].waitForNonExistence(timeout: 3))
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+    XCTAssertTrue(app.buttons["Tools"].waitForExistence(timeout: 3))
+    app.buttons["Tools"].tap()
+    app.buttons["Move Pages with Two Fingers Only"].tap()
+    sleep(1)
+    app.swipeUp()
+    XCTAssertNotEqual(place(), before)
+  }
 }
