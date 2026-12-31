@@ -35,6 +35,8 @@ steps (`README.md`), and `tools/pack.py`, which rebuilds the packed files the pa
   nothing). Away is 10 minutes without a touch: `ioreg -c IOHIDSystem -d 4 | awk
   '/HIDIdleTime/{print int($NF/60000000000); exit}'` prints the minutes (computer-use's own clicks reset it). Then run what
   waits in one go.
+- UI tests: run only those for what changed, new ones included, about 5 to 10 minutes in all (the person's rule, 2026-12-31). The full set runs
+  only when they ask, or when the Mac is plugged in (`pmset -g batt`) and they are away. That is enough to push and install; say what was not run.
 - Xcode's MCP server allows folders, and a new one brings a permission request: copy the sources to
   `~/.local/state/xcode-builds/<project>/` (allowed once for everything in it) and build there.
 - A Mac window for a test comes from a copy with the bundle ID `app.margin.livetest`, never
