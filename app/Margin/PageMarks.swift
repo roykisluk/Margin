@@ -141,13 +141,15 @@ final class PageMarks: NSObject, PDFPageOverlayViewProvider {
     shownTexts.last { $0.convert($0.bounds, to: view).insetBy(dx: -4, dy: -4).contains(p) }
   }
 
+  /// Slide mode takes a page off the screen, and its overlay may outlive that.
+  private var onScreen: [Overlay] { overlays.allObjects.filter { $0.window != nil } }
   /// The marks on screen now (pages PDFKit has not laid out have none).
-  var shown: [Mark] { overlays.allObjects.flatMap { $0.canvas.subviews.compactMap { $0 as? Mark } } }
-  var shownShades: [Shade] { overlays.allObjects.flatMap { $0.canvas.subviews.compactMap { $0 as? Shade } } }
-  var shownTexts: [PageText] { overlays.allObjects.flatMap { $0.canvas.subviews.compactMap { $0 as? PageText } } }
-  var shownBubbles: [LiveBubble] { overlays.allObjects.flatMap { $0.canvas.subviews.compactMap { $0 as? LiveBubble } } }
+  var shown: [Mark] { onScreen.flatMap { $0.canvas.subviews.compactMap { $0 as? Mark } } }
+  var shownShades: [Shade] { onScreen.flatMap { $0.canvas.subviews.compactMap { $0 as? Shade } } }
+  var shownTexts: [PageText] { onScreen.flatMap { $0.canvas.subviews.compactMap { $0 as? PageText } } }
+  var shownBubbles: [LiveBubble] { onScreen.flatMap { $0.canvas.subviews.compactMap { $0 as? LiveBubble } } }
   var shownInk: [(page: Int, canvas: PKCanvasView)] {
-    overlays.allObjects.compactMap { o in o.index.map { ($0, o.ink) } }.sorted { $0.page < $1.page }
+    onScreen.compactMap { o in o.index.map { ($0, o.ink) } }.sorted { $0.page < $1.page }
   }
 
   final class Overlay: UIView, PKCanvasViewDelegate {

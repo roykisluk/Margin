@@ -84,6 +84,50 @@ final class ReadingTests: XCTestCase {
     XCTAssertEqual(press("0"), 0)
   }
 
+  /// Slide mode, by Preview's keys: a whole slide in view, one more for each swipe or arrow, kept for slides after a relaunch.
+  func testSlideMode() {
+    launch(["-demo", "-long", "-mark"])
+    XCTAssertEqual(place(), "0 0 0.00")
+    let marks = app.staticTexts["marks"]
+    sleep(1)
+    func press(_ k: String, _ m: XCUIElement.KeyModifierFlags = []) -> String { app.typeKey(k, modifierFlags: m); return place() }
+    XCTAssertEqual(press("2", .command), "0 0 0.00")
+    XCTAssertEqual(marks.label.split(separator: "\n").count, 1, "only page 1's mark: \(marks.label)")
+    shot("slide 1")
+    app.swipeUp()
+    XCTAssertEqual(place(), "1 0 0.00")
+    XCTAssertEqual(marks.label.split(separator: "\n").count, 1, "only page 2's mark: \(marks.label)")
+    app.swipeLeft()
+    XCTAssertEqual(place(), "2 0 0.00")
+    XCTAssertEqual(marks.label, "")
+    app.swipeDown()
+    XCTAssertEqual(place(), "1 0 0.00")
+    XCTAssertEqual(press(XCUIKeyboardKey.rightArrow.rawValue), "2 0 0.00")
+    XCTAssertEqual(press(" "), "3 0 0.00")
+    XCTAssertEqual(press(XCUIKeyboardKey.upArrow.rawValue), "2 0 0.00")
+    XCTAssertTrue(app.buttons["pageNumber"].label.hasPrefix("Page 3 of"))
+    XCUIDevice.shared.orientation = .landscapeLeft
+    XCTAssertEqual(place(), "2 0 0.00")
+    shot("slide 3, landscape")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()   // the bars go
+    XCTAssertEqual(place(), "2 0 0.00")
+    shot("slide 3, no bars")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+    XCUIDevice.shared.orientation = .portrait
+    _ = press("=", .command)
+    XCTAssertTrue(place().hasPrefix("2 "), place())
+    XCTAssertEqual(press("0", .command), "2 0 0.00")
+    app.terminate()
+    launch([])
+    XCTAssertEqual(place(), "2 0 0.00")
+    app.swipeUp()
+    XCTAssertEqual(place(), "3 0 0.00")
+    XCTAssertEqual(press("1", .command), "3 0 0.00")
+    app.swipeUp(velocity: .slow)
+    XCTAssertNotEqual(place(), "4 0 0.00")
+    shot("scrolling again")
+  }
+
   /// The bars hidden and shown at the end of a zoomed document, where the offset kept for them is no whole pixel: it closed the app.
   func testBarsAtTheEndOfAZoomedPage() {
     launch(["-demo"])

@@ -5,13 +5,13 @@ import MarginCore
 /// A mark as the page shows it. A finished one is only a dot, until a click on the dot opens it again.
 struct LiveShown: Equatable {
   var mark: LiveMark
-  var state: String            // draft while its note is written, then as `liveState`
+  var state: String            // draft while its note is written, then as `liveState` (held: not sent yet)
   var open = false
   var fresh = false            // done less than 10 s ago: a tick, not yet a dot
   var showsShape: Bool { state != "done" || open }
 }
 
-/// Marking a live deck: a shape drawn with the mouse, a note typed under it (Enter sends it to the session), and a bubble at
+/// Marking a live deck: a shape drawn with the mouse, a note typed under it (Enter sends it to the session, or keeps it until ⌘ Enter: `Editor.auto`), and a bubble at
 /// the mark with what Claude did or answered, where the person can write back. The shapes are drawn here, not by PencilKit,
 /// so each is one thing that can be sent, moved with its page and cleared.
 @MainActor final class LiveMarks: NSObject {
@@ -66,6 +66,7 @@ struct LiveShown: Equatable {
     }
     if let draft { shown.append(LiveShown(mark: draft, state: "draft")) }
     if reader.marks.live != shown { reader.marks.live = shown }
+    reader.sendItem.tintColor = shown.contains { $0.state == "held" } ? nil : .tertiaryLabel
     place()
   }
 
@@ -79,7 +80,7 @@ struct LiveShown: Equatable {
     case .began:
       noteSoon?.cancel()
       closeBubble()
-      // a drawing goes on while nothing is typed for it; any other note left open is sent if it says something
+      // a drawing goes on while nothing is typed for it; any other note left open is sent (or kept) if it says something
       if let d = draft, let card { if card.text.isEmpty, d.shape == .draw, shape == .draw { closeCard() } else if card.text.isEmpty { cancel() } else { send() } }
       reader.becomeFirstResponder()
       reader.pdfView.clearSelection()
@@ -191,27 +192,53 @@ struct LiveShown: Equatable {
     guard draft != nil, card == nil else { return }
     let c = LiveCard(note: true)
     c.input.onEnter = { [weak self] in self?.send() }
+    c.input.onSend = { [weak self] in self?.sendAll() }
     c.input.onEscape = { [weak self] in if self?.reader.dictation.stop() == false { self?.cancel() } }
     put(c)
     c.input.becomeFirstResponder()
   }
 
-  /// Enter: the mark is saved for the session, with an empty note too, and the page is free again.
-  func send() {
-    guard var m = draft, let deck = reader.live, let page = reader.pdfView.document?.page(at: m.page) else { return }
-    m.messages = [LiveMessage(id: Question.newID(), text: card?.text ?? "", at: Date())]
+  /// Enter: the mark is saved for the session, with an empty note too, and the page is free again. Not `now`: it is kept until it is sent.
+  func send(now: Bool? = nil) {
+    guard var m = draft else { return }
+    m.held = card?.text ?? ""
+    draft = nil
+    closeCard()
+    save(m, send: now ?? Editor.auto)
+  }
+
+  /// ⌘ Enter, and Send Marks: the note being written and every one kept back.
+  func sendAll() {
+    send(now: true)
+    sendKept()
+  }
+  func sendKept() {
+    for m in reader.live?.marks ?? [] where m.held != nil && m.cleared != true { save(m, send: true) }
+  }
+
+  /// The pictures are made anew when a kept mark is sent: the deck may have been built again since.
+  private func save(_ mark: LiveMark, send: Bool) {
+    guard let deck = reader.live, let page = reader.pdfView.document?.page(at: mark.page) else { return }
+    var m = mark
+    if send, let text = m.held { m.messages = [LiveMessage(id: Question.newID(), text: text, at: Date())]; m.held = nil }
     m.words = liveWords(m.shape, m.strokes)
     if m.shape != .text { m.under = under(m, page) }
     m.pageText = page.string ?? ""
     let (clean, marked) = Self.pictures(page, m, room: reader.marks.room) ?? (Data(), Data())
-    draft = nil
-    closeCard()
     deck.send(m, picture: clean, marked: marked)
     refresh()
   }
 
-  /// Another PDF, or back to the library: a note that says something is sent, as when another shape is drawn.
+  /// Another PDF, or back to the library: a note that says something is sent (or kept), as when another shape is drawn.
   func leave() { if draft != nil, card?.text.isEmpty == false { send() } }
+
+  /// One page at a time, and another one came: a note or a bubble does not stay without its mark.
+  func turned(to page: Int) {
+    guard card != nil, let m = draft ?? reader.live?.marks.first(where: { $0.id == openID }), m.page != page else { return }
+    leave()
+    cancel()
+    closeBubble()
+  }
 
   /// Esc: no mark.
   func cancel() {
@@ -230,6 +257,10 @@ struct LiveShown: Equatable {
     closeBubble()
     openID = id
     let c = LiveCard(note: false)
+    c.input.onSend = { [weak self, weak c] in
+      if c?.text.isEmpty == false { c?.input.onEnter() }
+      self?.sendAll()
+    }
     c.input.onEnter = { [weak self, weak c] in
       guard let self, let c, !c.text.isEmpty else { return }
       say(c.text)
@@ -240,7 +271,11 @@ struct LiveShown: Equatable {
     }
     c.input.onEscape = { [weak self] in if self?.reader.dictation.stop() == false { self?.closeBubble() } }
     c.onUndo = { [weak self] in self?.say("Undo this change.") }
-    c.onAgain = { [weak self] in self?.say("Send again."); self?.closeBubble() }
+    c.onAgain = { [weak self] in
+      guard let self, let m = reader.live?.marks.first(where: { $0.id == self.openID }) else { return }
+      if m.held != nil { save(m, send: true) } else { say("Send again.") }
+      closeBubble()
+    }
     c.onClear = { [weak self] in
       guard let self, let deck = reader.live, var m = deck.marks.first(where: { $0.id == self.openID }) else { return }
       closeBubble()
@@ -254,7 +289,8 @@ struct LiveShown: Equatable {
 
   private func say(_ text: String) {
     guard let deck = reader.live, var m = deck.marks.first(where: { $0.id == openID }) else { return }
-    m.messages.append(LiveMessage(id: Question.newID(), text: text, at: Date()))
+    if let h = m.held { m.held = h.isEmpty ? text : h + "\n" + text }   // more for a note not sent yet
+    else { m.messages.append(LiveMessage(id: Question.newID(), text: text, at: Date())) }
     deck.save(m)
   }
 
@@ -375,7 +411,7 @@ final class LiveBubble: UIView {
     face.layer.borderColor = UIColor.systemGray3.cgColor
     face.layer.borderWidth = 1
     let icons: [String: (String, UIColor)] = ["done": ("checkmark", .systemGreen), "answer": ("text.bubble.fill", .systemBlue),
-                                              "failed": ("exclamationmark.triangle.fill", .systemOrange)]
+                                              "held": ("paperplane", .systemGray), "failed": ("exclamationmark.triangle.fill", .systemOrange)]
     if let (name, color) = icons[s.state] {
       let i = UIImageView(image: UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold)))
       i.tintColor = color
@@ -402,14 +438,15 @@ final class LiveBubble: UIView {
   }
 }
 
-/// Enter ends the text, Shift-Enter is a new line, Esc leaves it.
+/// Enter ends the text, ⌘ Enter sends it and all that waits, Shift-Enter is a new line, Esc leaves it.
 final class LiveText: UITextView, UITextViewDelegate {
-  var onEnter = {}, onEscape = {}
+  var onEnter = {}, onSend = {}, onEscape = {}
   private let hint = UILabel()
 
   init(hint text: String) {
     super.init(frame: .zero, textContainer: nil)
     delegate = self
+    ReaderController.setHelp(self)
     isScrollEnabled = false
     font = .preferredFont(forTextStyle: .body)
     backgroundColor = .clear
@@ -427,7 +464,8 @@ final class LiveText: UITextView, UITextViewDelegate {
 
   /// What each key does, as the cheat sheet says it.
   static let keys: [(input: String, flags: UIKeyModifierFlags, act: Selector, what: String)] = [
-    ("\r", [], #selector(enter), "Send the note"),
+    ("\r", [], #selector(enter), "Send the note, or keep it (Tools > Send Changes Automatically)"),
+    ("\r", .command, #selector(sendAll), "Send the note and all that were kept"),
     ("\r", .shift, #selector(newLine), "New line"),
     (UIKeyCommand.inputEscape, [], #selector(escape), "Drop the note, close the bubble, or put the shape away"),
   ]
@@ -440,6 +478,7 @@ final class LiveText: UITextView, UITextViewDelegate {
   }
 
   @objc private func enter() { onEnter() }
+  @objc private func sendAll() { onSend() }
   @objc private func escape() { onEscape() }
   @objc private func newLine() { if let r = selectedTextRange { replace(r, withText: "\n"); textViewDidChange(self) } }
 
@@ -509,6 +548,7 @@ final class LiveCard: UIVisualEffectView {
       add("You", m.text.isEmpty ? "(no note)" : m.text, .secondaryLabel)
       if let a = r?.turns.first(where: { $0.to == m.id }) { add("Claude", a.text, .systemBlue) }
     }
+    if let h = s.mark.held { add("Not sent", h.isEmpty ? "(no note)" : h, .secondaryLabel) }
     thread.attributedText = t
     // set here: on the Mac the text view's own height, taken before it had its width, cut off the last line
     let tall = thread.sizeThatFits(CGSize(width: Self.width - 16, height: .greatestFiniteMagnitude)).height.rounded(.up)
@@ -522,7 +562,7 @@ final class LiveCard: UIVisualEffectView {
       buttons.addArrangedSubview(UIButton(configuration: c, primaryAction: UIAction { _ in act() }))
     }
     if s.state == "done" { button("Undo Change") { [weak self] in self?.onUndo() } }
-    if s.state != "done", s.state != "answer" { button("Send Again") { [weak self] in self?.onAgain() } }
+    if s.state != "done", s.state != "answer" { button(s.state == "held" ? "Send" : "Send Again") { [weak self] in self?.onAgain() } }
     button("Clear") { [weak self] in self?.onClear() }
     onResize()
   }

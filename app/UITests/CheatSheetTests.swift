@@ -113,6 +113,7 @@ final class CheatSheetTests: XCTestCase {
     }
     var ink: String { app.staticTexts["ink"].label }
     var scale: String { app.staticTexts["place"].label.split(separator: " ").last.map(String.init) ?? "" }   // 0.00 at fit width
+    var place: String { app.staticTexts["place"].label }
     func line() {
       app.typeKey("l", modifierFlags: [])
       app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.55))
@@ -127,6 +128,8 @@ final class CheatSheetTests: XCTestCase {
       "⌘ +": { press("+") { !scale.isEmpty && scale != "0.00" } },
       "⌘ -": { press("-") { !scale.isEmpty && scale != "0.00" } },
       "⌘ 0": { press("+") { scale != "0.00" }; press("0") { scale == "0.00" } },
+      "⌘ 1": { press("2") { place == "0 0 0.00" }; press("1") { place == "0 0 0.00" } },   // what they do: `ReadingTests.testSlideMode`
+      "⌘ 2": { press("2") { place == "0 0 0.00" } },
       "⌘ C": { [self] in
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.16)).press(forDuration: 1)
         let before = UIPasteboard.general.changeCount

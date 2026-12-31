@@ -9,7 +9,7 @@ import MarginCore
 /// The PDF, its opening and place, and the two ways to mark a question: Ask Claude in the selection's menu, or a box
 /// (the Pencil always draws one; a finger draws one after the Box button). On the Mac, Box is on from the start and stays
 /// on: a click and drag draws a box, two fingers on the trackpad scroll; Box off gives back click and drag to select.
-final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIPencilInteractionDelegate {
+final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIPencilInteractionDelegate, UIPointerInteractionDelegate {
   let pdfView = PDFView()
   let thumbs = PDFThumbnailView()
   let note = UILabel()
@@ -107,12 +107,31 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     highlightPan.isEnabled = tool == .highlight || tool == .strike
     inkPan.isEnabled = tool == .pen || tool == .eraser
     laserPan.isEnabled = tool == .laser
+    showPointer()
     boxMode = picked == .tool(.ask) && Self.mac && live == nil   // also sets the scroll pan's touches for the tool
     switch tool {
     case .pen: marks.pen = PKInkingTool(.pen, color: Self.uiColor(color, ink: true), width: inkWidth)
     case .eraser: marks.pen = PKEraserTool(.vector)
     default: marks.pen = nil
     }
+  }
+
+  /// In the Text tool the pointer is the vertical line that text editors have.
+  private lazy var beam = UIPointerInteraction(delegate: self)
+  private func showPointer() {
+    beam.invalidate()
+    #if targetEnvironment(macCatalyst)
+    // as in `Grip`: Catalyst shows no pointer shapes of its own
+    if pointer != nil, tool == .text { NSCursor.iBeam.set() } else if beamed { NSCursor.arrow.set() }
+    beamed = pointer != nil && tool == .text
+    #endif
+  }
+  private var beamed = false
+  func pointerInteraction(_ i: UIPointerInteraction, regionFor request: UIPointerRegionRequest, defaultRegion: UIPointerRegion) -> UIPointerRegion? {
+    tool == .text ? defaultRegion : nil
+  }
+  func pointerInteraction(_ i: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+    UIPointerStyle(shape: .verticalBeam(length: min(60, max(16, TextTool.size * 1.2 * pdfView.scaleFactor))))
   }
 
   /// A tap with the tool in hand puts a text on the page, typed or spoken.
@@ -159,6 +178,20 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       all.append(UIKeyCommand(title: "Dictate", action: #selector(dictate), input: "d", modifierFlags: .command))
     }
     all.append(UIKeyCommand(input: "=", modifierFlags: .command, action: #selector(zoomIn)))   // ⌘ + without ⇧; the menu has the rest
+    if editor != nil || live != nil, !chatHasKeys, presentedViewController == nil {   // also while a text has the keys; the chat's box sends itself
+      let send = UIKeyCommand(title: "Send Changes", action: #selector(sendChanges), input: "\r", modifierFlags: .command)
+      send.wantsPriorityOverSystemBehavior = true
+      all.append(send)
+    }
+    if onePage, keysAreOurs, !typing {
+      let turns = [(UIKeyCommand.inputLeftArrow, #selector(pageBack)), (UIKeyCommand.inputUpArrow, #selector(pageBack)), (UIKeyCommand.inputPageUp, #selector(pageBack)),
+                   (UIKeyCommand.inputRightArrow, #selector(pageOn)), (UIKeyCommand.inputDownArrow, #selector(pageOn)), (UIKeyCommand.inputPageDown, #selector(pageOn)), (" ", #selector(pageOn))]
+      all += turns.map { key, act in
+        let k = UIKeyCommand(input: key, modifierFlags: [], action: act)
+        k.wantsPriorityOverSystemBehavior = true   // or they scroll, or move the focus
+        return k
+      }
+    }
     let start = picked == .tool(.ask) && boxMode == Self.mac   // nothing to put away: Esc stays the system's
     guard dictation.on || keysAreOurs && (live != nil || !start) else { return all }
     let esc = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapeKey))
@@ -166,6 +199,30 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     return all + [esc]
   }
   @objc private func dictate() { dictation.toggle(typing: true) }
+  @objc private func sendChanges() { if let editor { editor.sendAll() } else { liveMarks.sendAll() } }
+
+  /// Tools, and Send Marks held.
+  var autoAction: UIAction {
+    UIAction(title: "Send Changes Automatically", subtitle: live != nil ? "Off: Return keeps a note, ⌘ Return sends all" : "When you turn the page. ⌘ Return sends at once",
+             image: UIImage(systemName: "paperplane"), state: Editor.auto ? .on : .off) { [weak self] _ in
+      Editor.auto.toggle()
+      self?.showBarItems()   // a live deck has Send Marks only while notes are kept
+      self?.editor?.moved()
+      if Editor.auto { self?.liveMarks.sendKept() }
+      self?.liveMarks.refresh()
+    }
+  }
+
+  /// Words corrected and suggested while typing, in every box: the system's own ways, or none of them.
+  static var typingHelp: Bool {
+    get { UserDefaults.standard.object(forKey: "typingHelp") == nil || UserDefaults.standard.bool(forKey: "typingHelp") }
+    set { UserDefaults.standard.set(newValue, forKey: "typingHelp") }
+  }
+  static func setHelp(_ v: UITextView) {
+    v.autocorrectionType = typingHelp ? .default : .no
+    v.spellCheckingType = typingHelp ? .default : .no
+    v.inlinePredictionType = typingHelp ? .default : .no
+  }
 
   override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
     guard keysAreOurs, let k = presses.first?.key, k.modifierFlags.isDisjoint(with: [.command, .control, .alternate]) else {
@@ -236,8 +293,18 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     let twice = UIAction(title: "Double Tap Zooms", image: UIImage(systemName: "plus.magnifyingglass"), state: doubleTapZooms ? .on : .off) { [weak self] _ in
       self?.doubleTapZooms.toggle()
     }
+    let single = UIAction(title: "Slide Mode", subtitle: "One page at a time", image: UIImage(systemName: "rectangle.on.rectangle"), state: onePage ? .on : .off) { [weak self] _ in
+      self.map { $0.setOnePage(!$0.onePage) }
+    }
+    let help = UIAction(title: "Correct and Suggest Words", image: UIImage(systemName: "textformat.abc.dottedunderline"), state: Self.typingHelp ? .on : .off) { [weak self] _ in
+      Self.typingHelp.toggle()
+      guard let self else { return }
+      for v in [texts.input, liveMarks.card?.input].compactMap({ $0 }) { Self.setHelp(v); v.reloadInputViews() }
+      panel.call("help", Self.typingHelp)
+    }
+    let send = editor != nil || live != nil ? [autoAction] : []
     return [UIMenu(options: .displayInline, children: tools), UIMenu(options: .displayInline, children: colors),
-            UIMenu(options: .displayInline, children: [widths, roomy, line] + (Self.mac ? [] : [taps, drags, twice]) + (Ear.works ? [dictation.languages] : []))]
+            UIMenu(options: .displayInline, children: send + [single, widths, roomy, line, help] + (Self.mac ? [] : [taps, drags, twice]) + (Ear.works ? [dictation.languages] : []))]
   }
 
   /// The Pencil's double tap and squeeze do what the person chose for them in Settings > Apple Pencil: switch to the
@@ -314,6 +381,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     // on the Mac a mouse drag annotates in the other tools, so there too it must not also scroll
     scrollPan?.minimumNumberOfTouches = fingerDrag == .none || boxMode || (live != nil && liveShape != nil) || (Self.mac && picked != .tool(.ask)) || Self.fingerPencil ? 2 : 1
     doubleTaps.forEach { $0.isEnabled = doubleTapZooms }
+    flipPan.isEnabled = onePage
+    flipPan.minimumNumberOfTouches = scrollPan?.minimumNumberOfTouches ?? 1
     noDoubleTap.isEnabled = !doubleTapZooms
   }
 
@@ -322,9 +391,23 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     (pdfView.subviews.first { $0 is UIScrollView } as? UIScrollView)?.panGestureRecognizer
   }
 
+  /// On the Mac the page is always drawn for a Retina screen, and an ordinary one shows it at half that size. PDFKit's tiles do that by
+  /// leaving out every second pixel (`nearest`), which gives jagged letters; here they take the average. Its tile class is found by name:
+  /// recheck after a macOS update. If it is gone, nothing changes.
+  private static let smoothTiles: Void = {
+    guard mac, let tile = NSClassFromString("PDFPageLayerTile") as? CALayer.Type else { return }
+    typealias Set = @convention(c) (CALayer, Selector, NSString) -> Void
+    let name = #selector(setter: CALayer.minificationFilter)
+    guard let m = class_getInstanceMethod(tile, name) else { return }
+    let old = unsafeBitCast(method_getImplementation(m), to: Set.self)
+    let new: @convention(block) (CALayer, NSString) -> Void = { l, _ in old(l, name, CALayerContentsFilter.linear.rawValue as NSString) }
+    class_replaceMethod(tile, name, imp_implementationWithBlock(new), method_getTypeEncoding(m))
+  }()
+
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = .systemBackground
+    _ = Self.smoothTiles   // before the first page
     pdfView.autoScales = true
     pdfView.displayMode = .singlePageContinuous
     pdfView.isFindInteractionEnabled = true
@@ -336,6 +419,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       guide.update()
       liveMarks.place()
       texts.place()
+    }
+    NotificationCenter.default.addObserver(forName: .PDFViewPageChanged, object: pdfView, queue: .main) { [weak self] _ in
+      DispatchQueue.main.async { self?.pageTurned() }   // a new build shows its first page before it is back at its place
     }
     marks.onOpen = { [weak self] id, _ in
       guard let self, let pdf = current?.id, let q = store.load(pdf).first(where: { $0.id == id }) else { return }
@@ -358,6 +444,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     }
     marks.onLiveTap = { [weak self] id in self?.liveMarks.tapped(id) }
     panel.onMessage = { [weak self] in self?.handle($0) }
+    if !Self.typingHelp { panel.call("help", false) }
     setUpColumn()
     _ = GCKeyboard.coalesced   // the first look only starts the search for keyboards (`readyToType`)
 
@@ -394,6 +481,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     texts.pan.allowedTouchTypes = (Self.pencilTypes + [.direct, .indirectPointer]).map { $0.rawValue as NSNumber }
     texts.pan.delegate = self
     pdfView.addGestureRecognizer(texts.pan)
+    flipPan.allowedScrollTypesMask = .all
+    flipPan.delegate = self
+    pdfView.addGestureRecognizer(flipPan)
     for g in [pencilPan, fingerPan, highlightPan, inkPan, laserPan, liveMarks.pan] { g.addTarget(self, action: #selector(keysAfterDrag)) }
     view.addSubview(laser)
     boxView.layer.borderColor = UIColor.systemBlue.cgColor
@@ -462,6 +552,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       twoFingerTap.numberOfTouchesRequired = 2
       twoFingerTap.delegate = self
       pdfView.addGestureRecognizer(twoFingerTap)
+      pdfView.addInteraction(beam)
       let pencil = UIPencilInteraction()
       pencil.delegate = self
       view.addInteraction(pencil)
@@ -500,7 +591,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// In a narrow window UIKit puts what does not fit behind "…", from the right: there the chat button and Send come first, on
   /// the left.
   func showBarItems() {
-    let send = (editor == nil ? [] : [sendItem]) + (canCall ? [callItem] : [])
+    let send = (editor != nil || live != nil && !Editor.auto ? [sendItem] : []) + (canCall ? [callItem] : [])
     var barItems = barItems
     if Ear.works, live != nil { barItems.insert(dictation.item, at: 3) }   // a live deck has no chat and no Dictate tool
     navigationItem.rightBarButtonItems = traitCollection.horizontalSizeClass == .compact
@@ -529,8 +620,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// Kept once made: an edit may still be under way when its document is opened again.
   var editors: [String: Editor] = [:]
   lazy var sendItem = UIBarButtonItem(title: "Send Marks", image: UIImage(systemName: "paperplane"), primaryAction: UIAction { [weak self] _ in
-    self?.editor?.sendAll()
-  }, menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in done(self?.editor?.menu() ?? []) }]))
+    self?.sendChanges()
+  }, menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in done(self.map { $0.editor?.menu() ?? [$0.autoAction] } ?? []) }]))
 
   func findEditor(_ document: String) -> Editor? {
     if let e = editors[document] { return e }
@@ -646,7 +737,10 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }
   /// Where the mouse is over the page: a new box for dictation opens there.
   private(set) var pointer: CGPoint?
-  @objc private func hovered(_ g: UIHoverGestureRecognizer) { pointer = g.state == .ended ? nil : g.location(in: pdfView) }
+  @objc private func hovered(_ g: UIHoverGestureRecognizer) {
+    pointer = [.began, .changed].contains(g.state) ? g.location(in: pdfView) : nil
+    showPointer()
+  }
 
   func openLive(_ id: String) {
     let folder = LiveFolder(LiveDeck.root.appendingPathComponent(id))
@@ -740,6 +834,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   /// A tap that stops a gliding scroll only stops it: it neither toggles the bars nor closes the column.
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    if g === flipPan { return touch.type == .direct && !(touch.view is LineGuide) }   // a mouse's drag marks or selects; its scroll is no touch
     if g === texts.pan { return marks.text(at: touch.location(in: pdfView), in: pdfView) != nil }   // elsewhere a finger scrolls
     // in Pen the Pencil writes: a dot over a box or a highlight is ink, not a tap (a finger tap still opens them)
     let pencil = touch.type == .pencil || (Self.fingerPencil && touch.type == .direct)
@@ -750,6 +845,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
     if g === edgePan || g === gripPan || g === texts.pan || g === twoFingerTap || g is UIHoverGestureRecognizer { return true }
+    if g === flipPan { return g.numberOfTouches == 0 || (pdfView.currentSelection?.string ?? "").isEmpty }   // else it may move a selection's end
     if g === pageTap { return putsText || texts.typing || marks.hit(at: g.location(in: pdfView), in: pdfView) != nil }
     if g === columnPan {   // only a drag to the right; up and down scroll the list or the chat
       let v = columnPan.velocity(in: view)
@@ -760,7 +856,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
 
   /// The page's and the column's own scrolling wait until a drag is known not to move the column, or a text.
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-    (g === texts.pan && other === scrollPan) || (g === edgePan || g === columnPan) && other is UIPanGestureRecognizer && other !== edgePan && other !== columnPan
+    (g === texts.pan && (other === scrollPan || other === flipPan)) || (g === edgePan || g === columnPan) && other is UIPanGestureRecognizer && other !== edgePan && other !== columnPan
       && other !== gripPan
   }
 
@@ -811,7 +907,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     if columnOpen { return setColumn(false) }
     guard let nav = navigationController else { return }
     let hide = !nav.isNavigationBarHidden
-    holdY = (scrollPan?.view as? UIScrollView)?.contentOffset.y
+    holdY = onePage ? nil : (scrollPan?.view as? UIScrollView)?.contentOffset.y   // one page is fitted again
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.holdY = nil }
     nav.setNavigationBarHidden(hide, animated: true)
     if hide { showPages(false) }
@@ -1067,8 +1163,14 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     boxes = [:]
     setRoom(doc, room)
     pdfView.document = doc
+    pdfView.displayMode = UserDefaults.standard.bool(forKey: pagesKey) ? .singlePage : .singlePageContinuous
     marks.scale = pdfView.scaleFactor
     self.title = title
+    hookPDFView()
+  }
+
+  /// What is attached to PDFKit's own scroll view and recognizers, which another document or display mode may replace.
+  private func hookPDFView() {
     // The Pencil draws boxes; it never scrolls.
     scrollPan?.allowedTouchTypes = [UITouch.TouchType.direct, .indirect, .indirectPointer].map { $0.rawValue as NSNumber }
     // ponytail: PDFKit's double tap (zoom), found by type in its views; it would also hide the bars. Recheck after
@@ -1094,6 +1196,70 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       self?.texts.place()
       DispatchQueue.main.async { self?.placeChanged() }
     }
+  }
+
+  // MARK: one page at a time (slide mode)
+
+  /// Tools > Slide Mode, or ⌘2 and ⌘1 as in Preview: a swipe, a scroll or an arrow key turns the page. Kept on this device, for
+  /// slides (pages wider than tall) and for other PDFs apart.
+  var onePage: Bool { pdfView.displayMode == .singlePage }
+  private var pagesKey: String {
+    guard let b = boxes[0]?.crop, let p = pdfView.document?.page(at: 0) else { return "onePage.pages" }
+    return (p.rotation % 180 == 0 ? b.width > b.height : b.height > b.width) ? "onePage.slides" : "onePage.pages"
+  }
+  private lazy var flipPan = UIPanGestureRecognizer(target: self, action: #selector(flipped))
+  private var mayFlip = (back: false, on: false, left: false, right: false)
+
+  @objc func scrollPages() { setOnePage(false) }
+  @objc func singlePage() { setOnePage(true) }
+
+  func setOnePage(_ on: Bool) {
+    guard on != onePage, var r = current, let doc = pdfView.document, let middle = middlePage else { return }
+    let seen = pdfView.bounds.inset(by: pdfView.safeAreaInsets)   // several slides may be in view: the first one that is mostly there
+    let i = pdfView.visiblePages.map { doc.index(for: $0) }.sorted().first { n in
+      guard let f = doc.page(at: n).map(shownFrame) else { return false }
+      return f.intersection(seen).height > f.height / 2
+    } ?? middle
+    UserDefaults.standard.set(on, forKey: pagesKey)
+    texts.end()
+    pdfView.displayMode = on ? .singlePage : .singlePageContinuous
+    hookPDFView()
+    (r.page, r.y, r.scale) = (i, 0, 0)
+    restore(r)
+    placeChanged()
+  }
+
+  @objc private func pageBack() { flip(-1) }
+  @objc private func pageOn() { flip(1) }
+  private func flip(_ by: Int) {
+    guard let doc = pdfView.document, let now = pdfView.currentPage, case let i = doc.index(for: now) + by, (0..<doc.pageCount).contains(i), let page = doc.page(at: i) else { return }
+    texts.end()
+    pdfView.go(to: page)
+  }
+
+  /// One turn for each drag or scroll. On a page zoomed past the view it first moves the page: only one begun at the page's edge turns it.
+  @objc private func flipped(_ g: UIPanGestureRecognizer) {
+    guard let sv = scrollPan?.view as? UIScrollView else { return }
+    if g.state == .began, let page = pdfView.currentPage {   // by where the page is, not by offsets: PDFKit puts a small one in the middle in its own way
+      let f = pdfView.convert(page.bounds(for: pdfView.displayBox), from: page), seen = pdfView.bounds.inset(by: pdfView.safeAreaInsets).insetBy(dx: -2, dy: -2)
+      mayFlip = (f.minY >= seen.minY, f.maxY <= seen.maxY, f.minX >= seen.minX, f.maxX <= seen.maxX)
+    }
+    if sv.isZooming || g.numberOfTouches > g.minimumNumberOfTouches { mayFlip = (false, false, false, false) }
+    guard g.state == .changed || g.state == .ended else { return }
+    let d = g.translation(in: pdfView), across = abs(d.x) > abs(d.y), way = across ? d.x : d.y
+    guard abs(way) > (g.numberOfTouches == 0 ? 20 : 40), way < 0 ? (across ? mayFlip.right : mayFlip.on) : (across ? mayFlip.left : mayFlip.back) else { return }
+    mayFlip = (false, false, false, false)
+    flip(way < 0 ? 1 : -1)
+  }
+
+  /// PDFKit shows another page, by whatever led to it; the scroll view may not have moved for it.
+  private func pageTurned() {
+    guard onePage, current != nil, let page = pdfView.currentPage, let i = pdfView.document?.index(for: page) else { return }
+    liveMarks.turned(to: i)
+    guide.update()
+    liveMarks.place()
+    texts.place()
+    placeChanged()
   }
 
   // MARK: scrolling
@@ -1220,6 +1386,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     else { return nil }
     let frame = pdfView.convert(page.bounds(for: pdfView.displayBox), from: page)
     let fit = abs(pdfView.scaleFactor - pdfView.scaleFactorForSizeToFit) < 0.01
+    if onePage, fit { return (doc.index(for: pdfView.currentPage ?? page), 0, 0) }   // all of it is in the middle of the view
     return (doc.index(for: page), Double((top - frame.minY) / pdfView.scaleFactor), fit ? 0 : Double(pdfView.scaleFactor))
   }
 
@@ -1235,8 +1402,13 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     if r.scale > 0 { pdfView.scaleFactor = CGFloat(r.scale) } else { pdfView.autoScales = true }
     pdfView.go(to: page)
     pdfView.layoutIfNeeded()
+    if onePage, r.scale == 0 { return }   // the whole page, in the middle
     let frame = pdfView.convert(page.bounds(for: pdfView.displayBox), from: page)
     sv.contentOffset.y += frame.minY + CGFloat(r.y) * pdfView.scaleFactor - pdfView.safeAreaInsets.top
+    if onePage {   // nothing above or below to scroll into
+      let i = sv.adjustedContentInset
+      sv.contentOffset.y = max(-i.top, min(sv.contentOffset.y, sv.contentSize.height + i.bottom - sv.bounds.height))
+    }
   }
 
   // MARK: the page's number, and bookmarks
@@ -1377,11 +1549,17 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   }
 
   override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-    if [#selector(zoomIn), #selector(zoomOut), #selector(zoomToFit)].contains(action) { return pdfView.document != nil }
+    if [#selector(zoomIn), #selector(zoomOut), #selector(zoomToFit), #selector(scrollPages), #selector(singlePage)].contains(action) { return pdfView.document != nil }
     if [#selector(askSelection), #selector(highlightSelection), #selector(strikeSelection), #selector(copy(_:))].contains(action) {
       return !(pdfView.currentSelection?.string ?? "").isEmpty
     }
     return super.canPerformAction(action, withSender: sender)
+  }
+
+  override func validate(_ command: UICommand) {
+    super.validate(command)
+    if command.action == #selector(scrollPages) { command.state = onePage ? .off : .on }
+    if command.action == #selector(singlePage) { command.state = onePage ? .on : .off }
   }
 
   @objc func askSelection() {

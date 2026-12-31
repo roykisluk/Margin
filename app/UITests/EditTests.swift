@@ -537,6 +537,37 @@ final class EditTests: XCTestCase {
     XCTAssertEqual(app.staticTexts["ink"].label, "")
   }
 
+  /// Send Changes Automatically off: a turned page keeps its marks, and ⌘ Return sends them.
+  func testMarksWaitForTheirKey() {
+    launch(["-document", "-editAuto", "NO"])
+    wait("tool", "pen blue")
+    write()
+    wait("ink", "0 1")
+    app.navigationBars.buttons["Pages"].tap()
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 60, dy: -58)).tap()
+    sleep(4)
+    XCTAssertFalse(app.staticTexts["edit"].exists)
+    XCTAssertTrue(toSend)
+    app.typeKey("\n", modifierFlags: .command)
+    wait("edit", "Edited the page.")
+    XCTAssertFalse(toSend)
+  }
+
+  /// ⌘ Return also sends a text that is still being typed.
+  func testKeySendsWhileTyping() {
+    launch(["-document"])
+    wait("tool", "pen blue")
+    app.typeKey("t", modifierFlags: [])
+    wait("tool", "text blue")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.6)).tap()
+    let field = app.textViews["textBox"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.typeText("shorter")
+    app.typeKey("\n", modifierFlags: .command)
+    wait("edit", "Edited the page.")
+    XCTAssertTrue(app.staticTexts["editSent"].label.contains("texts: shorter"), app.staticTexts["editSent"].label)
+  }
+
   /// Back to the library sends too, and the edit is finished there: opened again, the page is without its marks.
   func testLeavingSends() {
     launch(["-document"])

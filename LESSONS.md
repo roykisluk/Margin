@@ -882,3 +882,21 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   shows its PDF (`awaited`). Open: ink drawn here on a page whose ink from the other device takes more than those 10 s still replaces it. Coordinated writes
   still run on the main thread. Tests: four `...StillInICloud...` ones with a stand-in for the flag, which cannot be set by hand; not tried: a slow
   download in the app itself.
+- 2026-12-31. Symptom (person): "the anti aliasing is terrible", on the Mac. Root cause: Catalyst always draws for a Retina screen (scale 2), and PDFKit's
+  tiles (`PDFPageLayerTile`) have `minificationFilter` `nearest`: on an ordinary (1x) monitor beside the Mac every second pixel is dropped, not averaged. In
+  the person's screenshot half-covered edge pixels were 0.19 of the full ones; a page drawn at 1x or averaged from 2x gives 0.40, dropped from 2x 0.16.
+  Fix: the tile class's setter always sets `linear` (`smoothTiles`, Mac only; the class is found by name). On a 2x screen the pictures are identical to
+  the last pixel (simulator). Not checked: the Mac app on the 1x monitor itself.
+- 2026-12-31. Slide mode (asked for by the person: Tools > Slide Mode, ⌘2, and ⌘1 to scroll again, as in Preview) is PDFKit's `.singlePage`. (1) PDFKit does not
+  turn pages there by itself: `flipPan` does, one page for each swipe or scroll. (2) Whether a page can still move is told by its frame, not by the scroll view's
+  offsets: a small page is put in the middle in a way that made swiping back do nothing. (3) At fit the place is always y 0. (4) The scroll view may not move when
+  the page changes, so `.PDFViewPageChanged` stands in for the scroll. (5) Kept for slides (wider than tall) and other PDFs apart, on each device.
+- 2026-12-31. Send Changes Automatically (Tools, and Send Marks held; it was "Send When I Turn the Page", in that second menu only, and was not found there).
+  Off: a document's marks and a live deck's notes wait for ⌘ Return or Send Marks. A live note that waits is in `LiveMark.held` and in no message, since the
+  plugin sends every message it finds: a session with an older plugin keeps to it too.
+- 2026-12-31. Correct and Suggest Words (Tools) turns off correction, spelling marks and inline predictions in every box where one writes. In the chat
+  it is attributes on the text area, read when it gets the keys. Not checked: what macOS itself does with them.
+- 2026-12-31. In the Text tool the pointer is a vertical line: `NSCursor` on the Mac, as in `Grip`, a pointer style on the iPad. Not checked on either, since a test
+  sees no pointer; on the Mac PDFKit may set its own arrow over it.
+- 2026-12-31. UI tests for the five entries above: 107 passed and none failed (Reading, Live, Text, Edit, CheatSheet, Panel, ToolSwitch, LineGuide and Marks whole, six
+  of the rest). Not run, stopped by the person: 71 tests (Sidebar, Ink, Dictation, Library, Marking, Box, ReadingList and Shared, most of Call, Annotation and Highlight).

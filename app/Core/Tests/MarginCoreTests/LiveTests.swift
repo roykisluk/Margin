@@ -92,6 +92,15 @@ final class LiveTests: XCTestCase {
     XCTAssertEqual(liveState(m, LiveReply(state: "working", turns: [.init(to: last, text: "Moved.")])), "working")
   }
 
+  /// A note kept back is no message, which is what the plugin sends; it is there after a relaunch.
+  func testHeldNote() throws {
+    var m = mark("x")
+    m.messages = []; m.held = "later"
+    try folder.save(m, picture: nil, marked: nil)
+    XCTAssertEqual(folder.marks(), [m])
+    XCTAssertEqual(liveState(m, nil), "held")
+  }
+
   func testPageMap() {
     func pages(_ s: String...) -> [(label: String, text: String)] {
       s.map { let p = $0.split(separator: " ", maxSplits: 1).map(String.init); return (p[0], p[1]) }

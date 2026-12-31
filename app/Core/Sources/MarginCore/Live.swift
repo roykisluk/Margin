@@ -37,6 +37,8 @@ public struct LiveMark: Codable, Identifiable, Equatable {
   public var under, pageText: String   // the text under the shape; the page's
   public var messages: [LiveMessage]   // the note, then what was typed in the bubble
   public var cleared: Bool?
+  /// A note kept back until the person sends it. It is no message yet, so the plugin, which sends every message it finds, leaves it alone.
+  public var held: String?
   public init(id: String, page: Int, label: String, click: Int, shape: LiveShape, strokes: [[LivePoint]], words: String,
               under: String, pageText: String, messages: [LiveMessage], cleared: Bool? = nil) {
     self.id = id; self.page = page; self.label = label; self.click = click; self.shape = shape; self.strokes = strokes
@@ -55,8 +57,9 @@ public struct LiveReply: Codable, Equatable {
   public init(state: String, turns: [Turn]) { self.state = state; self.turns = turns }
 }
 
-/// Where a mark stands: "waiting" until the plugin has sent its newest message, then what the plugin says of it.
+/// Where a mark stands: "held" until the person sends it, "waiting" until the plugin has sent its newest message, then what the plugin says of it.
 public func liveState(_ m: LiveMark, _ r: LiveReply?) -> String {
+  if m.held != nil { return "held" }
   guard let r, let last = m.messages.last else { return "waiting" }
   return r.state == "working" || r.turns.contains { $0.to == last.id } ? r.state : "waiting"
 }

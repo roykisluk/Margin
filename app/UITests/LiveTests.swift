@@ -142,6 +142,27 @@ final class LiveTests: XCTestCase {
     XCTAssertEqual(messages().count, 2)
   }
 
+  /// Send Changes Automatically off: Return and another drag keep a note, ⌘ Return sends them all, the open one too.
+  func testKeptNotes() {
+    launch(["-editAuto", "NO"])
+    key("b")
+    drag()
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    note.typeText("one")
+    enter()
+    XCTAssertTrue(note.waitForNonExistence(timeout: 5))
+    drag(CGVector(dx: 0.3, dy: 0.6), CGVector(dx: 0.6, dy: 0.7))
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    note.typeText("two")
+    XCTAssertEqual(marks().map { $0[2] }, ["held", "draft"])
+    XCTAssertEqual(messages(), [])
+    let a = XCTAttachment(screenshot: app.screenshot()); a.name = "kept"; a.lifetime = .keepAlways; add(a)
+    key("\n", .command)
+    XCTAssertTrue(note.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(Set(messages().map { $0.split(separator: "|").last! }), ["one", "two"])
+    XCTAssertEqual(marks().map { $0[2] }, ["waiting", "waiting"])
+  }
+
   func testDrawTakesSeveralStrokes() {
     launch()
     key("d")

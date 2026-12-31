@@ -72,7 +72,7 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
         ("Select in an answer", "Ask about that passage"),
         (mac ? "Click a box" : "Tap a box", "Open its chat again"),
       ] + (ReaderController.relay == nil ? [] : [
-        ("Marks on a document", "Pen, text or strikethrough: Claude changes its source when you turn the page or tap Send Marks"),
+        ("Marks on a document", "Pen, text or strikethrough: Claude changes its source when you turn the page or tap Send Marks (⌘ Return); Tools > Send Changes Automatically off: only then"),
         ("A box on a document", "Say what to change, or ask; Only Ask never changes the file"),
         ("Its edits", "In the chat: answer Claude, or undo"),
         ("Its reply on the page", "\(mac ? "Click" : "Tap") it to go to your marks, and Return to come back; swipe it up or middle-click it to close it"),
@@ -86,6 +86,8 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
         ("⌘ +", "Zoom in"),
         ("⌘ -", "Zoom out"),
         ("⌘ 0", "Fit the width"),
+        ("⌘ 1", "Scroll through the pages"),
+        ("⌘ 2", "Slide mode: one page at a time"),
         ("⌘ C", "Copy the selected text"),
         ("⌘ Z", "Undo writing, a shape, a highlight or a strikethrough"),
         ("⇧ ⌘ Z", "Redo"),
@@ -110,6 +112,7 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
         ("The chat's tabs", "The open chats; + starts one about the page, the clock and the list have them all"),
         ("The chat's edge", "Drag it to resize, or shut; \(mac ? "double click" : "double tap") to fill the window"),
         ("Line Guide", "In Tools: marks the line you read, or dims the rest"),
+        ("Slide Mode", "In Tools: a swipe, a scroll or the arrow keys turn the page. Kept for slides and for other PDFs apart"),
         ("Room to Write", "In Tools: wider margins beside every page"),
       ]),
     ]
@@ -122,7 +125,7 @@ final class CheatSheet: UIHostingController<CheatList>, UIPopoverPresentationCon
   }
 
   private static func name(_ input: String, _ flags: UIKeyModifierFlags) -> String {
-    (flags.contains(.shift) ? "⇧ " : "") + (input == "\r" ? "Return" : input == UIKeyCommand.inputEscape ? "Esc" : input.uppercased())
+    (flags.contains(.command) ? "⌘ " : "") + (flags.contains(.shift) ? "⇧ " : "") + (input == "\r" ? "Return" : input == UIKeyCommand.inputEscape ? "Esc" : input.uppercased())
   }
 
   private static func what(_ p: Pick) -> String {

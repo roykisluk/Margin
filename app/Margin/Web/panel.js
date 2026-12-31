@@ -395,6 +395,13 @@
 
   let said = null;   // the phrase being heard, and the box as it left it
   const askBox = () => (dock || chat).querySelector("textarea");
+  let helped = true;   // words corrected and suggested while typing
+  function help() {
+    const ta = askBox(); if (!ta) return;
+    for (const k of ["autocorrect", "spellcheck", "writingsuggestions"]) {
+      if (helped) ta.removeAttribute(k); else ta.setAttribute(k, k === "autocorrect" ? "off" : "false");
+    }
+  }
 
   window.panel = {
     show(s) {
@@ -413,6 +420,7 @@
       box.textContent = s.edit && !s.box ? "Your marks on p. " + (s.page + 1) : s.whole ? "All of page " + (s.page + 1) : "The marked area on p. " + (s.page + 1);
       const off = !fresh && askBox() && askBox().disabled;   // while an answer comes, which takes the cursor away
       V.draw(s.turns);
+      help();
       if (off && !askBox().disabled) post({ type: "ready" });
       const go = dock && dock.querySelector(".tq-btn.primary");
       if (go) { along(go.parentElement); send(go); quiet(go.closest("form")); }
@@ -449,6 +457,7 @@
       said = done ? null : { turn, ta, from, value: ta.value, end: ta.selectionEnd };
     },
     mic(on) { listening = on; mic(); },
+    help(on) { helped = on; help(); },
     call(line) { C = line; calls(); },
     type() { const ta = askBox(); if (ta) ta.focus(); },
     typesetAll() { chat.querySelectorAll(".ans").forEach((el) => typeset(el)); },

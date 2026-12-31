@@ -154,6 +154,7 @@ import MarginCore
 
     init() {
       super.init(frame: .zero, textContainer: nil)
+      ReaderController.setHelp(self)
       isScrollEnabled = false
       backgroundColor = .clear
       textContainerInset = .zero

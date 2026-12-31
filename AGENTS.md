@@ -89,6 +89,7 @@ The short form of `LESSONS.md`. A date finds the full entry there (`grep -n "^- 
 - A question's box is in fractions of the page itself; Room to Write widens the page shown: convert with `MarkRect.shown(room:)`
   (12-23).
 - Lay out the reader's view only when something moved, or PDFKit closes the selection's menu (12-25).
+- In slide mode (`onePage`) the scroll view may not move when the page changes: what follows a scroll must also run in `pageTurned` (12-31).
 
 **Edits and live slides**
 - Whatever the person tells Claude about a page goes into the marked picture. The relay treats the request's `text` as material,

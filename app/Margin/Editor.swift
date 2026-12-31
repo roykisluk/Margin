@@ -40,8 +40,9 @@ import MarginCore
   /// Notes sent longer ago than this are of another sitting.
   static let sitting: TimeInterval = 3 * 3600
 
-  static var auto: Bool {   // send when the page is turned
-    get { UserDefaults.standard.object(forKey: "editAuto") as? Bool ?? true }
+  /// A document's marks go when the page is turned, a live deck's note with Enter. Off: all wait for ⌘ Enter or Send Marks.
+  static var auto: Bool {
+    get { UserDefaults.standard.object(forKey: "editAuto") == nil || UserDefaults.standard.bool(forKey: "editAuto") }
     set { UserDefaults.standard.set(newValue, forKey: "editAuto") }
   }
   /// The relay runs the newest model of that name. Sonnet unless changed: the wait between a mark and its change is short.
@@ -599,7 +600,6 @@ import MarginCore
 
   /// On a long press of Send.
   func menu() -> [UIMenuElement] {
-    let auto = UIAction(title: "Send When I Turn the Page", state: Self.auto ? .on : .off) { [weak self] _ in Self.auto.toggle(); self?.moved() }
     let models = [("sonnet", "Sonnet", "Faster"), ("opus", "Opus", "More careful")].map { m, name, why in
       UIAction(title: name, subtitle: why, state: Self.model == m ? .on : .off) { _ in Self.model = m }
     }
@@ -615,7 +615,7 @@ import MarginCore
         })
       }
     }
-    return [auto, UIMenu(title: "Model", options: .displayInline, children: models),
+    return [reader.autoAction, UIMenu(title: "Model", options: .displayInline, children: models),
             UIMenu(title: "Undo an Edit", image: UIImage(systemName: "arrow.uturn.backward"), children: [past]),
             UIAction(title: "Get the Newest Version", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.refresh() }]
   }

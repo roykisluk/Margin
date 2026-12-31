@@ -171,6 +171,7 @@ private struct Saving<Content: View>: View {
         content
         if let problem { Text("Not saved: \(problem)").foregroundStyle(.red) }
       }
+      .autocorrectionDisabled(!ReaderController.typingHelp)
       .navigationTitle(title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

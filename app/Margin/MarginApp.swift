@@ -10,6 +10,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     super.buildMenu(with: builder)
     guard builder.system == .main else { return }
     builder.remove(menu: .format)   // its Bigger and Smaller have the zoom's keys, and nothing here has a font to change
+    builder.insertChild(UIMenu(options: .displayInline, children: [   // Preview's names and keys
+      UIKeyCommand(title: "Continuous Scroll", action: #selector(ReaderController.scrollPages), input: "1", modifierFlags: .command),
+      UIKeyCommand(title: "Single Page", action: #selector(ReaderController.singlePage), input: "2", modifierFlags: .command),
+    ]), atStartOfMenu: .view)
     builder.insertChild(UIMenu(options: .displayInline, children: [
       UIKeyCommand(title: "Zoom In", action: #selector(ReaderController.zoomIn), input: "+", modifierFlags: .command),
       UIKeyCommand(title: "Zoom Out", action: #selector(ReaderController.zoomOut), input: "-", modifierFlags: .command),
@@ -117,7 +121,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     Ear.language = "en-US"
     reader.fingerDrag = args.firstIndex(of: "-drag").flatMap { FingerDrag(rawValue: args[$0 + 1]) } ?? .free   // most tests scroll with one
     reader.doubleTapZooms = !args.contains("-drag")
-    for k in ["columnShare", "columnFull", "tabs"] { UserDefaults.standard.removeObject(forKey: k) }   // else a test that drags the column wider leaves it so for the next
+    for k in ["columnShare", "columnFull", "tabs", "editAuto", "typingHelp", "onePage.slides", "onePage.pages"] { UserDefaults.standard.removeObject(forKey: k) }   // else a test that drags the column wider leaves it so for the next
     reader.recents.forget()   // no removals noted: they would reach the shared folder at the next normal launch
     for f in (try? fm.contentsOfDirectory(at: ReaderController.documents, includingPropertiesForKeys: nil)) ?? [] {
       try? fm.removeItem(at: f)
