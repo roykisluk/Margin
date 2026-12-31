@@ -40,6 +40,7 @@ public final class Recents {
   public private(set) var list: [Recent]
   public private(set) var removed: [String: Date]
   public var mirror: URL?
+  var inCloud: (URL) -> Bool = ChatStore.isInCloud   // the tests say which
 
   public init(_ defaults: UserDefaults = .standard) {
     self.defaults = defaults
@@ -92,11 +93,19 @@ public final class Recents {
 
   /// Reads `library.json` in `mirror`, merges, and writes the result here and there. The file leaves out `bookmark`
   /// and `ownFile`: they find the PDF on this device only, and live decks, which are there only. A mirror folder that is not there is not made.
-  public func sync() {
+  /// A file still in iCloud is neither waited for (this runs on the main thread) nor written over: it is fetched, and `later` runs once it is here.
+  public func sync(later: (() -> Void)? = nil) {
     guard let m = mirror else { return }
     var dir: ObjCBool = false
     guard FileManager.default.fileExists(atPath: m.path, isDirectory: &dir), dir.boolValue else { return }
     let file = m.appendingPathComponent("library.json")
+    if inCloud(file) {
+      DispatchQueue.global(qos: .userInitiated).async {
+        _ = try? Data(contentsOf: file)
+        DispatchQueue.main.async { if !self.inCloud(file) { later?() } }
+      }
+      return
+    }
     var theirs = Library(papers: [], removed: [:]), err: NSError?
     NSFileCoordinator().coordinate(readingItemAt: file, options: [], error: &err) { u in
       if let d = try? Data(contentsOf: u), let l = try? JSONDecoder().decode(Library.self, from: d) { theirs = l }

@@ -97,30 +97,36 @@ extension EditTalk: Kept { var prefix: String { "e-" } }
 public final class AnnotationStore {
   let local: URL
   public let shared: URL?
-  private let chats: ChatStore   // for its folder check and coordinated file access
+  let chats: ChatStore   // for its folder check and coordinated file access
   public init(local: URL, shared: URL?) { self.local = local; self.shared = shared; chats = ChatStore(local: local, shared: shared) }
 
   public func load(_ pdf: String) -> PaperAnnotations {
-    let mine = read(local, pdf), theirs = sharedReady.map { read($0, pdf) } ?? (highlights: [:], texts: [:], bookmarks: [:], edits: [:], ink: [:])
+    let mine = read(local, pdf) ?? Found(), theirs = sharedReady.flatMap { read($0, pdf) }
     var ink = mine.ink
-    for (p, i) in theirs.ink where ink[p].map({ i.updatedAt > $0.updatedAt }) ?? true { ink[p] = i }
+    for (p, i) in theirs?.ink ?? [:] where ink[p].map({ i.updatedAt > $0.updatedAt }) ?? true { ink[p] = i }
     for (p, i) in ink {
       if mine.ink[p].map({ $0.updatedAt < i.updatedAt }) ?? true { try? write(i, "ink-\(p)", pdf, to: local) }
-      if let s = sharedReady, theirs.ink[p].map({ $0.updatedAt < i.updatedAt }) ?? true { try? write(i, "ink-\(p)", pdf, to: s) }
+      if theirs?.ink[p].map({ $0.updatedAt < i.updatedAt }) ?? true { copy(i, "ink-\(p)", pdf, theirs) }
     }
-    return PaperAnnotations(highlights: merge(mine.highlights, theirs.highlights, pdf), texts: merge(mine.texts, theirs.texts, pdf),
-                            bookmarks: merge(mine.bookmarks, theirs.bookmarks, pdf), edits: merge(mine.edits, theirs.edits, pdf), ink: ink)
+    return PaperAnnotations(highlights: merge(\.highlights, mine, theirs, pdf), texts: merge(\.texts, mine, theirs, pdf),
+                            bookmarks: merge(\.bookmarks, mine, theirs, pdf), edits: merge(\.edits, mine, theirs, pdf), ink: ink)
   }
 
   /// The later of the two copies of each, written wherever it was missing or older; without the deleted ones, oldest first.
-  private func merge<T: Kept>(_ mine: [String: T], _ theirs: [String: T], _ pdf: String) -> [T] {
-    var all = mine
-    for (id, t) in theirs where all[id].map({ t.updatedAt > $0.updatedAt }) ?? true { all[id] = t }
-    for (id, t) in all {
-      if mine[id].map({ $0.updatedAt < t.updatedAt }) ?? true { try? write(t, t.prefix + id, pdf, to: local) }
-      if let s = sharedReady, theirs[id].map({ $0.updatedAt < t.updatedAt }) ?? true { try? write(t, t.prefix + id, pdf, to: s) }
+  private func merge<T: Kept>(_ kind: KeyPath<Found, [String: T]>, _ mine: Found, _ theirs: Found?, _ pdf: String) -> [T] {
+    let m = mine[keyPath: kind], t = theirs?[keyPath: kind] ?? [:]
+    var all = m
+    for (id, t) in t where all[id].map({ t.updatedAt > $0.updatedAt }) ?? true { all[id] = t }
+    for (id, v) in all {
+      if m[id].map({ $0.updatedAt < v.updatedAt }) ?? true { try? write(v, v.prefix + id, pdf, to: local) }
+      if t[id].map({ $0.updatedAt < v.updatedAt }) ?? true { copy(v, v.prefix + id, pdf, theirs) }
     }
     return all.values.filter { $0.deleted != true }.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+  }
+
+  /// To the shared folder, except over what is still in iCloud there: it may be the later one.
+  private func copy<T: Encodable>(_ v: T, _ name: String, _ pdf: String, _ theirs: Found?) {
+    if let theirs, !theirs.waiting.contains(name + ".json"), let s = sharedReady { try? write(v, name, pdf, to: s) }
   }
 
   public func save(_ h: Highlight, _ pdf: String) throws { try save(h, h.prefix + h.id, pdf) }
@@ -163,24 +169,24 @@ public final class AnnotationStore {
     if let s = sharedReady { try? write(v, name, pdf, to: s) }   // shared is a copy: a failure there loses nothing
   }
 
-  private func read(_ root: URL, _ pdf: String) -> (highlights: [String: Highlight], texts: [String: TextBox], bookmarks: [String: Bookmark], edits: [String: EditTalk],
-                                                                 ink: [Int: PageInk]) {
-    let dir = root.appendingPathComponent("Annotations/\(pdf)", isDirectory: true)
-    var hs: [String: Highlight] = [:], ts: [String: TextBox] = [:], bs: [String: Bookmark] = [:], es: [String: EditTalk] = [:], ink: [Int: PageInk] = [:]
-    chats.coordinate(dir, writing: false) { dir in
-      let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-      for f in files where f.pathExtension == "json" {
-        // a damaged file is skipped and left where it is
-        guard let d = try? Data(contentsOf: f) else { continue }
-        let n = f.lastPathComponent
-        if n.hasPrefix("h-") || n.hasPrefix("s-"), let h = try? ChatStore.decoder.decode(Highlight.self, from: d) { hs[h.id] = h }
-        else if n.hasPrefix("t-"), let t = try? ChatStore.decoder.decode(TextBox.self, from: d) { ts[t.id] = t }
-        else if n.hasPrefix("b-"), let b = try? ChatStore.decoder.decode(Bookmark.self, from: d) { bs[b.id] = b }
-        else if n.hasPrefix("e-"), let e = try? ChatStore.decoder.decode(EditTalk.self, from: d) { es[e.id] = e }
-        else if n.hasPrefix("ink-"), let i = try? ChatStore.decoder.decode(PageInk.self, from: d) { ink[i.page] = i }
-      }
-    }
-    return (hs, ts, bs, es, ink)
+  private struct Found {
+    var highlights: [String: Highlight] = [:], texts: [String: TextBox] = [:], bookmarks: [String: Bookmark] = [:], edits: [String: EditTalk] = [:]
+    var ink: [Int: PageInk] = [:]
+    var waiting: Set<String> = []   // files still in iCloud
+  }
+
+  private func read(_ root: URL, _ pdf: String) -> Found? {
+    var out = Found()
+    // a damaged file is skipped and left where it is
+    guard let waiting = chats.readFiles(root.appendingPathComponent("Annotations/\(pdf)", isDirectory: true), { n, d in
+      if n.hasPrefix("h-") || n.hasPrefix("s-"), let h = try? ChatStore.decoder.decode(Highlight.self, from: d) { out.highlights[h.id] = h }
+      else if n.hasPrefix("t-"), let t = try? ChatStore.decoder.decode(TextBox.self, from: d) { out.texts[t.id] = t }
+      else if n.hasPrefix("b-"), let b = try? ChatStore.decoder.decode(Bookmark.self, from: d) { out.bookmarks[b.id] = b }
+      else if n.hasPrefix("e-"), let e = try? ChatStore.decoder.decode(EditTalk.self, from: d) { out.edits[e.id] = e }
+      else if n.hasPrefix("ink-"), let i = try? ChatStore.decoder.decode(PageInk.self, from: d) { out.ink[i.page] = i }
+    }) else { return nil }
+    out.waiting = waiting
+    return out
   }
 
   private func write<T: Encodable>(_ v: T, _ name: String, _ pdf: String, to root: URL) throws {

@@ -66,4 +66,16 @@ final class ReadingListsTests: XCTestCase {
     XCTAssertEqual(s.load().map(\.name), ["Networks"])
     XCTAssertFalse(FileManager.default.fileExists(atPath: gone.path))
   }
+
+  func testListStillInICloudIsLeftAlone() throws {
+    let shared = tempDir(), mac = ReadingLists(local: tempDir(), shared: shared), pad = ReadingLists(local: tempDir(), shared: shared)
+    let l = ReadingList(name: "Networks")
+    try mac.save(l)
+    try pad.update(l.id) { $0.name = "Trade" }
+    mac.chats.inCloud = { $0.path.contains(shared.lastPathComponent) && $0.pathExtension == "json" }
+    XCTAssertEqual(mac.load().map(\.name), ["Networks"])
+    XCTAssertThrowsError(try mac.update(l.id) { $0.purpose = "x" })   // it would win over the change that has not arrived
+    mac.chats.inCloud = { _ in false }
+    XCTAssertEqual(mac.load().map(\.name), ["Trade"])
+  }
 }

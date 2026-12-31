@@ -46,7 +46,7 @@ public final class ReadingLists {
 
   /// By name.
   public func load() -> [ReadingList] {
-    merged().values.filter { $0.deleted != true }.sorted {
+    merged().all.values.filter { $0.deleted != true }.sorted {
       let o = $0.name.localizedStandardCompare($1.name)
       return o == .orderedSame ? $0.id < $1.id : o == .orderedAscending
     }
@@ -59,7 +59,9 @@ public final class ReadingLists {
 
   /// Changes the list as it is now, with what the other device did to it. Throws if it was deleted there: what was written is not lost unseen.
   public func update(_ id: String, _ change: (inout ReadingList) -> Void) throws {
-    guard var l = merged()[id], l.deleted != true else { throw CocoaError(.fileNoSuchFile) }
+    let (all, waiting) = merged()
+    if waiting?.contains(id + ".json") ?? true { throw CocoaError(.ubiquitousFileUnavailable) }   // the other device's change is still in iCloud
+    guard var l = all[id], l.deleted != true else { throw CocoaError(.fileNoSuchFile) }
     change(&l)
     l.updatedAt = max(Date(), l.updatedAt.addingTimeInterval(0.001))
     try save(l)
@@ -67,29 +69,33 @@ public final class ReadingLists {
 
   public func delete(_ id: String) throws { try update(id) { $0.items = []; $0.deleted = true } }
 
-  private func merged() -> [String: ReadingList] {
-    let mine = read(local), theirs = chats.sharedReady.map(read) ?? [:]
+  /// `waiting`: the shared files still in iCloud, which are fetched for the next time; nil if the whole folder is.
+  private func merged() -> (all: [String: ReadingList], waiting: Set<String>?) {
+    let mine = read(local)?.found ?? [:], shared = chats.sharedReady
+    let there = shared.map(read) ?? ([:], []), theirs = there?.found ?? [:]
+    if let shared, there?.waiting.isEmpty != true {
+      let dir = folder(shared)
+      DispatchQueue.global(qos: .utility).async {
+        for f in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where ChatStore.isInCloud(f) { _ = try? Data(contentsOf: f) }
+      }
+    }
     let all = mine.merging(theirs) { m, t in t.updatedAt > m.updatedAt ? t : m }
     for (id, l) in all {
       if mine[id].map({ $0.updatedAt < l.updatedAt }) ?? true { try? write(l, to: local) }
-      if let s = chats.sharedReady, theirs[id].map({ $0.updatedAt < l.updatedAt }) ?? true { try? write(l, to: s) }
+      if let there, !there.waiting.contains(id + ".json"), let s = shared, theirs[id].map({ $0.updatedAt < l.updatedAt }) ?? true { try? write(l, to: s) }
     }
-    return all
+    return (all, there?.waiting)
   }
 
   private func folder(_ root: URL) -> URL { root.appendingPathComponent("ReadingLists", isDirectory: true) }
 
-  private func read(_ root: URL) -> [String: ReadingList] {
+  private func read(_ root: URL) -> (found: [String: ReadingList], waiting: Set<String>)? {
     var out: [String: ReadingList] = [:]
-    chats.coordinate(folder(root), writing: false) { dir in
-      let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-      for f in files where f.pathExtension == "json" {
-        // a damaged file is skipped and left where it is
-        guard let d = try? Data(contentsOf: f), let l = try? JSONDecoder().decode(ReadingList.self, from: d) else { continue }
-        out[l.id] = l
-      }
+    // a damaged file is skipped and left where it is
+    let waiting = chats.readFiles(folder(root)) { _, d in
+      if let l = try? JSONDecoder().decode(ReadingList.self, from: d) { out[l.id] = l }
     }
-    return out
+    return waiting.map { (out, $0) }
   }
 
   private func write(_ l: ReadingList, to root: URL) throws {

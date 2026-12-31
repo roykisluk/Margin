@@ -31,13 +31,13 @@ public final class ChatStore {
 
   /// Oldest first; a question's number on the page is its index + 1 among that page's questions.
   public func load(_ pdf: String) -> [Question] {
-    let mine = read(local, pdf)
-    let theirs = sharedReady.map { read($0, pdf) } ?? [:]
+    let mine = read(local, pdf)?.found ?? [:]
+    let there = sharedReady.flatMap { read($0, pdf) }, theirs = there?.found ?? [:]
     var all = mine
     for (id, q) in theirs where all[id].map({ q.updatedAt > $0.updatedAt }) ?? true { all[id] = q }
     for (id, q) in all {
       if mine[id].map({ $0.updatedAt < q.updatedAt }) ?? true { try? write(q, pdf, to: local) }
-      if let s = sharedReady, theirs[id].map({ $0.updatedAt < q.updatedAt }) ?? true { try? write(q, pdf, to: s) }
+      if let there, !there.waiting.contains(id + ".json"), let s = sharedReady, theirs[id].map({ $0.updatedAt < q.updatedAt }) ?? true { try? write(q, pdf, to: s) }
     }
     return all.values.filter { $0.deleted != true }.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
   }
@@ -60,18 +60,49 @@ public final class ChatStore {
     return FileManager.default.fileExists(atPath: shared.path, isDirectory: &dir) && dir.boolValue ? shared : nil
   }
 
-  func read(_ root: URL, _ pdf: String) -> [String: Question] {
-    let dir = root.appendingPathComponent(pdf, isDirectory: true)
+  func read(_ root: URL, _ pdf: String) -> (found: [String: Question], waiting: Set<String>)? {
     var out: [String: Question] = [:]
+    // a damaged file is skipped and left where it is
+    let waiting = readFiles(root.appendingPathComponent(pdf, isDirectory: true)) { _, d in
+      if let q = try? Self.decoder.decode(Question.self, from: d) { out[q.id] = q }
+    }
+    return waiting.map { (out, $0) }
+  }
+
+  /// Whether iCloud has only the name of a file or folder here: reading it waits for the download, however long that takes.
+  static func isInCloud(_ url: URL) -> Bool {
+    var s = stat()
+    return lstat(url.path, &s) == 0 && s.st_flags & UInt32(SF_DATALESS) != 0
+  }
+  var inCloud: (URL) -> Bool = ChatStore.isInCloud   // the tests say which
+
+  /// The JSON files of a folder, without those still in iCloud: their names are returned, and whoever merges must not write over
+  /// them. nil: the folder itself is still there. The app calls this on the main thread, so it must never wait for a download.
+  func readFiles(_ dir: URL, _ each: (String, Data) -> Void) -> Set<String>? {
+    if inCloud(dir) { return nil }
+    var waiting: Set<String> = []
     coordinate(dir, writing: false) { dir in
-      let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-      for f in files where f.pathExtension == "json" {
-        // a damaged file is skipped and left where it is
-        guard let d = try? Data(contentsOf: f), let q = try? Self.decoder.decode(Question.self, from: d) else { continue }
-        out[q.id] = q
+      for f in Self.json(dir) {
+        if inCloud(f) { waiting.insert(f.lastPathComponent) } else if let d = try? Data(contentsOf: f) { each(f.lastPathComponent, d) }
       }
     }
-    return out
+    return waiting
+  }
+
+  private static func json(_ dir: URL) -> [URL] {
+    ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
+  }
+
+  private func sharedFolders(_ pdf: String) -> [URL] {
+    sharedReady.map { [$0.appendingPathComponent(pdf), $0.appendingPathComponent("Annotations/\(pdf)")] } ?? []
+  }
+
+  /// Whether any of a PDF's questions or annotations in the shared folder are still in iCloud.
+  public func isWaiting(_ pdf: String) -> Bool { sharedFolders(pdf).contains { inCloud($0) || Self.json($0).contains(where: inCloud) } }
+
+  /// Gets them. It can take minutes, so never on the main thread. Not coordinated: a claim on the folder would hold up a save.
+  public func download(_ pdf: String) {
+    for dir in sharedFolders(pdf) { for f in Self.json(dir) where inCloud(f) { _ = try? Data(contentsOf: f) } }
   }
 
   func write(_ q: Question, _ pdf: String, to root: URL) throws {

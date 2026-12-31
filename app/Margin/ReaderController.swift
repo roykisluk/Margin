@@ -543,7 +543,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// Opens a document the relay builds: the last build at once if there is one here (`Editor.opened` then asks for a newer
   /// one), else after the relay has sent it.
   func openDocument(_ document: String, name: String? = nil) {
-    let id = documentID(document), file = Editor.file(id), name = name ?? documentName(document)
+    opening += 1
+    let id = documentID(document), file = Editor.file(id), name = name ?? documentName(document), turn = opening
     func go() { load(file, name: name, bookmark: nil, ownFile: file.lastPathComponent, scoped: false, document: document) }
     if FileManager.default.fileExists(atPath: file.path) { return go() }
     guard let relay = Self.relay else { return say("Editing needs the relay (MARGIN_RELAY).") }
@@ -551,7 +552,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     Task {
       do {
         try await EditRelay(base: relay, session: Self.session).pdf(document).write(to: file, options: .atomic)
-        if navigationController != nil, current == nil { go() }   // still waiting for it, not back in the library or reading
+        if awaited(turn), current == nil { go() }   // still waiting for it, not back in the library or reading
       } catch { say(error is AskError ? Self.plain(error) : "Could not open \(name): \(error.localizedDescription)") }
     }
   }
@@ -699,6 +700,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     bookmarks = a.bookmarks
     editor = r.document.flatMap { findEditor($0) }
     if live?.id != r.live { live = r.live.map { LiveDeck($0, folder: LiveFolder(LiveDeck.root.appendingPathComponent($0)), reader: self) } }
+    fetchMarks(r.id)
   }
 
   /// Back to the library: keep the place, and show nothing of this PDF the next time the reader is pushed.
@@ -923,6 +925,22 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
   /// taken by the next `load`, even one that fails.
   var adjust: ((inout Recent) -> Void)?
 
+  /// Counts what was opened, so that a slow one does not come up over what was opened after it, or in a reader that was left.
+  private var opening = 0
+  private func awaited(_ turn: Int) -> Bool { turn == opening && navigationController?.viewControllers.contains(self) == true }
+
+  /// Gets the marks of the PDF shown that are still in iCloud, off the main thread, and shows them once they are here.
+  private func fetchMarks(_ id: String) {
+    guard store.isWaiting(id) else { return }
+    let store = self.store
+    DispatchQueue.global(qos: .userInitiated).async {
+      store.download(id)
+      DispatchQueue.main.async { [self] in
+        if current?.id == id, !store.isWaiting(id) { reloadAnnotations() }   // still waiting: offline, tried again at the next opening
+      }
+    }
+  }
+
   /// Reads through `NSFileCoordinator`, off the main thread: a file still in iCloud downloads first.
   /// `document`: it is that document's build, so its key is the document's, not the PDF's own. `live`: a live deck's, by its folder.
   func load(_ url: URL, name: String, bookmark: Data?, ownFile: String?, scoped ok: Bool, from: Recent? = nil, quiet: Bool = false,
@@ -930,6 +948,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
     let adjust = self.adjust
     self.adjust = nil
     unbuilt = nil
+    opening += 1
+    let turn = opening, store = self.store
     let downloading = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?
       .ubiquitousItemDownloadingStatus.map { $0 != .current } ?? false
     if downloading { say("Downloading \(name)…") }
@@ -942,7 +962,21 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
         if let doc, let data, !doc.isLocked { id = pdfID(doc.documentRef!, data: data) }
         if folder != nil, let data { pages = LiveDeck.pages(data) ?? [] }
       }
+      // Its marks first, so that nothing is drawn over ink that has not arrived; but not for ever: `fetchMarks` brings the rest.
+      if let id = folder ?? document.map(documentID) ?? id, store.isWaiting(id) {
+        DispatchQueue.main.async { [self] in if awaited(turn) { say("Getting the marks on \(name) from iCloud…") } }
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async { store.download(id); done.signal() }
+        _ = done.wait(timeout: .now() + 10)
+      }
       DispatchQueue.main.async { [self] in
+        guard awaited(turn) else {   // the person went back, or opened something else
+          if ok { url.stopAccessingSecurityScopedResource() }
+          if let id, data != nil, document == nil, folder == nil, !recents.list.contains(where: { $0.id == id }) {
+            recents.opened(Recent(id: id, name: name, bookmark: bookmark, ownFile: ownFile))   // a new one is in the library all the same
+          }
+          return
+        }
         guard let doc, let data else {
           if ok { url.stopAccessingSecurityScopedResource() }
           if let from { return gone(from, quiet: quiet) }
@@ -1670,6 +1704,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIP
       let ink = a.ink.mapValues(\.data)
       if ink != marks.ink { undo.removeAllActions(); undoChanged() }   // the other device wrote: a step back would take that away
       marks.ink = ink
+      fetchMarks(id)
     }
   }
 

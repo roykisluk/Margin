@@ -91,4 +91,17 @@ final class ChatStoreTests: XCTestCase {
     s += "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n\(xref)\n%%EOF\n"
     return Data(s.utf8)
   }
+
+  func testQuestionStillInICloudIsLeftAlone() throws {
+    let shared = tempDir(), mac = ChatStore(local: tempDir(), shared: shared), pad = ChatStore(local: tempDir(), shared: shared)
+    var q = Question(page: 0, rect: .page, text: "old")
+    try mac.save(q, "p-1")
+    q.text = "new"; q.updatedAt = q.updatedAt.addingTimeInterval(5)
+    try pad.save(q, "p-1")
+    mac.inCloud = { $0.path.contains(shared.lastPathComponent) && $0.pathExtension == "json" }
+    XCTAssertEqual(mac.load("p-1").map(\.text), ["old"])
+    XCTAssertTrue(mac.isWaiting("p-1"))
+    mac.inCloud = { _ in false }
+    XCTAssertEqual(mac.load("p-1").map(\.text), ["new"])
+  }
 }

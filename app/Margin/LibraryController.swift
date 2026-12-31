@@ -108,7 +108,7 @@ final class LibraryController: UICollectionViewController, UIDocumentPickerDeleg
   /// Merges the shared folder's library first, so papers, names, folders, pins and removals from the other device show.
   func reload() {
     guard let source else { return }
-    recents.sync()
+    recents.sync { [weak self] in self?.reload() }
     var papers = recents.list.filter { $0.folder == folder }
     if byName { papers.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
     let pinned = papers.filter { $0.pinned == true }, rest = papers.filter { $0.pinned != true }

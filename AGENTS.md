@@ -78,6 +78,8 @@ The short form of `LESSONS.md`. A date finds the full entry there (`grep -n "^- 
 **People's data**
 - The PDF itself is never changed (12-13). The chats folder is shared by devices with different versions of the app: a new field
   in `Recent` is optional (12-13); a new kind of annotation is a new file, never a new field in an old kind (12-25).
+- A file in the shared folder may be there in name only, and reading it waits for iCloud: never read one on the main thread without `ChatStore.readFiles` or
+  `isInCloud`, and never write over one that was skipped (12-31).
 - A removal reaches both devices. To clear a library without that, use `forget()` (12-13).
 
 **Pages, gestures, ink**

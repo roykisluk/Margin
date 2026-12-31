@@ -873,3 +873,12 @@ Newest at the bottom. Each entry: symptom → root cause → fix.
   so far. A finger left after the other is lifted is locked again (`keepAxes`). Test: `testOneFingerOnlyScrolls`. Not checked: real two-finger moves.
 - 2026-12-30. Symptom: `testRelaunchKeepsPlace` fails on the iPad Pro 13-inch (M5) simulator with "0 -0 0.00" (open since 2026-12-13). Root cause: the page opens
   a fraction of a point above its top, and the tests' `place` label printed that as "-0". Fix: the label rounds first and adds 0. The page itself was never off.
+- 2026-12-31. Symptom: the Mac app froze for 38 s as a document opened, and a click on Library did nothing (a `.hang` report in `/Library/Logs/DiagnosticReports`).
+  Root cause, the open point (a) of 2026-12-13: `fill` merges the shared folder on the main thread, and one of its files had only its name on this Mac
+  ("dataless"); a plain read of such a file waits for iCloud, inside `apfs_materialize_dataless_file_ext`. Fix: `ChatStore.readFiles` tells such files by
+  `lstat`'s `SF_DATALESS` and skips them, and a merge never writes over a skipped one, since it may be the later copy. `load` gets them off the main thread before the
+  page shows, for 10 s at most; `fetchMarks` brings later ones and reads the marks again. The same for `library.json` (`sync(later:)`) and the reading
+  lists, whose `update` throws while the list is still in iCloud. Also: a load that ends after the person went back, or opened something else, no longer
+  shows its PDF (`awaited`). Open: ink drawn here on a page whose ink from the other device takes more than those 10 s still replaces it. Coordinated writes
+  still run on the main thread. Tests: four `...StillInICloud...` ones with a stand-in for the flag, which cannot be set by hand; not tried: a slow
+  download in the app itself.

@@ -125,4 +125,21 @@ final class AnnotationsTests: XCTestCase {
     try b.delete(m, pdf)
     XCTAssertEqual(a.load(pdf).bookmarks, [])
   }
+
+  /// What is still in iCloud is not read (that would wait for the download) and not written over: it may be the later one.
+  func testWhatIsStillInICloudIsLeftAlone() throws {
+    let shared = tempDir(), mac = AnnotationStore(local: tempDir(), shared: shared), pad = AnnotationStore(local: tempDir(), shared: shared)
+    try mac.save(h("x"), pdf); try mac.saveInk(ink([1], at: 0), pdf)
+    try pad.save(h("x", at: 5, color: "green"), pdf); try pad.saveInk(ink([2], at: 5), pdf)
+    for folder in [false, true] {   // the files, then the whole folder
+      mac.chats.inCloud = { $0.path.contains(shared.lastPathComponent) && ($0.pathExtension == "json") != folder }
+      XCTAssertEqual(mac.load(pdf).highlights.first?.color, "yellow")
+      XCTAssertEqual(mac.load(pdf).ink[0]?.data, Data([1]))
+      XCTAssertTrue(mac.chats.isWaiting(pdf))
+    }
+    mac.chats.inCloud = { _ in false }
+    XCTAssertFalse(mac.chats.isWaiting(pdf))
+    XCTAssertEqual(mac.load(pdf).highlights.first?.color, "green")
+    XCTAssertEqual(mac.load(pdf).ink[0]?.data, Data([2]))
+  }
 }

@@ -152,4 +152,21 @@ final class RecentsTests: XCTestCase {
     XCTAssertEqual(Set(mine.list.map(\.id)), ["p", "doc-1"])
     XCTAssertEqual(mine.list.first { $0.id == "doc-1" }?.live, "doc-1")
   }
+
+  /// The library's file still in iCloud: not waited for, not written over, and merged once it is here.
+  func testLibraryStillInICloud() throws {
+    let dir = tempDir(), mac = Recents(UserDefaults(suiteName: UUID().uuidString)!), pad = Recents(UserDefaults(suiteName: UUID().uuidString)!)
+    mac.mirror = dir; pad.mirror = dir
+    pad.opened(Recent(id: "p", name: "Paper", bookmark: nil, ownFile: nil)); pad.sync()
+    mac.opened(Recent(id: "m", name: "Mine", bookmark: nil, ownFile: nil))
+    var asked = 0
+    mac.inCloud = { _ in asked += 1; return asked == 1 }
+    let arrived = expectation(description: "arrived")
+    mac.sync { mac.sync(); arrived.fulfill() }
+    XCTAssertEqual(mac.list.map(\.id), ["m"])
+    wait(for: [arrived], timeout: 5)
+    XCTAssertEqual(Set(mac.list.map(\.id)), ["m", "p"])
+    pad.sync()
+    XCTAssertEqual(Set(pad.list.map(\.id)), ["m", "p"])
+  }
 }
